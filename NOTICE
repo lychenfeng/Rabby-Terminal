@@ -1,0 +1,12 @@
+Tabby-Rust
+Copyright (c) 2024 Tabby-Rust Contributors
+
+This product includes software developed at:
+- Tabby (https://github.com/Eugeny/tabby) - Original terminal emulator
+  Licensed under MIT License
+
+This project uses the following third-party components:
+- GPUI (https://github.com/zed-industries/zed) - Apache-2.0
+- alacritty_terminal (https://github.com/alacritty/alacritty) - Apache-2.0
+- portable-pty (https://github.com/wezterm/wezterm) - MIT
+- russh (https://github.com/wormi4ok/russh) - Apache-2.0
