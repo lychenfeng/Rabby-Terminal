@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/tabby-core",
     "crates/tabby-terminal",
+    "crates/tabby-local",
 ]
 # Exclude tabby-app until GPUI dependency is resolved
 # "crates/tabby-app",
@@ -18,7 +19,7 @@ license = "MIT"
 
 # Terminal
 alacritty_terminal = "0.26"
-# portable-pty = "0.9"
+portable-pty = "0.9"
 
 # Async
 tokio = { version = "1", features = ["full"] }
