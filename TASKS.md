@@ -24,9 +24,9 @@
 - [x] T-A03 GPUI 自定义终端视图：网格自绘 + 等宽字体度量（FR-T10）
 - [x] T-A04 光标形态/闪烁、回滚缓冲、Unicode 宽字符（FR-T03/T04/T05）
 - [x] T-A05 高速输出流控（backpressure）、resize/SIGWINCH（FR-T06/T08）
-- [~] T-A06 选择/复制/粘贴、搜索（FR-T07/T11/T12）
-- [ ] T-A07 配色方案（ANSI 16/256/truecolor）（FR-T09）
-- [ ] T-A08 多标签页（FR-B01）
+- [x] T-A06 选择/复制/粘贴、搜索（FR-T07/T11/T12）
+- [x] T-A07 配色方案（ANSI 16/256/truecolor）（FR-T09）
+- [~] T-A08 多标签页（FR-B01）
 - [ ] T-A09 嵌套分屏（FR-B02）
 - [ ] T-A10 本地 shell profile 与自动探测（FR-L01/L02）
 
