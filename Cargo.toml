@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/tabby-core",
+    "crates/tabby-terminal",
 ]
 # Exclude tabby-app until GPUI dependency is resolved
 # "crates/tabby-app",
@@ -15,8 +16,8 @@ license = "MIT"
 # UI & Rendering - temporarily disabled due to network issues
 # gpui = { git = "https://github.com/zed-industries/zed", branch = "main" }
 
-# Terminal (for future use)
-# alacritty_terminal = "0.24"
+# Terminal
+alacritty_terminal = "0.26"
 # portable-pty = "0.9"
 
 # Async

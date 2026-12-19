@@ -1,0 +1,17 @@
+[package]
+name = "tabby-terminal"
+description = "Terminal emulation and rendering"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tabby-core = { path = "../tabby-core" }
+# alacritty_terminal = "0.26"  # Temporarily disabled due to dependency issues
+serde = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
