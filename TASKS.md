@@ -28,7 +28,7 @@
 - [x] T-A07 配色方案（ANSI 16/256/truecolor）（FR-T09）
 - [x] T-A08 多标签页（FR-B01）
 - [x] T-A09 嵌套分屏（FR-B02）
-- [~] T-A10 本地 shell profile 与自动探测（FR-L01/L02）
+- [x] T-A10 本地 shell profile 与自动探测（FR-L01/L02）
 
 ## M-B SSH 客户端
 
