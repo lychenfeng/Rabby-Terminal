@@ -32,19 +32,19 @@
 
 ## M-B SSH 客户端
 
-- [~] T-B01 接入 `russh`：SSH 连接（host/port/user）（FR-SSH01）
-- [ ] T-B02 密码认证 + 公钥认证 + known_hosts 校验（FR-SSH02/03/04）
+- [x] T-B01 接入 `russh`：SSH 连接（host/port/user）（FR-SSH01）
+- [x] T-B02 密码认证 + 公钥认证 + known_hosts 校验（FR-SSH02/03/04）
 - [ ] T-B03 SSH profile 字段与连接管理集成（FR-SSH05）
 - [ ] T-B04 跳板机 / Agent 转发 / 端口转发 / SFTP（FR-SSH06/07/08/11）
 - [ ] T-B05 快速连接、会话保活（FR-SSH13/16）
 
 ## M-C 配置与设置
 
-- [ ] T-C01 Profile 模型 + 本地 YAML 持久化（FR-P01/P02、FR-CF05）
-- [ ] T-C02 分层配置（平台默认 + 用户覆盖）（FR-CF01）
+- [x] T-C01 Profile 模型 + 本地 YAML 持久化（FR-P01/P02、FR-CF05）
+- [x] T-C02 分层配置（平台默认 + 用户覆盖）（FR-CF01）
 - [ ] T-C03 设置界面（FR-CF02）
-- [ ] T-C04 快捷键系统 + 命令体系（FR-K01/K03）
-- [ ] T-C05 主题/明暗配色（FR-TM01/TM03）
+- [x] T-C04 快捷键系统 + 命令体系（FR-K01/K03）
+- [x] T-C05 主题/明暗配色（FR-TM01/TM03）
 - [ ] T-C06 安全存储 vault + OS 钥匙串 + 日志脱敏（FR-SEC01/03/04）
 
 ## M-D 扩展连接
