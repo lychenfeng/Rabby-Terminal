@@ -9,7 +9,9 @@ license.workspace = true
 tabby-core = { path = "../tabby-core" }
 tabby-terminal = { path = "../tabby-terminal" }
 tabby-local = { path = "../tabby-local" }
+tabby-ssh = { path = "../tabby-ssh" }
 tabby-sync = { path = "../tabby-sync" }
+russh = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { path = "../../../gpui/crates/gpui_platform", features = ["font-kit", "wayland", "x11"] }
 alacritty_terminal = { workspace = true }

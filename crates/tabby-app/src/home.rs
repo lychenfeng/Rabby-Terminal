@@ -1,9 +1,22 @@
 use gpui::{
-    App, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px, rgb, rgba,
 };
-use tabby_core::profile::{Profile, ProfileType};
+use std::collections::HashSet;
+use tabby_core::profile::{Profile, ProfileOptions, ProfileType};
 use tabby_sync::models::Group;
+
+/// Events emitted by the Home page.
+#[derive(Debug, Clone)]
+pub enum HomeEvent {
+    /// Open the given connection in a new workspace tab.
+    Connect(Profile),
+    /// The list of profiles changed and should be persisted.
+    ProfilesChanged,
+    /// Show the settings view.
+    OpenSettings,
+}
 
 /// View mode for the Home page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +160,123 @@ impl Default for HomeState {
     }
 }
 
+const CONNECTION_FORM_FIELDS: usize = 7;
+
+/// Form state for creating or editing an SSH connection.
+#[derive(Debug, Clone)]
+struct ConnectionForm {
+    name: String,
+    host: String,
+    port: String,
+    user: String,
+    key_path: String,
+    password: String,
+    group: String,
+    focused: usize,
+    error: Option<String>,
+}
+
+impl Default for ConnectionForm {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            host: String::new(),
+            port: "22".to_string(),
+            user: String::new(),
+            key_path: String::new(),
+            password: String::new(),
+            group: String::new(),
+            focused: 0,
+            error: None,
+        }
+    }
+}
+
+impl ConnectionForm {
+    fn field_label(index: usize) -> &'static str {
+        match index {
+            0 => "名称",
+            1 => "主机 (host)",
+            2 => "端口",
+            3 => "用户",
+            4 => "私钥路径（可选）",
+            5 => "密码（可选）",
+            _ => "分组（可选）",
+        }
+    }
+
+    fn field_placeholder(index: usize) -> &'static str {
+        match index {
+            0 => "默认与主机相同",
+            1 => "例如 example.com 或 192.168.1.10",
+            2 => "22",
+            3 => "默认当前系统用户",
+            4 => "~/.ssh/id_ed25519",
+            5 => "留空时会尝试 ~/.ssh 下的默认私钥",
+            _ => "输入分组名，留空表示未分组",
+        }
+    }
+
+    fn field_value(&self, index: usize) -> &str {
+        match index {
+            0 => &self.name,
+            1 => &self.host,
+            2 => &self.port,
+            3 => &self.user,
+            4 => &self.key_path,
+            5 => &self.password,
+            _ => &self.group,
+        }
+    }
+
+    fn field_value_mut(&mut self, index: usize) -> &mut String {
+        match index {
+            0 => &mut self.name,
+            1 => &mut self.host,
+            2 => &mut self.port,
+            3 => &mut self.user,
+            4 => &mut self.key_path,
+            5 => &mut self.password,
+            _ => &mut self.group,
+        }
+    }
+}
+
+/// State for the create/rename group dialog.
+#[derive(Debug, Clone)]
+struct GroupDialog {
+    /// Existing group id when renaming; `None` when creating a new group.
+    group_id: Option<uuid::Uuid>,
+    name: String,
+    error: Option<String>,
+    /// When set, the newly created group is assigned to this profile.
+    assign_profile_id: Option<uuid::Uuid>,
+}
+
+/// State for the "move to group" picker.
+#[derive(Debug, Clone)]
+struct GroupPicker {
+    profile_id: uuid::Uuid,
+}
+
+fn profile_key(profile: &Profile) -> String {
+    match &profile.options {
+        ProfileOptions::Ssh(ssh) => format!(
+            "ssh:{}@{}:{}",
+            ssh.user.as_deref().unwrap_or(""),
+            ssh.host.to_lowercase(),
+            ssh.port.unwrap_or(22)
+        ),
+        ProfileOptions::Local { command } => {
+            format!("local:{}", command.clone().unwrap_or_default())
+        }
+        ProfileOptions::Serial(serial) => format!("serial:{}", serial.port),
+        ProfileOptions::Telnet(telnet) => {
+            format!("telnet:{}:{}", telnet.host, telnet.port.unwrap_or(23))
+        }
+    }
+}
+
 /// The Home page GPUI view (FR-H01..H05, FR-A01..A04, FR-G01..G05).
 pub struct HomeView {
     state: HomeState,
@@ -159,6 +289,17 @@ pub struct HomeView {
     sync_status: Option<SyncStatusInfo>,
     /// Vault for credential lookup (FR-HC01/HC02).
     vault: Option<tabby_core::Vault>,
+    /// Whether the "new/edit SSH connection" form is visible.
+    show_connection_form: bool,
+    connection_form: ConnectionForm,
+    /// Profile id being edited; `None` when creating a new connection.
+    editing_profile_id: Option<uuid::Uuid>,
+    /// Create/rename group dialog.
+    group_dialog: Option<GroupDialog>,
+    /// "Move to group" picker.
+    group_picker: Option<GroupPicker>,
+    /// Transient status/error message shown under the search bar.
+    status_message: Option<String>,
 }
 
 /// State for the right-click context menu (FR-A02).
@@ -200,6 +341,12 @@ impl HomeView {
             context_menu: None,
             sync_status: None,
             vault: None,
+            show_connection_form: false,
+            connection_form: ConnectionForm::default(),
+            editing_profile_id: None,
+            group_dialog: None,
+            group_picker: None,
+            status_message: None,
         }
     }
 
@@ -287,7 +434,12 @@ impl HomeView {
     }
 
     /// Execute a context menu action on the target connection (FR-A02).
-    pub fn execute_context_action(&mut self, action: ContextMenuAction, cx: &mut Context<Self>) {
+    pub fn execute_context_action(
+        &mut self,
+        action: ContextMenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(menu) = self.context_menu.as_ref() else {
             return;
         };
@@ -301,11 +453,20 @@ impl HomeView {
         match action {
             ContextMenuAction::Connect => {
                 let profile = self.state.connections[index].profile.clone();
-                self.connect(&profile);
+                self.connect(&profile, cx);
+            }
+            ContextMenuAction::Edit => {
+                let id = self.state.connections[index].profile.id;
+                self.begin_edit_profile(id, window, cx);
+            }
+            ContextMenuAction::MoveToGroup => {
+                let id = self.state.connections[index].profile.id;
+                self.open_group_picker(id, cx);
             }
             ContextMenuAction::Delete => {
                 let id = self.state.connections[index].profile.id;
                 self.state.remove_profile(id);
+                cx.emit(HomeEvent::ProfilesChanged);
                 cx.notify();
             }
             ContextMenuAction::Clone => {
@@ -313,21 +474,476 @@ impl HomeView {
                 clone.id = uuid::Uuid::new_v4();
                 clone.name = format!("{} (副本)", clone.name);
                 self.state.connections.push(ConnectionItem::new(clone));
+                cx.emit(HomeEvent::ProfilesChanged);
                 cx.notify();
-            }
-            ContextMenuAction::Edit | ContextMenuAction::MoveToGroup => {
-                // Edit/move-to-group would open a dialog; for now just notify.
-                tracing::info!("Context action {:?} requested", action);
             }
         }
     }
 
-    fn connect(&self, profile: &Profile) {
+    fn connect(&mut self, profile: &Profile, cx: &mut Context<Self>) {
         if let Some(ref f) = self.on_connect {
             f(profile);
         }
+        cx.emit(HomeEvent::Connect(profile.clone()));
+    }
+
+    fn open_connection_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing_profile_id = None;
+        self.connection_form = ConnectionForm::default();
+        self.group_dialog = None;
+        self.group_picker = None;
+        self.show_connection_form = true;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn begin_edit_profile(
+        &mut self,
+        profile_id: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(profile) = self
+            .state
+            .connections
+            .iter()
+            .find(|item| item.profile.id == profile_id)
+            .map(|item| item.profile.clone())
+        else {
+            return;
+        };
+        let ProfileOptions::Ssh(ssh) = &profile.options else {
+            self.status_message = Some("目前仅支持编辑 SSH 连接".to_string());
+            cx.notify();
+            return;
+        };
+        let group_name = profile
+            .group_id
+            .and_then(|gid| {
+                self.state
+                    .groups
+                    .iter()
+                    .find(|group| group.id == gid)
+                    .map(|group| group.name.clone())
+            })
+            .unwrap_or_default();
+        self.connection_form = ConnectionForm {
+            name: profile.name,
+            host: ssh.host.clone(),
+            port: ssh.port.unwrap_or(22).to_string(),
+            user: ssh.user.clone().unwrap_or_default(),
+            key_path: ssh.private_key_path.clone().unwrap_or_default(),
+            password: ssh.password.clone().unwrap_or_default(),
+            group: group_name,
+            focused: 0,
+            error: None,
+        };
+        self.editing_profile_id = Some(profile_id);
+        self.show_connection_form = true;
+        self.group_dialog = None;
+        self.group_picker = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn close_connection_form(&mut self, cx: &mut Context<Self>) {
+        self.show_connection_form = false;
+        self.editing_profile_id = None;
+        self.connection_form.error = None;
+        cx.notify();
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keystroke = &event.keystroke;
+        if self.group_dialog.is_some() {
+            match keystroke.key.as_str() {
+                "escape" => {
+                    self.group_dialog = None;
+                    cx.notify();
+                }
+                "enter" => self.submit_group_dialog(cx),
+                "backspace" => {
+                    if let Some(dialog) = &mut self.group_dialog {
+                        dialog.name.pop();
+                        dialog.error = None;
+                    }
+                    cx.notify();
+                }
+                _ => {
+                    if keystroke.modifiers.platform || keystroke.modifiers.control {
+                        return;
+                    }
+                    let Some(text) = keystroke.key_char.as_ref() else {
+                        return;
+                    };
+                    if text.is_empty() || text.chars().any(|c| c.is_control()) {
+                        return;
+                    }
+                    if let Some(dialog) = &mut self.group_dialog {
+                        dialog.name.push_str(text);
+                        dialog.error = None;
+                    }
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        if self.group_picker.is_some() {
+            if keystroke.key == "escape" {
+                self.group_picker = None;
+                cx.notify();
+            }
+            return;
+        }
+        if !self.show_connection_form {
+            return;
+        }
+        match keystroke.key.as_str() {
+            "escape" => self.close_connection_form(cx),
+            "enter" => self.submit_connection_form(window, cx),
+            "tab" => {
+                let delta = if keystroke.modifiers.shift { -1 } else { 1 };
+                let count = CONNECTION_FORM_FIELDS as isize;
+                let focused = self.connection_form.focused as isize;
+                self.connection_form.focused = ((focused + delta + count) % count) as usize;
+                cx.notify();
+            }
+            "up" => {
+                let focused = self.connection_form.focused;
+                self.connection_form.focused = (focused + CONNECTION_FORM_FIELDS - 1)
+                    % CONNECTION_FORM_FIELDS;
+                cx.notify();
+            }
+            "down" => {
+                self.connection_form.focused =
+                    (self.connection_form.focused + 1) % CONNECTION_FORM_FIELDS;
+                cx.notify();
+            }
+            "backspace" => {
+                self.connection_form
+                    .field_value_mut(self.connection_form.focused)
+                    .pop();
+                self.connection_form.error = None;
+                cx.notify();
+            }
+            _ => {
+                if keystroke.modifiers.platform || keystroke.modifiers.control {
+                    return;
+                }
+                let Some(text) = keystroke.key_char.as_ref() else {
+                    return;
+                };
+                if text.is_empty() || text.chars().any(|c| c.is_control()) {
+                    return;
+                }
+                let focused = self.connection_form.focused;
+                self.connection_form.field_value_mut(focused).push_str(text);
+                self.connection_form.error = None;
+                cx.notify();
+            }
+        }
+    }
+
+    fn submit_connection_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let host = self.connection_form.host.trim().to_string();
+        if host.is_empty() {
+            self.connection_form.error = Some("主机不能为空".to_string());
+            cx.notify();
+            return;
+        }
+
+        let port = match self.connection_form.port.trim() {
+            "" => None,
+            value => match value.parse::<u16>() {
+                Ok(port) if port > 0 => Some(port),
+                _ => {
+                    self.connection_form.error =
+                        Some("端口必须是 1-65535 之间的数字".to_string());
+                    self.connection_form.focused = 2;
+                    cx.notify();
+                    return;
+                }
+            },
+        };
+
+        let name = match self.connection_form.name.trim() {
+            "" => host.clone(),
+            value => value.to_string(),
+        };
+        let user = self.connection_form.user.trim().to_string();
+        let key_path = self.connection_form.key_path.trim().to_string();
+        let password = self.connection_form.password.clone();
+        let group_id = match self.connection_form.group.trim() {
+            "" => None,
+            group_name => {
+                if let Some(existing) = self
+                    .state
+                    .groups
+                    .iter()
+                    .find(|group| group.name.eq_ignore_ascii_case(group_name))
+                {
+                    Some(existing.id)
+                } else {
+                    let group = Group::new(group_name);
+                    let id = group.id;
+                    self.state.add_group(group);
+                    Some(id)
+                }
+            }
+        };
+
+        if let Some(editing_id) = self.editing_profile_id {
+            if let Some(item) = self
+                .state
+                .connections
+                .iter_mut()
+                .find(|item| item.profile.id == editing_id)
+            {
+                item.profile.name = name;
+                if let ProfileOptions::Ssh(ref mut ssh) = item.profile.options {
+                    ssh.host = host;
+                    ssh.port = port;
+                    ssh.user = if user.is_empty() { None } else { Some(user) };
+                    ssh.private_key_path = if key_path.is_empty() {
+                        None
+                    } else {
+                        Some(key_path)
+                    };
+                    ssh.password = if password.is_empty() {
+                        None
+                    } else {
+                        Some(password)
+                    };
+                }
+                item.profile.group_id = group_id;
+            }
+            self.status_message = Some("连接已更新".to_string());
+        } else {
+            let mut profile = Profile::new_ssh(name, host);
+            if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
+                ssh.port = port;
+                if !user.is_empty() {
+                    ssh.user = Some(user);
+                }
+                if !key_path.is_empty() {
+                    ssh.private_key_path = Some(key_path);
+                }
+                if !password.is_empty() {
+                    ssh.password = Some(password);
+                }
+            }
+            profile.group_id = group_id;
+            self.state.add_profile(profile);
+            self.status_message = Some("连接已保存，点击卡片即可连接".to_string());
+        }
+
+        self.show_connection_form = false;
+        self.editing_profile_id = None;
+        self.connection_form = ConnectionForm::default();
+        cx.emit(HomeEvent::ProfilesChanged);
+        cx.notify();
+        let _ = window;
+    }
+
+    fn begin_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.group_picker = None;
+        self.group_dialog = Some(GroupDialog {
+            group_id: None,
+            name: String::new(),
+            error: None,
+            assign_profile_id: None,
+        });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn begin_rename_group(
+        &mut self,
+        group_id: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(group) = self
+            .state
+            .groups
+            .iter()
+            .find(|group| group.id == group_id)
+        else {
+            return;
+        };
+        let name = group.name.clone();
+        self.group_dialog = Some(GroupDialog {
+            group_id: Some(group_id),
+            name,
+            error: None,
+            assign_profile_id: None,
+        });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn open_new_group_for_profile(
+        &mut self,
+        profile_id: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.group_picker = None;
+        self.group_dialog = Some(GroupDialog {
+            group_id: None,
+            name: String::new(),
+            error: None,
+            assign_profile_id: Some(profile_id),
+        });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn submit_group_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.group_dialog.clone() else {
+            return;
+        };
+        let name = dialog.name.trim().to_string();
+        if name.is_empty() {
+            if let Some(dialog) = &mut self.group_dialog {
+                dialog.error = Some("分组名称不能为空".to_string());
+            }
+            cx.notify();
+            return;
+        }
+        let duplicate = self.state.groups.iter().any(|group| {
+            Some(group.id) != dialog.group_id && group.name.eq_ignore_ascii_case(&name)
+        });
+        if duplicate {
+            if let Some(dialog) = &mut self.group_dialog {
+                dialog.error = Some("已存在同名分组".to_string());
+            }
+            cx.notify();
+            return;
+        }
+
+        if let Some(group_id) = dialog.group_id {
+            self.state.rename_group(group_id, &name);
+            self.status_message = Some(format!("分组已重命名为「{name}」"));
+        } else {
+            let group = Group::new(&name);
+            let group_id = group.id;
+            self.state.add_group(group);
+            if let Some(profile_id) = dialog.assign_profile_id {
+                if let Some(item) = self
+                    .state
+                    .connections
+                    .iter_mut()
+                    .find(|item| item.profile.id == profile_id)
+                {
+                    item.profile.group_id = Some(group_id);
+                }
+            }
+            self.status_message = Some(format!("已创建分组「{name}」"));
+        }
+        self.group_dialog = None;
+        cx.emit(HomeEvent::ProfilesChanged);
+        cx.notify();
+    }
+
+    fn delete_group(&mut self, group_id: uuid::Uuid, cx: &mut Context<Self>) {
+        let name = self
+            .state
+            .groups
+            .iter()
+            .find(|group| group.id == group_id)
+            .map(|group| group.name.clone())
+            .unwrap_or_default();
+        self.state.remove_group(group_id);
+        self.status_message = Some(format!("已删除分组「{name}」，组内连接已移至未分组"));
+        cx.emit(HomeEvent::ProfilesChanged);
+        cx.notify();
+    }
+
+    fn open_group_picker(&mut self, profile_id: uuid::Uuid, cx: &mut Context<Self>) {
+        self.group_picker = Some(GroupPicker { profile_id });
+        self.show_connection_form = false;
+        self.group_dialog = None;
+        cx.notify();
+    }
+
+    fn assign_profile_to_group(
+        &mut self,
+        profile_id: uuid::Uuid,
+        group_id: Option<uuid::Uuid>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(item) = self
+            .state
+            .connections
+            .iter_mut()
+            .find(|item| item.profile.id == profile_id)
+        {
+            item.profile.group_id = group_id;
+        }
+        let group_name = group_id
+            .and_then(|gid| {
+                self.state
+                    .groups
+                    .iter()
+                    .find(|group| group.id == gid)
+                    .map(|group| group.name.clone())
+            })
+            .unwrap_or_else(|| "未分组".to_string());
+        self.group_picker = None;
+        self.status_message = Some(format!("已移动到「{group_name}」"));
+        cx.emit(HomeEvent::ProfilesChanged);
+        cx.notify();
+    }
+
+    fn import_openssh_config(&mut self, cx: &mut Context<Self>) {
+        let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+        else {
+            self.status_message = Some("无法定位用户主目录".to_string());
+            cx.notify();
+            return;
+        };
+        let path = std::path::PathBuf::from(home).join(".ssh").join("config");
+        let hosts = match tabby_ssh::parse_openssh_config(&path) {
+            Ok(hosts) => hosts,
+            Err(error) => {
+                self.status_message = Some(format!("未找到或无法读取 ~/.ssh/config: {error}"));
+                cx.notify();
+                return;
+            }
+        };
+
+        let existing: HashSet<String> = self
+            .state
+            .connections
+            .iter()
+            .map(|item| profile_key(&item.profile))
+            .collect();
+        let mut added = 0usize;
+        for profile in tabby_ssh::openssh_hosts_to_profiles(&hosts) {
+            if existing.contains(&profile_key(&profile)) {
+                continue;
+            }
+            self.state.add_profile(profile);
+            added += 1;
+        }
+
+        if added > 0 {
+            self.status_message = Some(format!("已从 ~/.ssh/config 导入 {added} 个连接"));
+            cx.emit(HomeEvent::ProfilesChanged);
+        } else {
+            self.status_message = Some("~/.ssh/config 中没有新的连接可导入".to_string());
+        }
+        cx.notify();
     }
 }
+
+impl EventEmitter<HomeEvent> for HomeView {}
 
 impl Focusable for HomeView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -337,23 +953,49 @@ impl Focusable for HomeView {
 
 impl Render for HomeView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-        let connections = self.state.filtered_connections();
+        let connections: Vec<(ConnectionItem, usize)> = self
+            .state
+            .filtered_connections()
+            .into_iter()
+            .map(|item| {
+                let index = self
+                    .state
+                    .connections
+                    .iter()
+                    .position(|conn| conn.profile.id == item.profile.id)
+                    .unwrap_or(0);
+                (item.clone(), index)
+            })
+            .collect();
         let view_mode = self.state.view_mode;
+        let total = self.state.connections.len();
+        let has_groups = !self.state.groups.is_empty();
+        let sections = Self::build_sections(&self.state.groups, &connections);
+
+        let content: gpui::AnyElement = if connections.is_empty() {
+            Self::render_empty_state().into_any_element()
+        } else {
+            Self::render_sections(&sections, view_mode, has_groups, cx).into_any_element()
+        };
 
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(rgb(0x1e1e1e))
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::handle_key_down))
             // Header
             .child(
                 div()
                     .h(px(48.0))
+                    .flex_none()
                     .bg(rgb(0x2d2d30))
                     .flex()
                     .flex_row()
                     .items_center()
+                    .gap(px(8.0))
                     .px(px(16.0))
                     .border_b_1()
                     .border_color(rgb(0x3e3e42))
@@ -362,20 +1004,84 @@ impl Render for HomeView {
                             .text_color(rgb(0x007acc))
                             .text_lg()
                             .font_weight(gpui::FontWeight::BOLD)
-                            .child("⚡ Tabby-Rust Home")
+                            .child("⚡ Tabby-Rust"),
                     )
                     .child(div().flex_1())
                     .child(
                         div()
-                            .text_color(rgb(0x858585))
+                            .id("home-local-terminal")
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(rgb(0x3a3a3d))
+                            .text_color(rgb(0xdddddd))
                             .text_sm()
-                            .child(format!("{} connections", self.state.connections.len()))
+                            .hover(|style| style.bg(rgb(0x4a4a4e)))
+                            .child("⌨ 本地终端")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let profile = Profile::new_local("本地终端".to_string());
+                                this.connect(&profile, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("home-import-ssh")
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(rgb(0x3a3a3d))
+                            .text_color(rgb(0xdddddd))
+                            .text_sm()
+                            .hover(|style| style.bg(rgb(0x4a4a4e)))
+                            .child("导入 SSH 配置")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.import_openssh_config(cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("home-new-connection")
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(rgb(0x007acc))
+                            .text_color(rgb(0xffffff))
+                            .text_sm()
+                            .hover(|style| style.bg(rgb(0x1a8ad4)))
+                            .child("＋ 新建连接")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_connection_form(window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("home-settings")
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(rgb(0x3a3a3d))
+                            .text_color(rgb(0xdddddd))
+                            .text_sm()
+                            .hover(|style| style.bg(rgb(0x4a4a4e)))
+                            .child("⚙ 设置")
+                            .on_click(cx.listener(|_this, _, _, cx| {
+                                cx.emit(HomeEvent::OpenSettings);
+                            })),
                     ),
             )
-            // Search bar
+            // Search bar + status message
             .child(
                 div()
-                    .p(px(12.0))
+                    .px(px(12.0))
+                    .pt(px(12.0))
+                    .pb(px(4.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
                     .child(
                         div()
                             .w_full()
@@ -387,53 +1093,90 @@ impl Render for HomeView {
                             .text_color(rgb(0x858585))
                             .text_sm()
                             .child(if self.state.search_query.is_empty() {
-                                "Search connections...".to_string()
+                                "搜索连接...".to_string()
                             } else {
                                 self.state.search_query.clone()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_color(rgb(0x858585))
+                                    .text_xs()
+                                    .child(format!("{total} 个连接")),
+                            )
+                            .child(
+                                div()
+                                    .id("home-new-group")
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(3.0))
+                                    .cursor_pointer()
+                                    .text_color(rgb(0x9cdcfe))
+                                    .text_xs()
+                                    .hover(|style| style.bg(rgb(0x2d2d30)))
+                                    .child("＋ 新建分组")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.begin_new_group(window, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("home-toggle-view")
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(3.0))
+                                    .cursor_pointer()
+                                    .text_color(rgb(0x9cdcfe))
+                                    .text_xs()
+                                    .hover(|style| style.bg(rgb(0x2d2d30)))
+                                    .child(match view_mode {
+                                        HomeViewMode::Grid => "切换为列表视图",
+                                        HomeViewMode::List => "切换为网格视图",
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.state.view_mode = match this.state.view_mode {
+                                            HomeViewMode::Grid => HomeViewMode::List,
+                                            HomeViewMode::List => HomeViewMode::Grid,
+                                        };
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(if let Some(message) = &self.status_message {
+                                div()
+                                    .text_color(rgb(0x9cdcfe))
+                                    .text_xs()
+                                    .child(message.clone())
+                            } else {
+                                div()
                             }),
                     ),
             )
             // Connection grid/list
-            .child({
-                let content: gpui::AnyElement = match view_mode {
-                    HomeViewMode::Grid => Self::render_grid(&connections, cx).into_any_element(),
-                    HomeViewMode::List => Self::render_list(&connections, cx).into_any_element(),
-                };
+            .child(
                 div()
                     .id("home-connections")
                     .flex_1()
+                    .min_h(px(0.0))
                     .overflow_y_scroll()
                     .p(px(12.0))
-                    .child(content)
-            })
-            // Empty state
-            .child(if connections.is_empty() {
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_color(rgb(0x858585))
-                            .text_lg()
-                            .child("No connections yet")
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(0x656565))
-                            .text_sm()
-                            .child("Create a profile or import from OpenSSH config to get started")
-                    )
-            } else {
-                div()
-            })
+                    .child(content),
+            )
             // Sync status bar (FR-F17)
             .child(self.render_sync_status())
             // Context menu overlay (FR-A02)
             .child(self.render_context_menu(cx))
+            // Move-to-group picker
+            .child(self.render_group_picker(cx))
+            // Group create/rename dialog
+            .child(self.render_group_dialog(cx))
+            // New/edit connection dialog
+            .child(self.render_connection_form(cx))
     }
 }
 
@@ -526,8 +1269,8 @@ impl HomeView {
                     .text_sm()
                     .hover(|style| style.bg(rgb(0x007acc)))
                     .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.execute_context_action(action, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.execute_context_action(action, window, cx);
                     }))
             }))
             .into_any_element()
@@ -535,40 +1278,245 @@ impl HomeView {
 }
 
 impl HomeView {
-    fn render_grid<'a>(
-        connections: &[&ConnectionItem],
-        _cx: &mut Context<Self>,
+    fn render_empty_state() -> impl gpui::IntoElement {
+        div()
+            .w_full()
+            .py(px(80.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_color(rgb(0xcccccc))
+                    .text_lg()
+                    .child("还没有连接"),
+            )
+            .child(
+                div()
+                    .text_color(rgb(0x858585))
+                    .text_sm()
+                    .child("点击右上角「＋ 新建连接」添加 SSH 连接，或「导入 SSH 配置」从 ~/.ssh/config 导入"),
+            )
+            .child(
+                div()
+                    .text_color(rgb(0x858585))
+                    .text_sm()
+                    .child("也可以直接点击「⌨ 本地终端」打开本地 shell"),
+            )
+    }
+
+    fn build_sections(
+        groups: &[Group],
+        connections: &[(ConnectionItem, usize)],
+    ) -> Vec<(Option<Group>, Vec<(ConnectionItem, usize)>)> {
+        let mut sections = Vec::new();
+        let mut assigned = vec![false; connections.len()];
+        for group in groups {
+            let items: Vec<(ConnectionItem, usize)> = connections
+                .iter()
+                .enumerate()
+                .filter(|(index, (item, _))| {
+                    let matched = item.profile.group_id == Some(group.id);
+                    if matched {
+                        assigned[*index] = true;
+                    }
+                    matched
+                })
+                .map(|(_, item)| item.clone())
+                .collect();
+            sections.push((Some(group.clone()), items));
+        }
+        let ungrouped: Vec<(ConnectionItem, usize)> = connections
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !assigned[*index])
+            .map(|(_, item)| item.clone())
+            .collect();
+        if !ungrouped.is_empty() || groups.is_empty() {
+            sections.push((None, ungrouped));
+        }
+        sections
+    }
+
+    fn render_sections(
+        sections: &[(Option<Group>, Vec<(ConnectionItem, usize)>)],
+        view_mode: HomeViewMode,
+        has_groups: bool,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .children(sections.iter().map(|(group, items)| {
+                let header: AnyElement = match group {
+                    Some(group) => {
+                        let group_id = group.id;
+                        let name = group.name.clone();
+                        let count = items.len();
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .mb(px(8.0))
+                            .child(
+                                div()
+                                    .text_color(rgb(0x9cdcfe))
+                                    .text_base()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(format!("▾ {name}")),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(0x858585))
+                                    .text_xs()
+                                    .child(format!("{count} 个连接")),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .id(SharedString::new(format!("group-rename-{group_id}")))
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(3.0))
+                                    .cursor_pointer()
+                                    .text_color(rgb(0x9cdcfe))
+                                    .text_xs()
+                                    .hover(|style| style.bg(rgb(0x2d2d30)))
+                                    .child("重命名")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.begin_rename_group(group_id, window, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::new(format!("group-delete-{group_id}")))
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded(px(3.0))
+                                    .cursor_pointer()
+                                    .text_color(rgb(0xf14c4c))
+                                    .text_xs()
+                                    .hover(|style| style.bg(rgb(0x3a2020)))
+                                    .child("删除")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.delete_group(group_id, cx);
+                                    })),
+                            )
+                            .into_any_element()
+                    }
+                    None => {
+                        if has_groups {
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .mb(px(8.0))
+                                .child(
+                                    div()
+                                        .text_color(rgb(0xaaaaaa))
+                                        .text_base()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("未分组"),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(rgb(0x858585))
+                                        .text_xs()
+                                        .child(format!("{} 个连接", items.len())),
+                                )
+                                .into_any_element()
+                        } else {
+                            div().into_any_element()
+                        }
+                    }
+                };
+
+                let body: AnyElement = if items.is_empty() {
+                    div()
+                        .text_color(rgb(0x6f6f6f))
+                        .text_xs()
+                        .child("（空分组，可通过右键「移动到分组」或编辑连接加入）")
+                        .into_any_element()
+                } else {
+                    match view_mode {
+                        HomeViewMode::Grid => {
+                            Self::render_grid(items, cx).into_any_element()
+                        }
+                        HomeViewMode::List => {
+                            Self::render_list(items, cx).into_any_element()
+                        }
+                    }
+                };
+
+                div().flex().flex_col().child(header).child(body)
+            }))
+    }
+
+    fn render_grid(
+        connections: &[(ConnectionItem, usize)],
+        cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
         div()
             .flex()
             .flex_row()
             .flex_wrap()
             .gap(px(12.0))
-            .children(connections.iter().map(|conn| Self::render_card(conn)))
+            .children(
+                connections
+                    .iter()
+                    .map(|(conn, index)| Self::render_card(conn, *index, cx)),
+            )
     }
 
-    fn render_list<'a>(
-        connections: &[&ConnectionItem],
-        _cx: &mut Context<Self>,
+    fn render_list(
+        connections: &[(ConnectionItem, usize)],
+        cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
         div()
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .children(connections.iter().map(|conn| Self::render_row(conn)))
+            .children(
+                connections
+                    .iter()
+                    .map(|(conn, index)| Self::render_row(conn, *index, cx)),
+            )
     }
 
-    fn render_card(conn: &ConnectionItem) -> impl gpui::IntoElement {
+    fn render_card(
+        conn: &ConnectionItem,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let profile = conn.profile.clone();
+        let profile_id = conn.profile.id;
         div()
+            .id(SharedString::new(format!("conn-card-{}", conn.profile.id)))
             .w(px(220.0))
             .p(px(12.0))
             .bg(rgb(0x252526))
             .rounded(px(6.0))
             .border_1()
             .border_color(rgb(0x3e3e42))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0x2d2d30)).border_color(rgb(0x007acc)))
             .flex()
             .flex_col()
             .gap(px(6.0))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.connect(&profile, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.open_context_menu(index, event.position, cx);
+                }),
+            )
             .child(
                 div()
                     .flex()
@@ -583,30 +1531,65 @@ impl HomeView {
                     )
                     .child(
                         div()
-                            .text_color(rgb(0xcccccc))
+                            .text_color(rgb(0xdddddd))
                             .text_base()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(conn.profile.name.clone()),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id(SharedString::new(format!("conn-edit-{profile_id}")))
+                            .px(px(5.0))
+                            .py(px(2.0))
+                            .rounded(px(3.0))
+                            .cursor_pointer()
+                            .text_color(rgb(0x9cdcfe))
+                            .text_xs()
+                            .hover(|style| style.bg(rgb(0x3e3e42)))
+                            .child("✎ 编辑")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.begin_edit_profile(profile_id, window, cx);
+                            })),
                     ),
             )
             .child(
                 div()
-                    .text_color(rgb(0x858585))
+                    .text_color(rgb(0x969696))
                     .text_sm()
                     .child(conn.summary()),
             )
     }
 
-    fn render_row(conn: &ConnectionItem) -> impl gpui::IntoElement {
+    fn render_row(
+        conn: &ConnectionItem,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let profile = conn.profile.clone();
+        let profile_id = conn.profile.id;
         div()
+            .id(SharedString::new(format!("conn-row-{}", conn.profile.id)))
             .w_full()
             .p(px(8.0))
             .bg(rgb(0x252526))
             .rounded(px(4.0))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0x2d2d30)))
             .flex()
             .flex_row()
             .items_center()
             .gap(px(10.0))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.connect(&profile, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.open_context_menu(index, event.position, cx);
+                }),
+            )
             .child(
                 div()
                     .text_color(rgb(0x007acc))
@@ -614,17 +1597,415 @@ impl HomeView {
             )
             .child(
                 div()
-                    .text_color(rgb(0xcccccc))
+                    .text_color(rgb(0xdddddd))
                     .text_base()
                     .child(conn.profile.name.clone()),
             )
             .child(div().flex_1())
             .child(
                 div()
-                    .text_color(rgb(0x858585))
+                    .text_color(rgb(0x969696))
                     .text_sm()
                     .child(conn.summary()),
             )
+            .child(
+                div()
+                    .id(SharedString::new(format!("conn-row-edit-{profile_id}")))
+                    .px(px(5.0))
+                    .py(px(2.0))
+                    .rounded(px(3.0))
+                    .cursor_pointer()
+                    .text_color(rgb(0x9cdcfe))
+                    .text_xs()
+                    .hover(|style| style.bg(rgb(0x3e3e42)))
+                    .child("✎ 编辑")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.begin_edit_profile(profile_id, window, cx);
+                    })),
+            )
+    }
+
+    fn render_connection_form(&self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.show_connection_form {
+            return div().into_any_element();
+        }
+        let form = &self.connection_form;
+        let is_editing = self.editing_profile_id.is_some();
+        let title = if is_editing {
+            "编辑 SSH 连接"
+        } else {
+            "新建 SSH 连接"
+        };
+
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x000000aa))
+            .child(
+                div()
+                    .w(px(440.0))
+                    .p(px(18.0))
+                    .bg(rgb(0x252526))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(rgb(0x4a4a4e))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .text_color(rgb(0xffffff))
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .children((0..CONNECTION_FORM_FIELDS).map(|idx| {
+                        let is_focused = form.focused == idx;
+                        let raw = form.field_value(idx);
+                        let display = if idx == 5 && !raw.is_empty() {
+                            "•".repeat(raw.chars().count())
+                        } else if raw.is_empty() {
+                            ConnectionForm::field_placeholder(idx).to_string()
+                        } else {
+                            raw.to_string()
+                        };
+                        let text_color = if raw.is_empty() {
+                            rgb(0x6f6f6f)
+                        } else {
+                            rgb(0xeeeeee)
+                        };
+                        div()
+                            .id(SharedString::new(format!("form-field-{idx}")))
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.connection_form.focused = idx;
+                                window.focus(&this.focus_handle, cx);
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x9a9a9a))
+                                    .child(ConnectionForm::field_label(idx)),
+                            )
+                            .child(
+                                div()
+                                    .px(px(8.0))
+                                    .py(px(6.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(0x1e1e1e))
+                                    .border_1()
+                                    .border_color(if is_focused {
+                                        rgb(0x007acc)
+                                    } else {
+                                        rgb(0x3e3e42)
+                                    })
+                                    .text_sm()
+                                    .text_color(text_color)
+                                    .child(display),
+                            )
+                    }))
+                    .child(if let Some(error) = &form.error {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0xf14c4c))
+                            .child(error.clone())
+                    } else {
+                        div()
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x858585))
+                            .child("Tab/↑↓ 切换字段 · Enter 保存 · Esc 取消"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("form-cancel")
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .rounded(px(4.0))
+                                    .cursor_pointer()
+                                    .bg(rgb(0x3a3a3d))
+                                    .text_sm()
+                                    .text_color(rgb(0xcccccc))
+                                    .hover(|style| style.bg(rgb(0x4a4a4e)))
+                                    .child("取消")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_connection_form(cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("form-save")
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .rounded(px(4.0))
+                                    .cursor_pointer()
+                                    .bg(rgb(0x007acc))
+                                    .text_sm()
+                                    .text_color(rgb(0xffffff))
+                                    .hover(|style| style.bg(rgb(0x1a8ad4)))
+                                    .child(if is_editing { "保存修改" } else { "保存连接" })
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.submit_connection_form(window, cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_group_picker(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(picker) = self.group_picker.as_ref() else {
+            return div().into_any_element();
+        };
+        let profile_id = picker.profile_id;
+        let groups: Vec<(uuid::Uuid, String)> = self
+            .state
+            .groups
+            .iter()
+            .map(|group| (group.id, group.name.clone()))
+            .collect();
+        let group_options: Vec<AnyElement> = groups
+            .into_iter()
+            .map(|(group_id, name)| {
+                div()
+                    .id(SharedString::new(format!("group-pick-{group_id}")))
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .bg(rgb(0x1e1e1e))
+                    .text_color(rgb(0xcccccc))
+                    .text_sm()
+                    .hover(|style| style.bg(rgb(0x3e3e42)))
+                    .child(name)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.assign_profile_to_group(profile_id, Some(group_id), cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x000000aa))
+            .child(
+                div()
+                    .w(px(320.0))
+                    .p(px(16.0))
+                    .bg(rgb(0x252526))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(rgb(0x4a4a4e))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_color(rgb(0xffffff))
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("移动到分组"),
+                    )
+                    .child(
+                        div()
+                            .id("group-pick-none")
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(rgb(0x1e1e1e))
+                            .text_color(rgb(0xcccccc))
+                            .text_sm()
+                            .hover(|style| style.bg(rgb(0x3e3e42)))
+                            .child("未分组")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.assign_profile_to_group(profile_id, None, cx);
+                            })),
+                    )
+                    .children(group_options)
+                    .child(
+                        div()
+                            .id("group-pick-new")
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .text_color(rgb(0x9cdcfe))
+                            .text_sm()
+                            .hover(|style| style.bg(rgb(0x3e3e42)))
+                            .child("＋ 新建分组并移入")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_new_group_for_profile(profile_id, window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .justify_end()
+                            .child(
+                                div()
+                                    .id("group-pick-cancel")
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .rounded(px(4.0))
+                                    .cursor_pointer()
+                                    .bg(rgb(0x3a3a3d))
+                                    .text_sm()
+                                    .text_color(rgb(0xcccccc))
+                                    .hover(|style| style.bg(rgb(0x4a4a4e)))
+                                    .child("取消")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.group_picker = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_group_dialog(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(dialog) = self.group_dialog.as_ref() else {
+            return div().into_any_element();
+        };
+        let is_rename = dialog.group_id.is_some();
+        let title = if is_rename { "重命名分组" } else { "新建分组" };
+        let display = if dialog.name.is_empty() {
+            "输入分组名称".to_string()
+        } else {
+            dialog.name.clone()
+        };
+        let text_color = if dialog.name.is_empty() {
+            rgb(0x6f6f6f)
+        } else {
+            rgb(0xeeeeee)
+        };
+
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x000000aa))
+            .child(
+                div()
+                    .w(px(340.0))
+                    .p(px(16.0))
+                    .bg(rgb(0x252526))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(rgb(0x4a4a4e))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .text_color(rgb(0xffffff))
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id("group-dialog-input")
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .rounded(px(4.0))
+                            .bg(rgb(0x1e1e1e))
+                            .border_1()
+                            .border_color(rgb(0x007acc))
+                            .text_sm()
+                            .text_color(text_color)
+                            .child(display)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                window.focus(&this.focus_handle, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(if let Some(error) = &dialog.error {
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0xf14c4c))
+                            .child(error.clone())
+                    } else {
+                        div()
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(0x858585))
+                            .child("Enter 保存 · Esc 取消"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("group-dialog-cancel")
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .rounded(px(4.0))
+                                    .cursor_pointer()
+                                    .bg(rgb(0x3a3a3d))
+                                    .text_sm()
+                                    .text_color(rgb(0xcccccc))
+                                    .hover(|style| style.bg(rgb(0x4a4a4e)))
+                                    .child("取消")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.group_dialog = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("group-dialog-save")
+                                    .px(px(12.0))
+                                    .py(px(6.0))
+                                    .rounded(px(4.0))
+                                    .cursor_pointer()
+                                    .bg(rgb(0x007acc))
+                                    .text_sm()
+                                    .text_color(rgb(0xffffff))
+                                    .hover(|style| style.bg(rgb(0x1a8ad4)))
+                                    .child("保存")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.submit_group_dialog(cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .into_any_element()
     }
 }
 

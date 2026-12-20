@@ -1,8 +1,15 @@
 use gpui::{
-    App, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 use tabby_settings::{AppSettings, SettingsManager};
+
+/// Events emitted by the settings view.
+#[derive(Debug, Clone)]
+pub enum SettingsEvent {
+    /// The user asked to leave the settings view.
+    Close,
+}
 
 /// Which settings section is currently displayed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,11 +87,28 @@ impl SettingsView {
 
         div()
             .w(px(160.0))
+            .h_full()
             .flex()
             .flex_col()
             .gap(px(2.0))
             .p(px(8.0))
             .bg(rgb(0x252526))
+            .child(
+                div()
+                    .id("settings-back")
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .mb(px(6.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .text_color(rgb(0x9cdcfe))
+                    .text_sm()
+                    .hover(|style| style.bg(rgb(0x3e3e42)))
+                    .child("← 返回首页")
+                    .on_click(cx.listener(|_this, _, _, cx| {
+                        cx.emit(SettingsEvent::Close);
+                    })),
+            )
             .children(sections.into_iter().map(|section| {
                 let is_active = self.active_section == section;
                 let id_name: SharedString =
@@ -488,6 +512,8 @@ impl Focusable for SettingsView {
         self.focus_handle.clone()
     }
 }
+
+impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {

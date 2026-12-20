@@ -1,0 +1,247 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use anyhow::Result;
+use russh::ChannelMsg;
+use tabby_core::profile::{Profile, ProfileOptions};
+use tabby_ssh::{KnownHosts, SshCredentials, SshSession};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+/// Commands sent from the UI thread to an SSH session worker.
+pub enum SshCommand {
+    Input(Vec<u8>),
+    Resize { cols: u16, rows: u16 },
+    Shutdown,
+}
+
+/// Parameters needed to open an interactive SSH shell.
+pub struct SshLaunchConfig {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub password: Option<String>,
+    pub private_key_path: Option<String>,
+}
+
+impl SshLaunchConfig {
+    pub fn from_profile(profile: &Profile) -> Option<Self> {
+        let ProfileOptions::Ssh(ssh) = &profile.options else {
+            return None;
+        };
+        let user = ssh
+            .user
+            .clone()
+            .filter(|user| !user.trim().is_empty())
+            .or_else(default_username)
+            .unwrap_or_else(|| "root".to_string());
+        Some(Self {
+            host: ssh.host.clone(),
+            port: ssh.port.unwrap_or(22),
+            user,
+            password: ssh
+                .password
+                .clone()
+                .filter(|password| !password.is_empty()),
+            private_key_path: ssh
+                .private_key_path
+                .clone()
+                .filter(|path| !path.trim().is_empty()),
+        })
+    }
+}
+
+/// Run an interactive SSH session on a dedicated thread with its own tokio
+/// runtime; terminal output is forwarded to `output` and UI input arrives on
+/// `commands`.
+pub fn run_ssh_session(
+    config: SshLaunchConfig,
+    mut commands: UnboundedReceiver<SshCommand>,
+    output: UnboundedSender<Vec<u8>>,
+) {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            send_error(&output, &format!("无法启动 SSH 运行时: {error}"));
+            return;
+        }
+    };
+
+    runtime.block_on(async move {
+        let credentials = match resolve_credentials(&config) {
+            Ok(credentials) => credentials,
+            Err(error) => {
+                send_error(&output, &error.to_string());
+                return;
+            }
+        };
+
+        let known_hosts = Arc::new(Mutex::new(KnownHosts::new()));
+        let connect = SshSession::connect_accepting_new_hosts(
+            &config.host,
+            config.port,
+            &config.user,
+            credentials,
+            known_hosts,
+        )
+        .await;
+
+        let mut session = match connect {
+            Ok(session) => session,
+            Err(error) => {
+                send_error(&output, &format!("连接失败: {error:#}"));
+                return;
+            }
+        };
+
+        let mut shell = match session.open_shell(80, 24).await {
+            Ok(shell) => shell,
+            Err(error) => {
+                send_error(&output, &format!("打开远程终端失败: {error:#}"));
+                let _ = session.disconnect().await;
+                return;
+            }
+        };
+
+        // Remove the "connecting" status line printed before the handshake.
+        let _ = output.send(b"\x1b[1A\r\x1b[2K".to_vec());
+
+        enum Event {
+            Remote(Option<ChannelMsg>),
+            Command(Option<SshCommand>),
+        }
+
+        loop {
+            let event = tokio::select! {
+                message = shell.next_message() => Event::Remote(message),
+                command = commands.recv() => Event::Command(command),
+            };
+
+            match event {
+                Event::Remote(Some(ChannelMsg::Data { data })) => {
+                    if output.send(data.to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Event::Remote(Some(ChannelMsg::ExtendedData { data, ext })) => {
+                    if ext == 1 && output.send(data.to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Event::Remote(Some(ChannelMsg::Eof))
+                | Event::Remote(Some(ChannelMsg::Close))
+                | Event::Remote(None) => {
+                    let _ = output.send(
+                        "\r\n\x1b[33m[SSH 会话已结束]\x1b[0m\r\n"
+                            .to_string()
+                            .into_bytes(),
+                    );
+                    break;
+                }
+                Event::Remote(_) => {}
+                Event::Command(Some(SshCommand::Input(bytes))) => {
+                    let _ = shell.send_input(bytes).await;
+                }
+                Event::Command(Some(SshCommand::Resize { cols, rows })) => {
+                    let _ = shell.resize(cols as u32, rows as u32).await;
+                }
+                Event::Command(Some(SshCommand::Shutdown)) | Event::Command(None) => {
+                    let _ = shell.close().await;
+                    let _ = session.disconnect().await;
+                    break;
+                }
+            }
+        }
+    });
+}
+
+fn send_error(output: &UnboundedSender<Vec<u8>>, message: &str) {
+    let text = format!("\r\n\x1b[31m[SSH] {message}\x1b[0m\r\n");
+    let _ = output.send(text.into_bytes());
+}
+
+fn resolve_credentials(config: &SshLaunchConfig) -> Result<SshCredentials> {
+    if let Some(key_path) = &config.private_key_path {
+        return Ok(SshCredentials::PublicKey {
+            key_path: expand_tilde(key_path),
+            passphrase: None,
+        });
+    }
+    if let Some(password) = &config.password {
+        return Ok(SshCredentials::Password(password.clone()));
+    }
+    if let Some(home) = home_dir() {
+        for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
+            let path = home.join(".ssh").join(name);
+            if path.is_file() {
+                return Ok(SshCredentials::PublicKey {
+                    key_path: path.to_string_lossy().into_owned(),
+                    passphrase: None,
+                });
+            }
+        }
+    }
+    anyhow::bail!(
+        "未配置密码或私钥（请在连接中填写密码或私钥路径，或在 ~/.ssh 下放置 id_ed25519 / id_rsa）"
+    )
+}
+
+fn expand_tilde(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("~/") {
+        if let Some(home) = home_dir() {
+            return home.join(rest).to_string_lossy().into_owned();
+        }
+    }
+    path.to_string()
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+fn default_username() -> Option<String> {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok()
+        .filter(|user| !user.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tabby_core::profile::Profile;
+
+    #[test]
+    fn launch_config_uses_profile_fields() {
+        let mut profile = Profile::new_ssh("Server".to_string(), "example.com".to_string());
+        if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
+            ssh.user = Some("alice".to_string());
+            ssh.port = Some(2222);
+            ssh.password = Some("secret".to_string());
+        }
+        let config = SshLaunchConfig::from_profile(&profile).unwrap();
+        assert_eq!(config.host, "example.com");
+        assert_eq!(config.port, 2222);
+        assert_eq!(config.user, "alice");
+        assert_eq!(config.password.as_deref(), Some("secret"));
+        assert!(config.private_key_path.is_none());
+    }
+
+    #[test]
+    fn launch_config_returns_none_for_local_profile() {
+        let profile = Profile::new_local("Local".to_string());
+        assert!(SshLaunchConfig::from_profile(&profile).is_none());
+    }
+
+    #[test]
+    fn launch_config_defaults_port_and_user() {
+        let profile = Profile::new_ssh("Server".to_string(), "example.com".to_string());
+        let config = SshLaunchConfig::from_profile(&profile).unwrap();
+        assert_eq!(config.port, 22);
+        assert!(!config.user.is_empty());
+    }
+}

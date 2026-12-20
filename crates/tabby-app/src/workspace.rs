@@ -3,32 +3,52 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::tty;
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, div, px, rgb,
 };
 use std::sync::{Arc, Mutex};
+use tabby_core::profile::{Profile, ProfileOptions};
 use tabby_core::split::{SplitDirection, SplitTree};
+use tabby_local::ShellDetector;
 use tabby_terminal::color::ColorScheme;
 use tabby_terminal::terminal::TerminalSize;
 use tabby_terminal::vterm::{ChannelListener, TerminalCore};
 use tabby_terminal::view::{InputWriter, TerminalView, TerminalViewConfig};
+use tokio::sync::mpsc::UnboundedSender;
+use uuid::Uuid;
+
+use crate::home::HomeView;
+use crate::session::{self, SshCommand, SshLaunchConfig};
+use crate::settings::{SettingsEvent, SettingsView};
 
 /// A local PTY session backed by alacritty_terminal's EventLoop.
 pub struct LocalPtySession {
     #[allow(dead_code)]
-    join_handle: Option<std::thread::JoinHandle<(alacritty_terminal::event_loop::EventLoop<tty::Pty, ChannelListener>, alacritty_terminal::event_loop::State)>>,
+    join_handle: Option<
+        std::thread::JoinHandle<(
+            alacritty_terminal::event_loop::EventLoop<tty::Pty, ChannelListener>,
+            alacritty_terminal::event_loop::State,
+        )>,
+    >,
     sender: EventLoopSender,
 }
 
 impl LocalPtySession {
     /// Spawn a local shell in a PTY, feeding a shared TerminalCore.
+    ///
+    /// Returns the session together with the event receiver of the event
+    /// loop's proxy, so callers can be notified when the grid changes.
     pub fn spawn(
         shell: &str,
         args: Vec<String>,
         cols: u16,
         rows: u16,
         core: Arc<FairMutex<Term<ChannelListener>>>,
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<(
+        Self,
+        crossbeam_channel::Receiver<alacritty_terminal::event::Event>,
+    )> {
         let mut options = tty::Options::default();
         options.shell = Some(tty::Shell::new(shell.to_string(), args));
         options.drain_on_exit = false;
@@ -41,10 +61,7 @@ impl LocalPtySession {
         };
 
         let pty = tty::new(&options, window_size, 0)?;
-        // The EventLoop needs an event proxy of the same type as the Term's
-        // listener. We create a fresh ChannelListener with a throwaway channel;
-        // TerminalCore drains its own event channel separately.
-        let (event_tx, _event_rx) = crossbeam_channel::unbounded();
+        let (event_tx, event_rx) = crossbeam_channel::unbounded();
         let event_loop = EventLoop::new(
             core.clone(),
             ChannelListener::new(event_tx),
@@ -55,10 +72,13 @@ impl LocalPtySession {
         let sender = event_loop.channel();
         let join_handle = event_loop.spawn();
 
-        Ok(Self {
-            join_handle: Some(join_handle),
-            sender,
-        })
+        Ok((
+            Self {
+                join_handle: Some(join_handle),
+                sender,
+            },
+            event_rx,
+        ))
     }
 
     pub fn send_input(&self, bytes: &[u8]) {
@@ -104,110 +124,378 @@ impl InputWriter for PtyInputWriter {
     }
 }
 
-/// The main workspace view: tab bar + terminal area.
+/// An InputWriter that forwards bytes to a background SSH session.
+struct SshInputWriter {
+    commands: UnboundedSender<SshCommand>,
+}
+
+impl InputWriter for SshInputWriter {
+    fn write(&self, bytes: &[u8]) {
+        let _ = self.commands.send(SshCommand::Input(bytes.to_vec()));
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        let _ = self.commands.send(SshCommand::Resize { cols, rows });
+    }
+}
+
+/// The backing session of a terminal tab.
+enum TabSession {
+    Local {
+        session: Arc<Mutex<Option<LocalPtySession>>>,
+    },
+    Ssh {
+        commands: UnboundedSender<SshCommand>,
+    },
+    /// A terminal showing a static message (e.g. errors or unsupported types).
+    None,
+}
+
+impl TabSession {
+    fn shutdown(&self) {
+        match self {
+            TabSession::Local { session } => {
+                if let Some(session) = session.lock().unwrap().take() {
+                    session.shutdown();
+                }
+            }
+            TabSession::Ssh { commands } => {
+                let _ = commands.send(SshCommand::Shutdown);
+            }
+            TabSession::None => {}
+        }
+    }
+}
+
+struct TabEntry {
+    id: Uuid,
+    title: SharedString,
+    terminal: Entity<TerminalView>,
+    session: TabSession,
+    /// Keeps the output-forwarding task alive for as long as the tab exists.
+    _output_task: Option<Task<()>>,
+}
+
+/// Which tab is currently shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveTab {
+    Home,
+    Terminal(Uuid),
+}
+
+/// The main workspace view: a pinned Home tab, terminal tabs, and content area.
 pub struct WorkspaceView {
     focus_handle: FocusHandle,
-    terminal: Entity<TerminalView>,
-    #[allow(dead_code)]
-    pty_session: Arc<Mutex<Option<LocalPtySession>>>,
-    tab_title: String,
+    home: Entity<HomeView>,
+    settings: Entity<SettingsView>,
+    show_settings: bool,
+    tabs: Vec<TabEntry>,
+    active: ActiveTab,
     /// Split tree managing nested panes (FR-B02).
     split_tree: SplitTree,
     /// The terminal id of the currently focused leaf.
-    focused_leaf: Option<uuid::Uuid>,
+    focused_leaf: Option<Uuid>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl WorkspaceView {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let focus_handle = cx.focus_handle();
-
-        // Create the terminal core.
-        let scheme = ColorScheme::default();
-        let size = TerminalSize { cols: 80, rows: 24 };
-        let mut core = TerminalCore::with_history(size, &scheme, 10_000);
-
-        // Spawn a local PTY session.
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-        let term_handle = core.term_handle();
-
-        let pty_session = LocalPtySession::spawn(&shell, vec![], 80, 24, term_handle)
-            .ok()
-            .map(|s| Arc::new(Mutex::new(Some(s))));
-
-        // Create the input writer.
-        let input_writer: Option<Arc<Mutex<dyn InputWriter>>> = pty_session.as_ref().map(|session| {
-            let writer = PtyInputWriter::new(session.clone());
-            Arc::new(Mutex::new(writer)) as Arc<Mutex<dyn InputWriter>>
-        });
-
-        let config = TerminalViewConfig::default();
-        let terminal = cx.new(|cx| {
-            let mut view = TerminalView::new(core, config, cx);
-            if let Some(writer) = input_writer {
-                view = view.with_input_writer(writer);
-            }
-            view
-        });
-
+    /// Create a workspace starting on the pinned Home tab.
+    pub fn new(
+        home: Entity<HomeView>,
+        settings: Entity<SettingsView>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let settings_subscription =
+            cx.subscribe(&settings, |this, _settings, _event: &SettingsEvent, cx| {
+                this.show_settings = false;
+                cx.notify();
+            });
         Self {
-            focus_handle,
-            terminal,
-            pty_session: pty_session.unwrap_or_else(|| Arc::new(Mutex::new(None))),
-            tab_title: "Terminal".to_string(),
+            focus_handle: cx.focus_handle(),
+            home,
+            settings,
+            show_settings: false,
+            tabs: Vec::new(),
+            active: ActiveTab::Home,
             split_tree: SplitTree::new(),
             focused_leaf: None,
+            _subscriptions: vec![settings_subscription],
         }
     }
 
+    /// Show the settings view inside the Home tab.
+    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.active = ActiveTab::Home;
+        self.show_settings = true;
+        cx.notify();
+    }
+
+    pub fn tab_count(&self) -> usize {
+        self.tabs.len()
+    }
+
+    /// Open a new tab for the given connection profile and make it active.
+    pub fn open_profile(&mut self, profile: &Profile, cx: &mut Context<Self>) {
+        let title = profile.name.clone();
+        let tab = match &profile.options {
+            ProfileOptions::Local { command } => {
+                self.build_local_tab(title, command.clone(), cx)
+            }
+            ProfileOptions::Ssh(_) => self.build_ssh_tab(profile, title, cx),
+            ProfileOptions::Serial(serial) => self.build_message_tab(
+                title,
+                format!(
+                    "[提示] 暂不支持在应用中直接打开串口连接 {}（{} baud）。",
+                    serial.port, serial.baud_rate
+                ),
+                cx,
+            ),
+            ProfileOptions::Telnet(telnet) => self.build_message_tab(
+                title,
+                format!(
+                    "[提示] 暂不支持在应用中直接打开 Telnet 连接 {}:{}。",
+                    telnet.host,
+                    telnet.port.unwrap_or(23)
+                ),
+                cx,
+            ),
+        };
+        self.push_tab(tab, cx);
+    }
+
+    /// Open a new local shell tab.
     pub fn new_tab(&mut self, cx: &mut Context<Self>) {
-        // For now, just recreate the terminal (single-tab MVP).
-        // Multi-tab support will be added in a future iteration.
+        let tab = self.build_local_tab("本地终端".to_string(), None, cx);
+        self.push_tab(tab, cx);
+    }
+
+    fn push_tab(&mut self, tab: TabEntry, cx: &mut Context<Self>) {
+        let id = tab.id;
+        self.tabs.push(tab);
+        self.active = ActiveTab::Terminal(id);
+        self.show_settings = false;
+        cx.notify();
+    }
+
+    fn build_local_tab(
+        &mut self,
+        title: String,
+        command: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> TabEntry {
+        let scheme = ColorScheme::default();
+        let size = TerminalSize { cols: 80, rows: 24 };
+        let core = TerminalCore::with_history(size, &scheme, 10_000);
+        let term_handle = core.term_handle();
+
+        let (shell, args) = if let Some(command) = command.filter(|c| !c.trim().is_empty()) {
+            #[cfg(target_os = "windows")]
+            {
+                (
+                    "cmd.exe".to_string(),
+                    vec!["/C".to_string(), command],
+                )
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                ("/bin/sh".to_string(), vec!["-lc".to_string(), command])
+            }
+        } else {
+            let shell = std::env::var("SHELL")
+                .ok()
+                .filter(|shell| !shell.is_empty())
+                .or_else(|| ShellDetector::detect_default().map(|info| info.path))
+                .unwrap_or_else(|| "/bin/zsh".to_string());
+            (shell, Vec::new())
+        };
+
+        match LocalPtySession::spawn(&shell, args, 80, 24, term_handle) {
+            Ok((session, wake_rx)) => {
+                let session = Arc::new(Mutex::new(Some(session)));
+                let writer: Arc<Mutex<dyn InputWriter>> =
+                    Arc::new(Mutex::new(PtyInputWriter::new(session.clone())));
+
+                let terminal = cx.new(|cx| {
+                    TerminalView::new(core, TerminalViewConfig::default(), cx)
+                        .with_input_writer(writer)
+                });
+
+                // Bridge alacritty's crossbeam wakeup events to a tokio channel
+                // polled by a GPUI foreground task.
+                let (notify_tx, mut notify_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+                let _ = std::thread::Builder::new()
+                    .name("pty-wakeup".into())
+                    .spawn(move || {
+                        while wake_rx.recv().is_ok() {
+                            if notify_tx.send(()).is_err() {
+                                break;
+                            }
+                        }
+                    });
+
+                let terminal_weak = terminal.downgrade();
+                let output_task = cx.spawn(async move |_this, cx| {
+                    while notify_rx.recv().await.is_some() {
+                        let updated = terminal_weak.update(cx, |view, cx| {
+                            let _ = view.core_mut().drain_events();
+                            cx.notify();
+                        });
+                        if updated.is_err() {
+                            break;
+                        }
+                    }
+                });
+
+                TabEntry {
+                    id: Uuid::new_v4(),
+                    title: SharedString::new(title),
+                    terminal,
+                    session: TabSession::Local { session },
+                    _output_task: Some(output_task),
+                }
+            }
+            Err(error) => {
+                self.build_message_tab(title, format!("启动本地 shell 失败: {error:#}"), cx)
+            }
+        }
+    }
+
+    fn build_ssh_tab(
+        &mut self,
+        profile: &Profile,
+        title: String,
+        cx: &mut Context<Self>,
+    ) -> TabEntry {
+        let Some(launch) = SshLaunchConfig::from_profile(profile) else {
+            return self.build_message_tab(title, "无效的 SSH 配置".to_string(), cx);
+        };
+
         let scheme = ColorScheme::default();
         let size = TerminalSize { cols: 80, rows: 24 };
         let mut core = TerminalCore::with_history(size, &scheme, 10_000);
-        let term_handle = core.term_handle();
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+        let status = format!(
+            "\x1b[38;5;244m正在连接 {}@{}:{} ...\x1b[0m\r\n",
+            launch.user, launch.host, launch.port
+        );
+        core.input(status.as_bytes());
 
-        let pty_session = LocalPtySession::spawn(&shell, vec![], 80, 24, term_handle)
-            .ok()
-            .map(|s| Arc::new(Mutex::new(Some(s))));
+        let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SshCommand>();
+        let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let writer: Arc<Mutex<dyn InputWriter>> = Arc::new(Mutex::new(SshInputWriter {
+            commands: command_tx.clone(),
+        }));
 
-        let input_writer: Option<Arc<Mutex<dyn InputWriter>>> = pty_session.as_ref().map(|session| {
-            let writer = PtyInputWriter::new(session.clone());
-            Arc::new(Mutex::new(writer)) as Arc<Mutex<dyn InputWriter>>
+        let terminal = cx.new(|cx| {
+            TerminalView::new(core, TerminalViewConfig::default(), cx).with_input_writer(writer)
         });
 
-        let config = TerminalViewConfig::default();
-        self.terminal = cx.new(|cx| {
-            let mut view = TerminalView::new(core, config, cx);
-            if let Some(writer) = input_writer {
-                view = view.with_input_writer(writer);
+        let worker_output = output_tx.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("tabby-ssh".into())
+            .spawn(move || session::run_ssh_session(launch, command_rx, output_tx))
+        {
+            let _ = worker_output.send(
+                format!("\r\n\x1b[31m[SSH] 无法启动 SSH 线程: {error}\x1b[0m\r\n").into_bytes(),
+            );
+        }
+
+        let terminal_weak = terminal.downgrade();
+        let output_task = cx.spawn(async move |_this, cx| {
+            while let Some(bytes) = output_rx.recv().await {
+                let updated = terminal_weak.update(cx, |view, cx| {
+                    view.feed_input(&bytes, cx);
+                });
+                if updated.is_err() {
+                    break;
+                }
             }
-            view
         });
-        self.pty_session = pty_session.unwrap_or_else(|| Arc::new(Mutex::new(None)));
+
+        TabEntry {
+            id: Uuid::new_v4(),
+            title: SharedString::new(title),
+            terminal,
+            session: TabSession::Ssh {
+                commands: command_tx,
+            },
+            _output_task: Some(output_task),
+        }
+    }
+
+    fn build_message_tab(
+        &mut self,
+        title: String,
+        message: String,
+        cx: &mut Context<Self>,
+    ) -> TabEntry {
+        let scheme = ColorScheme::default();
+        let size = TerminalSize { cols: 80, rows: 24 };
+        let mut core = TerminalCore::with_history(size, &scheme, 10_000);
+        let text = format!("\x1b[33m{message}\x1b[0m\r\n");
+        core.input(text.as_bytes());
+        let terminal = cx.new(|cx| {
+            TerminalView::new(core, TerminalViewConfig::default(), cx)
+        });
+        TabEntry {
+            id: Uuid::new_v4(),
+            title: SharedString::new(title),
+            terminal,
+            session: TabSession::None,
+            _output_task: None,
+        }
+    }
+
+    pub fn switch_to_home(&mut self, cx: &mut Context<Self>) {
+        self.active = ActiveTab::Home;
+        self.show_settings = false;
+        cx.notify();
+    }
+
+    pub fn switch_tab(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if self.tabs.iter().any(|tab| tab.id == id) {
+            self.active = ActiveTab::Terminal(id);
+            cx.notify();
+        }
+    }
+
+    pub fn close_tab(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        let tab = self.tabs.remove(index);
+        tab.session.shutdown();
+
+        if self.active == ActiveTab::Terminal(id) {
+            self.active = if self.tabs.is_empty() {
+                ActiveTab::Home
+            } else {
+                let neighbor = index.min(self.tabs.len() - 1);
+                ActiveTab::Terminal(self.tabs[neighbor].id)
+            };
+        }
+
         cx.notify();
     }
 
     /// Split the current view horizontally (side by side) (FR-B02).
+    #[allow(dead_code)]
     pub fn split_horizontal(&mut self, cx: &mut Context<Self>) {
         self.do_split(SplitDirection::Horizontal, cx);
     }
 
     /// Split the current view vertically (top/bottom) (FR-B02).
+    #[allow(dead_code)]
     pub fn split_vertical(&mut self, cx: &mut Context<Self>) {
         self.do_split(SplitDirection::Vertical, cx);
     }
 
     fn do_split(&mut self, direction: SplitDirection, cx: &mut Context<Self>) {
-        // Initialize the split tree with the current terminal if empty.
         if self.split_tree.root().is_none() {
             let terminal_id = uuid::Uuid::new_v4();
             self.split_tree = SplitTree::with_terminal(terminal_id);
             self.focused_leaf = Some(terminal_id);
         }
 
-        // Split the focused node (or root).
         let node_to_split = self.focused_leaf.unwrap_or_else(|| {
             self.split_tree
                 .get_leaves()
@@ -217,7 +505,6 @@ impl WorkspaceView {
         });
 
         if let Some(new_branch_id) = self.split_tree.split_node(node_to_split, direction) {
-            // The new branch contains a new leaf; focus it.
             let leaves = self.split_tree.get_leaves();
             if let Some(&last_leaf) = leaves.last() {
                 self.focused_leaf = Some(last_leaf);
@@ -233,10 +520,10 @@ impl WorkspaceView {
     }
 
     /// Close the currently focused split pane.
+    #[allow(dead_code)]
     pub fn close_pane(&mut self, cx: &mut Context<Self>) {
         if let Some(leaf) = self.focused_leaf {
             if self.split_tree.close_node(leaf) {
-                // Focus another leaf.
                 let leaves = self.split_tree.get_leaves();
                 self.focused_leaf = leaves.first().copied();
                 cx.notify();
@@ -245,12 +532,152 @@ impl WorkspaceView {
     }
 
     /// Get the number of panes in the split tree.
+    #[allow(dead_code)]
     pub fn pane_count(&self) -> usize {
         if self.split_tree.root().is_none() {
             1
         } else {
             self.split_tree.get_leaves().len()
         }
+    }
+
+    fn render_tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let home_active = self.active == ActiveTab::Home;
+        let tabs: Vec<(Uuid, SharedString, bool)> = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                (
+                    tab.id,
+                    tab.title.clone(),
+                    self.active == ActiveTab::Terminal(tab.id),
+                )
+            })
+            .collect();
+
+        div()
+            .h(px(36.0))
+            .flex_none()
+            .bg(rgb(0x2d2d30))
+            .flex()
+            .flex_row()
+            .items_center()
+            .px(px(8.0))
+            .gap(px(4.0))
+            .border_b_1()
+            .border_color(rgb(0x3e3e42))
+            .child(
+                div()
+                    .text_color(rgb(0x007acc))
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .mx(px(4.0))
+                    .child("⚡ Tabby-Rust"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(2.0))
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("home-tab")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(if home_active {
+                                rgb(0x1e1e1e)
+                            } else {
+                                rgb(0x333337)
+                            })
+                            .text_color(if home_active {
+                                rgb(0xffffff)
+                            } else {
+                                rgb(0xb0b0b0)
+                            })
+                            .text_sm()
+                            .hover(|style| style.bg(rgb(0x3e3e42)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.switch_to_home(cx);
+                            }))
+                            .child("⌂ 首页"),
+                    )
+                    .children(tabs.into_iter().map(|(id, title, is_active)| {
+                        div()
+                            .id(SharedString::new(format!("tab-{id}")))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(if is_active {
+                                rgb(0x1e1e1e)
+                            } else {
+                                rgb(0x333337)
+                            })
+                            .text_color(if is_active {
+                                rgb(0xffffff)
+                            } else {
+                                rgb(0xb0b0b0)
+                            })
+                            .text_sm()
+                            .hover(|style| style.bg(rgb(0x3e3e42)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.switch_tab(id, cx);
+                            }))
+                            .child(title)
+                            .child(
+                                div()
+                                    .id(SharedString::new(format!("tab-close-{id}")))
+                                    .px(px(4.0))
+                                    .rounded(px(3.0))
+                                    .cursor_pointer()
+                                    .text_color(rgb(0x999999))
+                                    .hover(|style| {
+                                        style.bg(rgb(0x5a1d1d)).text_color(rgb(0xffffff))
+                                    })
+                                    .child("×")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.close_tab(id, cx);
+                                    })),
+                            )
+                    })),
+            )
+            .child(
+                div()
+                    .id("new-tab-button")
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .text_color(rgb(0xcccccc))
+                    .text_sm()
+                    .hover(|style| style.bg(rgb(0x3e3e42)))
+                    .child("+ 新建标签")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.new_tab(cx);
+                    })),
+            )
+            .child(
+                div()
+                    .text_color(rgb(0x858585))
+                    .text_xs()
+                    .ml(px(4.0))
+                    .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+            )
+            .into_any_element()
     }
 }
 
@@ -261,8 +688,25 @@ impl Focusable for WorkspaceView {
 }
 
 impl Render for WorkspaceView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus_handle = self.focus_handle.clone();
+        let tab_bar = self.render_tab_bar(cx);
+
+        let content: AnyElement = match self.active {
+            ActiveTab::Home => {
+                if self.show_settings {
+                    self.settings.clone().into_any_element()
+                } else {
+                    self.home.clone().into_any_element()
+                }
+            }
+            ActiveTab::Terminal(active_id) => self
+                .tabs
+                .iter()
+                .find(|tab| tab.id == active_id)
+                .map(|tab| tab.terminal.clone().into_any_element())
+                .unwrap_or_else(|| self.home.clone().into_any_element()),
+        };
 
         div()
             .size_full()
@@ -271,95 +715,8 @@ impl Render for WorkspaceView {
             .bg(rgb(0x1e1e1e))
             .track_focus(&focus_handle)
             // Tab bar
-            .child(
-                div()
-                    .h(px(36.0))
-                    .bg(rgb(0x2d2d30))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .px(px(8.0))
-                    .border_b_1()
-                    .border_color(rgb(0x3e3e42))
-                    .child(
-                        div()
-                            .text_color(rgb(0x007acc))
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child("⚡ Tabby-Rust")
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .mx(px(8.0))
-                                    .px(px(12.0))
-                                    .py(px(4.0))
-                                    .bg(rgb(0x1e1e1e))
-                                    .rounded(px(4.0))
-                                    .text_color(rgb(0xcccccc))
-                                    .text_sm()
-                                    .child(self.tab_title.clone())
-                            )
-                    )
-                    .child(
-                        div()
-                            .id("new-tab-button")
-                            .px(px(8.0))
-                            .py(px(2.0))
-                            .mx(px(4.0))
-                            .rounded(px(4.0))
-                            .cursor_pointer()
-                            .text_color(rgb(0xcccccc))
-                            .text_sm()
-                            .child("+ 新建标签")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.new_tab(cx);
-                            }))
-                    )
-                    .child(
-                        div()
-                            .id("split-h-button")
-                            .px(px(8.0))
-                            .py(px(2.0))
-                            .mx(px(2.0))
-                            .rounded(px(4.0))
-                            .cursor_pointer()
-                            .text_color(rgb(0xcccccc))
-                            .text_sm()
-                            .child("▢| 水平分屏")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.split_horizontal(cx);
-                            }))
-                    )
-                    .child(
-                        div()
-                            .id("split-v-button")
-                            .px(px(8.0))
-                            .py(px(2.0))
-                            .mx(px(2.0))
-                            .rounded(px(4.0))
-                            .cursor_pointer()
-                            .text_color(rgb(0xcccccc))
-                            .text_sm()
-                            .child("▢ 垂直分屏")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.split_vertical(cx);
-                            }))
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(0x858585))
-                            .text_xs()
-                            .child(format!("v{}", env!("CARGO_PKG_VERSION")))
-                    ),
-            )
-            // Terminal area
-            .child(
-                div()
-                    .flex_1()
-                    .child(self.terminal.clone())
-            )
+            .child(tab_bar)
+            // Content area
+            .child(div().flex_1().min_h(px(0.0)).child(content))
     }
 }

@@ -1,95 +1,146 @@
 use gpui::{
-    App, Bounds, Context, Entity, Window, WindowBounds, WindowOptions, div, px, prelude::*,
+    App, Bounds, Context, Entity, Subscription, Window, WindowBounds, WindowOptions, px,
+    prelude::*,
 };
 use gpui_platform::application;
 use std::path::PathBuf;
 use tabby_core::config::{self, AppConfig};
+use tabby_core::profile::Profile;
 use tabby_settings::SettingsManager;
 use workspace::WorkspaceView;
+
+use home::{HomeEvent, HomeView};
 
 mod home;
 mod notifications;
 mod portable;
+mod session;
 mod settings;
 mod tray;
 mod updater;
 mod url_handler;
 mod workspace;
 
-/// The top-level views the app can display.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AppView {
-    Home,
-    Workspace,
-    Settings,
-}
-
 struct TabbyApp {
     #[allow(dead_code)]
     config: AppConfig,
-    #[allow(dead_code)]
     config_path: PathBuf,
-    active_view: AppView,
+    home: Entity<HomeView>,
     workspace: Entity<WorkspaceView>,
+    #[allow(dead_code)]
     settings_view: Entity<settings::SettingsView>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl TabbyApp {
     fn new(cx: &mut Context<Self>) -> Self {
-        let config_path = config::get_config_path();
-        let config = config::load_config(&config_path).unwrap_or_default();
-        let workspace = cx.new(|cx| WorkspaceView::new(cx));
+        let config_path = portable::config_path();
+        let first_run = !config_path.exists();
+        let mut config = config::load_config(&config_path).unwrap_or_default();
 
-        let settings_manager = SettingsManager::new();
+        // On first launch, discover hosts from ~/.ssh/config so the Home page
+        // immediately shows the user's SSH connections.
+        if first_run && config.profiles.is_empty() {
+            let imported = default_ssh_profiles();
+            if !imported.is_empty() {
+                config.profiles = imported;
+                if let Err(error) = config::save_config(&config_path, &config) {
+                    tracing::warn!("Failed to save imported SSH profiles: {error}");
+                }
+            }
+        }
+
+        let initial_profiles = config.profiles.clone();
+        let initial_groups = config.groups.clone();
+        let home = cx.new(move |cx| {
+            let mut view = HomeView::new(cx);
+            for group in initial_groups {
+                view.state_mut().add_group(group);
+            }
+            for profile in initial_profiles {
+                view.state_mut().add_profile(profile);
+            }
+            view
+        });
+
+        let settings_path = portable::data_dir().join("settings.yaml");
+        let settings_manager = SettingsManager::from_file(settings_path)
+            .unwrap_or_else(|error| {
+                tracing::warn!("Failed to load settings: {error}");
+                SettingsManager::new()
+            });
         let settings_view = cx.new(|cx| settings::SettingsView::new(settings_manager, cx));
+
+        let workspace = cx.new({
+            let home = home.clone();
+            let settings_view = settings_view.clone();
+            move |cx| WorkspaceView::new(home, settings_view, cx)
+        });
+
+        let home_subscription = cx.subscribe(&home, |this, _home, event: &HomeEvent, cx| {
+            match event {
+                HomeEvent::Connect(profile) => {
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.open_profile(profile, cx));
+                }
+                HomeEvent::OpenSettings => {
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.open_settings(cx));
+                }
+                HomeEvent::ProfilesChanged => {
+                    let (profiles, groups): (Vec<Profile>, Vec<tabby_core::Group>) = {
+                        let home = this.home.read(cx);
+                        let state = home.state();
+                        (
+                            state
+                                .connections
+                                .iter()
+                                .map(|item| item.profile.clone())
+                                .collect(),
+                            state.groups.clone(),
+                        )
+                    };
+                    this.config.profiles = profiles;
+                    this.config.groups = groups;
+                    if let Err(error) = config::save_config(&this.config_path, &this.config) {
+                        tracing::error!("Failed to save config: {error}");
+                    }
+                }
+            }
+        });
 
         Self {
             config,
             config_path,
-            active_view: AppView::Workspace,
+            home,
             workspace,
             settings_view,
+            _subscriptions: vec![home_subscription],
         }
     }
+}
 
-    fn set_view(&mut self, view: AppView, cx: &mut Context<Self>) {
-        self.active_view = view;
-        cx.notify();
+fn default_ssh_profiles() -> Vec<Profile> {
+    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    else {
+        return Vec::new();
+    };
+    let path = PathBuf::from(home).join(".ssh").join("config");
+    if !path.exists() {
+        return Vec::new();
+    }
+    match tabby_ssh::parse_openssh_config(&path) {
+        Ok(hosts) => tabby_ssh::openssh_hosts_to_profiles(&hosts),
+        Err(error) => {
+            tracing::warn!("Failed to import ~/.ssh/config: {error}");
+            Vec::new()
+        }
     }
 }
 
 impl Render for TabbyApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match self.active_view {
-            AppView::Home => gpui::AnyElement::from(
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(12.0))
-                    .child(
-                        gpui::div()
-                            .text_color(gpui::rgb(0xcccccc))
-                            .text_lg()
-                            .child("Home 首页（开发中）"),
-                    )
-                    .child(
-                        gpui::div()
-                            .id("go-workspace")
-                            .cursor_pointer()
-                            .text_color(gpui::rgb(0x007acc))
-                            .child("→ 打开终端工作区")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.set_view(AppView::Workspace, cx);
-                            })),
-                    )
-                    .into_any_element(),
-            ),
-            AppView::Workspace => self.workspace.clone().into_any_element(),
-            AppView::Settings => self.settings_view.clone().into_any_element(),
-        }
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.workspace.clone().into_any_element()
     }
 }
 
@@ -99,7 +150,7 @@ fn main() {
     let app = application();
 
     app.run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, gpui::size(px(900.0), px(600.0)), cx);
+        let bounds = Bounds::centered(None, gpui::size(px(1000.0), px(680.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
