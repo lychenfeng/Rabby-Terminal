@@ -4,6 +4,8 @@ pub mod backend;
 pub mod layout;
 pub mod keychain;
 pub mod flow;
+pub mod webdav;
+pub mod s3;
 
 pub use models::{DeviceInfo, Group, Manifest, ManifestKdf, SecretKind, SecretRecord, SyncPayload};
 pub use backend::{Backend, BackendConfig, LocalDirBackend, create_backend};
@@ -14,6 +16,8 @@ pub use layout::{
 pub use crypto::{decrypt_payload, derive_key, encrypt_payload, random_salt, MasterKey};
 pub use keychain::{CachedMasterPassword, SecretStorage, delete_secret, load_secret, store_secret};
 pub use flow::{SyncFlow, SyncResult, SyncStatus};
+pub use webdav::WebDavBackend;
+pub use s3::S3Backend;
 
 /// Generate device information for the current instance.
 pub fn device_info() -> DeviceInfo {

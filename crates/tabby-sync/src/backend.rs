@@ -51,14 +51,32 @@ pub enum BackendConfig {
 pub fn create_backend(config: &BackendConfig) -> Result<Box<dyn Backend>> {
     match config {
         BackendConfig::LocalDir { path } => Ok(Box::new(LocalDirBackend::new(path.clone()))),
-        BackendConfig::WebDAV { .. } => {
-            // WebDAV backend requires reqwest; placeholder for now.
-            anyhow::bail!("WebDAV backend not yet implemented (requires reqwest)")
-        }
-        BackendConfig::S3 { .. } => {
-            // S3 backend requires rust-s3; placeholder for now.
-            anyhow::bail!("S3 backend not yet implemented (requires rust-s3)")
-        }
+        BackendConfig::WebDAV {
+            url,
+            username,
+            password,
+            bearer_token,
+        } => Ok(Box::new(crate::webdav::WebDavBackend::new(
+            url.clone(),
+            username.clone(),
+            password.clone(),
+            bearer_token.clone(),
+        )?)),
+        BackendConfig::S3 {
+            endpoint,
+            region,
+            bucket,
+            access_key,
+            secret_key,
+            path_style,
+        } => Ok(Box::new(crate::s3::S3Backend::new(
+            endpoint.as_deref(),
+            region,
+            bucket,
+            access_key,
+            secret_key,
+            *path_style,
+        )?)),
     }
 }
 
@@ -229,13 +247,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_webdav_not_implemented() {
+    async fn test_webdav_backend_creation() {
         let config = BackendConfig::WebDAV {
             url: "https://dav.example.com".to_string(),
             username: None,
             password: None,
             bearer_token: None,
         };
-        assert!(create_backend(&config).is_err());
+        let backend = create_backend(&config).unwrap();
+        assert_eq!(backend.name(), "webdav");
+    }
+
+    #[tokio::test]
+    async fn test_s3_backend_creation() {
+        let config = BackendConfig::S3 {
+            endpoint: None,
+            region: "us-east-1".to_string(),
+            bucket: "test-bucket".to_string(),
+            access_key: "AKIAIOSFODNN7EXAMPLE".to_string(),
+            secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".to_string(),
+            path_style: false,
+        };
+        let backend = create_backend(&config).unwrap();
+        assert_eq!(backend.name(), "s3");
     }
 }
