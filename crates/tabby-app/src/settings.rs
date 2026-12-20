@@ -4,7 +4,9 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, UTF16Selection, Window,
 };
 use std::ops::Range;
+use tabby_core::i18n;
 use tabby_core::profile::{Profile, ProfileOptions};
+use tabby_core::t;
 use tabby_core::{Account, AccountAuthType};
 use tabby_settings::{AppSettings, SettingsManager};
 
@@ -46,12 +48,12 @@ pub enum SettingsSection {
 impl SettingsSection {
     pub fn title(&self) -> &'static str {
         match self {
-            SettingsSection::Appearance => "外观",
-            SettingsSection::Terminal => "终端",
+            SettingsSection::Appearance => t!("settings.section.appearance"),
+            SettingsSection::Terminal => t!("settings.section.terminal"),
             SettingsSection::Ssh => "SSH",
-            SettingsSection::Accounts => "账号",
-            SettingsSection::Sync => "同步",
-            SettingsSection::General => "通用",
+            SettingsSection::Accounts => t!("settings.section.accounts"),
+            SettingsSection::Sync => t!("settings.section.sync"),
+            SettingsSection::General => t!("settings.section.general"),
         }
     }
 }
@@ -93,27 +95,27 @@ impl AccountForm {
 
     fn field_label(&self, index: usize) -> &'static str {
         match index {
-            0 => "名称",
-            1 => "用户名",
-            2 => "认证方式（点击选择）",
+            0 => t!("settings.account.field.name"),
+            1 => t!("settings.account.field.username"),
+            2 => t!("settings.account.field.auth_type"),
             3 => match self.auth_type {
-                AccountAuthType::Password => "密码",
-                AccountAuthType::PrivateKey => "私钥路径（~ 可用）",
+                AccountAuthType::Password => t!("settings.account.field.password"),
+                AccountAuthType::PrivateKey => t!("settings.account.field.private_key_path"),
             },
-            _ => "私钥口令（可选）",
+            _ => t!("settings.account.field.passphrase"),
         }
     }
 
     fn field_placeholder(&self, index: usize) -> &'static str {
         match index {
-            0 => "例如：生产服务器",
-            1 => "SSH 登录用户名",
+            0 => t!("settings.account.placeholder.name"),
+            1 => t!("settings.account.placeholder.username"),
             2 => "",
             3 => match self.auth_type {
-                AccountAuthType::Password => "账号密码",
+                AccountAuthType::Password => t!("settings.account.placeholder.password"),
                 AccountAuthType::PrivateKey => "~/.ssh/id_ed25519",
             },
-            _ => "私钥口令（留空表示无口令）",
+            _ => t!("settings.account.placeholder.passphrase"),
         }
     }
 
@@ -198,8 +200,7 @@ pub struct SettingsView {
 
 impl SettingsView {
     pub fn new(manager: SettingsManager, cx: &mut Context<Self>) -> Self {
-        let palette =
-            crate::theme::Palette::from_theme_name(&manager.settings().appearance.theme);
+        let palette = crate::theme::Palette::from_theme_name(&manager.settings().appearance.theme);
         let history_limit = manager.settings().sync.history_limit.max(1).to_string();
         #[cfg(debug_assertions)]
         let dev_master_password = crate::dev_env::master_password();
@@ -260,8 +261,7 @@ impl SettingsView {
     }
 
     fn is_dropdown_open(&self, id: &str) -> bool {
-        self.open_dropdown
-            .is_some_and(|dropdown| dropdown.id == id)
+        self.open_dropdown.is_some_and(|dropdown| dropdown.id == id)
     }
 
     fn toggle_dropdown(
@@ -322,7 +322,7 @@ impl SettingsView {
                     .text_color(palette.accent_text)
                     .text_sm()
                     .hover(|style| style.bg(palette.border))
-                    .child("← 返回首页")
+                    .child(t!("settings.sidebar.back"))
                     .on_click(cx.listener(|_this, _, _, cx| {
                         cx.emit(SettingsEvent::Close);
                     })),
@@ -330,7 +330,7 @@ impl SettingsView {
             .children(sections.into_iter().map(|section| {
                 let is_active = self.active_section == section;
                 let id_name: SharedString =
-                    SharedString::new(format!("settings-section-{}", section.title()));
+                    SharedString::new(format!("settings-section-{section:?}"));
                 div()
                     .id(id_name)
                     .px(px(10.0))
@@ -373,33 +373,41 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(self.section_title("外观"))
-            .child(self.row(
-                "主题",
-                self.select_box(
-                    "theme-select",
-                    theme_label(&theme),
-                    self.is_dropdown_open("theme-select"),
-                )
-                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.toggle_dropdown("theme-select", event.position(), cx);
-                })),
-            ))
-            .child(self.row(
-                "标签页位置",
-                self.select_box(
-                    "tab-position-select",
-                    tab_position_label(&tab_position),
-                    self.is_dropdown_open("tab-position-select"),
-                )
-                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.toggle_dropdown("tab-position-select", event.position(), cx);
-                })),
-            ))
+            .child(self.section_title(t!("settings.section.appearance")))
+            .child(
+                self.row(
+                    t!("settings.appearance.theme"),
+                    self.select_box(
+                        "theme-select",
+                        theme_label(&theme),
+                        self.is_dropdown_open("theme-select"),
+                    )
+                    .on_click(cx.listener(
+                        |this, event: &gpui::ClickEvent, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.toggle_dropdown("theme-select", event.position(), cx);
+                        },
+                    )),
+                ),
+            )
+            .child(
+                self.row(
+                    t!("settings.appearance.tab_position"),
+                    self.select_box(
+                        "tab-position-select",
+                        tab_position_label(&tab_position),
+                        self.is_dropdown_open("tab-position-select"),
+                    )
+                    .on_click(cx.listener(
+                        |this, event: &gpui::ClickEvent, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.toggle_dropdown("tab-position-select", event.position(), cx);
+                        },
+                    )),
+                ),
+            )
             .child(self.toggle_row(
-                "显示标签栏",
+                t!("settings.appearance.show_tab_bar"),
                 show_tab_bar,
                 cx.listener(move |this, _, _, cx| {
                     this.manager.settings_mut().appearance.show_tab_bar =
@@ -407,13 +415,15 @@ impl SettingsView {
                     this.persist(cx);
                 }),
             ))
-            .child(self.row(
-                "窗口内边距",
-                div()
-                    .text_color(palette.text_secondary)
-                    .text_sm()
-                    .child(format!("{}px", window_padding)),
-            ))
+            .child(
+                self.row(
+                    t!("settings.appearance.window_padding"),
+                    div()
+                        .text_color(palette.text_secondary)
+                        .text_sm()
+                        .child(format!("{}px", window_padding)),
+                ),
+            )
     }
 
     fn render_terminal(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
@@ -430,21 +440,25 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(self.section_title("终端"))
-            .child(self.row(
-                "字体",
-                self.select_box(
-                    "font-family-select",
-                    font_family,
-                    self.is_dropdown_open("font-family-select"),
-                )
-                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.toggle_dropdown("font-family-select", event.position(), cx);
-                })),
-            ))
+            .child(self.section_title(t!("settings.terminal.title")))
+            .child(
+                self.row(
+                    t!("settings.terminal.font"),
+                    self.select_box(
+                        "font-family-select",
+                        font_family,
+                        self.is_dropdown_open("font-family-select"),
+                    )
+                    .on_click(cx.listener(
+                        |this, event: &gpui::ClickEvent, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.toggle_dropdown("font-family-select", event.position(), cx);
+                        },
+                    )),
+                ),
+            )
             .child(self.stepper_row(
-                "字号",
+                t!("settings.terminal.font_size"),
                 format!("{:.0}px", font_size),
                 "font-size-dec",
                 "font-size-inc",
@@ -460,7 +474,7 @@ impl SettingsView {
                 }),
             ))
             .child(self.stepper_row(
-                "行间距",
+                t!("settings.terminal.line_height"),
                 format!("{:.1}×", line_height),
                 "line-height-dec",
                 "line-height-inc",
@@ -476,7 +490,7 @@ impl SettingsView {
                 }),
             ))
             .child(self.stepper_row(
-                "回滚行数",
+                t!("settings.terminal.scrollback"),
                 format!("{}", scrollback),
                 "scrollback-dec",
                 "scrollback-inc",
@@ -491,20 +505,24 @@ impl SettingsView {
                     this.persist(cx);
                 }),
             ))
-            .child(self.row(
-                "光标形状",
-                self.select_box(
-                    "cursor-shape-select",
-                    cursor_shape_label(&cursor_shape),
-                    self.is_dropdown_open("cursor-shape-select"),
-                )
-                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.toggle_dropdown("cursor-shape-select", event.position(), cx);
-                })),
-            ))
+            .child(
+                self.row(
+                    t!("settings.terminal.cursor_shape"),
+                    self.select_box(
+                        "cursor-shape-select",
+                        cursor_shape_label(&cursor_shape),
+                        self.is_dropdown_open("cursor-shape-select"),
+                    )
+                    .on_click(cx.listener(
+                        |this, event: &gpui::ClickEvent, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.toggle_dropdown("cursor-shape-select", event.position(), cx);
+                        },
+                    )),
+                ),
+            )
             .child(self.toggle_row(
-                "光标闪烁",
+                t!("settings.terminal.cursor_blink"),
                 cursor_blink,
                 cx.listener(move |this, _, _, cx| {
                     this.manager.settings_mut().terminal.cursor_blink =
@@ -512,23 +530,27 @@ impl SettingsView {
                     this.persist(cx);
                 }),
             ))
-            .child(self.row(
-                "配色方案",
-                self.select_box(
-                    "color-scheme-select",
-                    color_scheme_label(&color_scheme),
-                    self.is_dropdown_open("color-scheme-select"),
-                )
-                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.toggle_dropdown("color-scheme-select", event.position(), cx);
-                })),
-            ))
+            .child(
+                self.row(
+                    t!("settings.terminal.color_scheme"),
+                    self.select_box(
+                        "color-scheme-select",
+                        color_scheme_label(&color_scheme),
+                        self.is_dropdown_open("color-scheme-select"),
+                    )
+                    .on_click(cx.listener(
+                        |this, event: &gpui::ClickEvent, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.toggle_dropdown("color-scheme-select", event.position(), cx);
+                        },
+                    )),
+                ),
+            )
             .child(
                 div()
                     .text_color(palette.text_dim)
                     .text_xs()
-                    .child("终端设置会立即应用到所有已打开的标签页。"),
+                    .child(t!("settings.terminal.hint")),
             )
     }
 
@@ -545,34 +567,45 @@ impl SettingsView {
             .flex_col()
             .gap(px(12.0))
             .child(self.section_title("SSH"))
+            .child(
+                self.row(
+                    t!("settings.ssh.default_port"),
+                    div()
+                        .text_color(palette.text_secondary)
+                        .text_sm()
+                        .child(format!("{}", default_port)),
+                ),
+            )
             .child(self.row(
-                "默认端口",
-                div()
-                    .text_color(palette.text_secondary)
-                    .text_sm()
-                    .child(format!("{}", default_port)),
-            ))
-            .child(self.row(
-                "默认用户名",
-                div()
-                    .text_color(palette.text_muted)
-                    .text_sm()
-                    .child(if default_username.is_empty() {
-                        "（未设置）".to_string()
+                t!("settings.ssh.default_username"),
+                div().text_color(palette.text_muted).text_sm().child(
+                    if default_username.is_empty() {
+                        t!("settings.ssh.default_username_unset").to_string()
                     } else {
                         default_username
-                    }),
+                    },
+                ),
             ))
-            .child(self.row(
-                "known_hosts",
-                div().text_color(palette.text_muted).text_sm().child(known_hosts),
-            ))
-            .child(self.row(
-                "私钥路径",
-                div().text_color(palette.text_muted).text_sm().child(private_key),
-            ))
+            .child(
+                self.row(
+                    "known_hosts",
+                    div()
+                        .text_color(palette.text_muted)
+                        .text_sm()
+                        .child(known_hosts),
+                ),
+            )
+            .child(
+                self.row(
+                    t!("settings.ssh.private_key_path"),
+                    div()
+                        .text_color(palette.text_muted)
+                        .text_sm()
+                        .child(private_key),
+                ),
+            )
             .child(self.toggle_row(
-                "压缩",
+                t!("settings.ssh.compression"),
                 compression,
                 cx.listener(move |this, _, _, cx| {
                     this.manager.settings_mut().ssh.compression =
@@ -592,21 +625,25 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(self.section_title("通用"))
-            .child(self.row(
-                "语言",
-                self.select_box(
-                    "language-select",
-                    language,
-                    self.is_dropdown_open("language-select"),
-                )
-                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.toggle_dropdown("language-select", event.position(), cx);
-                })),
-            ))
+            .child(self.section_title(t!("settings.general.title")))
+            .child(
+                self.row(
+                    t!("settings.general.language"),
+                    self.select_box(
+                        "language-select",
+                        i18n::language_label(&language),
+                        self.is_dropdown_open("language-select"),
+                    )
+                    .on_click(cx.listener(
+                        |this, event: &gpui::ClickEvent, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.toggle_dropdown("language-select", event.position(), cx);
+                        },
+                    )),
+                ),
+            )
             .child(self.toggle_row(
-                "自动更新",
+                t!("settings.general.auto_update"),
                 auto_update,
                 cx.listener(move |this, _, _, cx| {
                     this.manager.settings_mut().general.auto_update =
@@ -615,7 +652,7 @@ impl SettingsView {
                 }),
             ))
             .child(self.toggle_row(
-                "启动时检查更新",
+                t!("settings.general.check_updates_on_start"),
                 check_updates,
                 cx.listener(move |this, _, _, cx| {
                     this.manager.settings_mut().general.check_updates_on_start =
@@ -624,7 +661,7 @@ impl SettingsView {
                 }),
             ))
             .child(self.toggle_row(
-                "遥测",
+                t!("settings.general.telemetry"),
                 telemetry,
                 cx.listener(move |this, _, _, cx| {
                     this.manager.settings_mut().general.telemetry =
@@ -654,7 +691,7 @@ impl SettingsView {
             return Ok(());
         }
         if master_password.is_empty() {
-            anyhow::bail!("请输入主密码以解锁账号保险箱");
+            anyhow::bail!(t!("settings.error.master_password_required"));
         }
         self.account_vault.unlock(master_password)?;
         cx.notify();
@@ -667,7 +704,7 @@ impl SettingsView {
             let has_account =
                 matches!(&profile.options, ProfileOptions::Ssh(ssh) if ssh.account_id.is_some());
             if has_account {
-                anyhow::bail!("账号保险箱已锁定，请在 设置 → 账号 中解锁");
+                anyhow::bail!(t!("settings.error.vault_locked"));
             }
             return Ok(profile.clone());
         }
@@ -677,7 +714,10 @@ impl SettingsView {
     fn unlock_account_vault(&mut self, cx: &mut Context<Self>) {
         let password = std::mem::take(&mut self.account_vault_password);
         if password.is_empty() {
-            self.account_status = Some(("请输入主密码".to_string(), true));
+            self.account_status = Some((
+                t!("settings.status.enter_master_password").to_string(),
+                true,
+            ));
             cx.notify();
             return;
         }
@@ -688,9 +728,9 @@ impl SettingsView {
                 self.account_form = None;
                 self.account_status = Some((
                     if existed {
-                        "账号保险箱已解锁".to_string()
+                        t!("settings.status.vault_unlocked").to_string()
                     } else {
-                        "已创建加密账号保险箱并解锁".to_string()
+                        t!("settings.status.vault_created").to_string()
                     },
                     false,
                 ));
@@ -709,14 +749,14 @@ impl SettingsView {
         self.account_vault.lock();
         self.account_vault_password.clear();
         self.account_form = None;
-        self.account_status = Some(("账号保险箱已锁定".to_string(), false));
+        self.account_status = Some((t!("settings.status.vault_locked").to_string(), false));
         cx.emit(SettingsEvent::AccountsChanged);
         cx.notify();
     }
 
     fn begin_new_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.account_vault.is_unlocked() {
-            self.account_status = Some(("请先解锁账号保险箱".to_string(), true));
+            self.account_status = Some((t!("settings.status.unlock_first").to_string(), true));
             cx.notify();
             return;
         }
@@ -733,7 +773,10 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let Some((account, secret)) = self.account_vault.account_with_secret(account_id) else {
-            self.account_status = Some(("账号不存在或保险箱未解锁".to_string(), true));
+            self.account_status = Some((
+                t!("settings.status.account_missing_or_locked").to_string(),
+                true,
+            ));
             cx.notify();
             return;
         };
@@ -773,7 +816,7 @@ impl SettingsView {
         let name = form.name.trim().to_string();
         if name.is_empty() {
             if let Some(active) = self.account_form.as_mut() {
-                active.error = Some("账号名称不能为空".to_string());
+                active.error = Some(t!("settings.error.account_name_required").to_string());
                 active.focused = 0;
             }
             cx.notify();
@@ -782,7 +825,7 @@ impl SettingsView {
         let username = form.username.trim().to_string();
         if username.is_empty() {
             if let Some(active) = self.account_form.as_mut() {
-                active.error = Some("用户名不能为空".to_string());
+                active.error = Some(t!("settings.error.username_required").to_string());
                 active.focused = 1;
             }
             cx.notify();
@@ -790,7 +833,7 @@ impl SettingsView {
         }
         if form.auth_type == AccountAuthType::Password && form.secret.is_empty() {
             if let Some(active) = self.account_form.as_mut() {
-                active.error = Some("密码认证需要填写密码".to_string());
+                active.error = Some(t!("settings.error.password_required").to_string());
                 active.focused = 3;
             }
             cx.notify();
@@ -799,7 +842,7 @@ impl SettingsView {
         let private_key_path = form.private_key_path.trim().to_string();
         if form.auth_type == AccountAuthType::PrivateKey && private_key_path.is_empty() {
             if let Some(active) = self.account_form.as_mut() {
-                active.error = Some("私钥认证需要填写私钥路径".to_string());
+                active.error = Some(t!("settings.error.private_key_required").to_string());
                 active.focused = 3;
             }
             cx.notify();
@@ -819,13 +862,16 @@ impl SettingsView {
         };
         if let Err(error) = self.account_vault.upsert(account, &form.secret) {
             if let Some(active) = self.account_form.as_mut() {
-                active.error = Some(format!("保存到加密保险箱失败: {error:#}"));
+                active.error = Some(t!(
+                    "settings.error.vault_save_failed",
+                    error = format!("{error:#}")
+                ));
             }
             cx.notify();
             return;
         }
         self.account_form = None;
-        self.account_status = Some((format!("账号「{name}」已加密保存"), false));
+        self.account_status = Some((t!("settings.status.account_saved", name = name), false));
         cx.emit(SettingsEvent::AccountsChanged);
         cx.notify();
     }
@@ -839,15 +885,13 @@ impl SettingsView {
             .map(|account| account.name.clone())
             .unwrap_or_default();
         let message = match self.account_vault.delete(account_id) {
-            Ok(()) => format!("已删除账号「{name}」"),
-            Err(error) => format!("删除账号失败: {error:#}"),
+            Ok(()) => t!("settings.status.account_deleted", name = name),
+            Err(error) => t!(
+                "settings.error.account_delete_failed",
+                error = format!("{error:#}")
+            ),
         };
-        if self
-            .account_form
-            .as_ref()
-            .and_then(|form| form.editing_id)
-            == Some(account_id)
-        {
+        if self.account_form.as_ref().and_then(|form| form.editing_id) == Some(account_id) {
             self.account_form = None;
         }
         self.account_status = Some((message, false));
@@ -865,11 +909,7 @@ impl SettingsView {
     ) -> anyhow::Result<()> {
         self.account_vault
             .apply_synced(accounts, secrets, master_password)?;
-        if let Some(editing_id) = self
-            .account_form
-            .as_ref()
-            .and_then(|form| form.editing_id)
-        {
+        if let Some(editing_id) = self.account_form.as_ref().and_then(|form| form.editing_id) {
             if !self
                 .account_vault
                 .accounts()
@@ -962,7 +1002,8 @@ impl SettingsView {
             return;
         }
         let section = self.active_section;
-        let account_form_editing = section == SettingsSection::Accounts && self.account_form.is_some();
+        let account_form_editing =
+            section == SettingsSection::Accounts && self.account_form.is_some();
         let vault_unlocking = section == SettingsSection::Accounts
             && self.account_form.is_none()
             && !self.account_vault.is_unlocked();
@@ -1065,36 +1106,36 @@ impl SettingsView {
         if !unlocked {
             let vault_empty = self.account_vault_password.is_empty();
             let masked = if vault_empty {
-                "输入主密码".to_string()
+                t!("settings.accounts.placeholder.master_password").to_string()
             } else {
                 "•".repeat(self.account_vault_password.chars().count().min(24))
             };
             let vault_field_focused = self.focus_handle.is_focused(window);
             let button_label = if vault_exists {
-                "解锁账号保险箱"
+                t!("settings.accounts.unlock_button")
             } else {
-                "创建加密保险箱并解锁"
+                t!("settings.accounts.create_button")
             };
             let title = if vault_exists {
-                "账号保险箱已锁定"
+                t!("settings.accounts.title_locked")
             } else {
-                "尚未创建账号保险箱"
+                t!("settings.accounts.title_missing")
             };
             let hint = if vault_exists {
-                "请输入主密码解锁以查看和管理已保存的账号。"
+                t!("settings.accounts.hint_locked")
             } else {
-                "设置主密码以创建本地加密保险箱；账号和密码使用主密码加密保存，并随同步包通过 WebDAV / S3 同步。"
+                t!("settings.accounts.hint_missing")
             };
             return div()
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(self.section_title("账号"))
+                .child(self.section_title(t!("settings.section.accounts")))
                 .child(
                     div()
                         .text_color(palette.text_muted)
                         .text_xs()
-                        .child("账号与密码使用 Argon2id + XChaCha20-Poly1305 加密存储在本地保险箱，不会明文写入配置文件。"),
+                        .child(t!("settings.accounts.security_note")),
                 )
                 .children(status_view)
                 .child(
@@ -1114,12 +1155,7 @@ impl SettingsView {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(title),
                         )
-                        .child(
-                            div()
-                                .text_color(palette.text_muted)
-                                .text_xs()
-                                .child(hint),
-                        )
+                        .child(div().text_color(palette.text_muted).text_xs().child(hint))
                         .child(
                             div()
                                 .id("account-vault-password")
@@ -1177,7 +1213,7 @@ impl SettingsView {
                             div()
                                 .text_color(palette.text_dim)
                                 .text_xs()
-                                .child("按 Enter 解锁 · 建议这里的主密码与设置 → 同步 中的主密码保持一致"),
+                                .child(t!("settings.accounts.unlock_hint")),
                         ),
                 );
         }
@@ -1186,7 +1222,7 @@ impl SettingsView {
             div()
                 .text_color(palette.text_muted)
                 .text_sm()
-                .child("还没有保存的账号。点击「＋ 新建账号」添加，之后可在新建 SSH 连接时选择。")
+                .child(t!("settings.accounts.empty"))
                 .into_any_element()
         } else {
             div()
@@ -1238,7 +1274,7 @@ impl SettingsView {
                                 .text_color(palette.accent_text)
                                 .text_xs()
                                 .hover(|style| style.bg(palette.border))
-                                .child("编辑")
+                                .child(t!("settings.common.edit"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.begin_edit_account(account_id, window, cx);
                                 })),
@@ -1253,7 +1289,7 @@ impl SettingsView {
                                 .text_color(palette.error)
                                 .text_xs()
                                 .hover(|style| style.bg(palette.danger_bg))
-                                .child("删除")
+                                .child(t!("settings.common.delete"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.delete_account(account_id, cx);
                                 })),
@@ -1269,9 +1305,9 @@ impl SettingsView {
             let count = form.field_count();
             let focused = form.focused.min(count - 1);
             let title = if form.editing_id.is_some() {
-                "编辑账号"
+                t!("settings.accounts.form_title_edit")
             } else {
-                "新建账号"
+                t!("settings.accounts.form_title_new")
             };
             let fields = (0..count).map(|idx| {
                 let label = form.field_label(idx);
@@ -1318,18 +1354,12 @@ impl SettingsView {
                         palette.text,
                     )
                 };
-                let select_open = is_auth_type
-                    && self.is_dropdown_open("account-auth-type-select");
+                let select_open = is_auth_type && self.is_dropdown_open("account-auth-type-select");
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_color(palette.text_muted)
-                            .text_xs()
-                            .child(label),
-                    )
+                    .child(div().text_color(palette.text_muted).text_xs().child(label))
                     .child(
                         div()
                             .id(SharedString::new(format!("account-field-{idx}")))
@@ -1350,28 +1380,27 @@ impl SettingsView {
                             .cursor_pointer()
                             .child(content)
                             .children(show_caret.then(|| {
-                                crate::ui::ime_input_handler(
-                                    cx.entity(),
-                                    ime_focus_handle.clone(),
-                                )
+                                crate::ui::ime_input_handler(cx.entity(), ime_focus_handle.clone())
                             }))
-                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                                if let Some(active) = this.account_form.as_mut() {
-                                    active.focused = idx;
-                                    active.error = None;
-                                }
-                                window.focus(&this.focus_handle, cx);
-                                if idx == 2 {
-                                    this.toggle_dropdown(
-                                        "account-auth-type-select",
-                                        event.position(),
-                                        cx,
-                                    );
-                                } else {
-                                    this.open_dropdown = None;
-                                    cx.notify();
-                                }
-                            })),
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    if let Some(active) = this.account_form.as_mut() {
+                                        active.focused = idx;
+                                        active.error = None;
+                                    }
+                                    window.focus(&this.focus_handle, cx);
+                                    if idx == 2 {
+                                        this.toggle_dropdown(
+                                            "account-auth-type-select",
+                                            event.position(),
+                                            cx,
+                                        );
+                                    } else {
+                                        this.open_dropdown = None;
+                                        cx.notify();
+                                    }
+                                },
+                            )),
                     )
             });
             div()
@@ -1401,7 +1430,7 @@ impl SettingsView {
                     div()
                         .text_color(palette.text_muted)
                         .text_xs()
-                        .child("Tab/↑↓ 切换字段 · ←/→ 切换认证方式 · Enter 保存 · Esc 取消"),
+                        .child(t!("settings.accounts.form_hint")),
                 )
                 .child(
                     div()
@@ -1420,7 +1449,7 @@ impl SettingsView {
                                 .text_color(palette.text_secondary)
                                 .text_sm()
                                 .hover(|style| style.bg(palette.hover))
-                                .child("取消")
+                                .child(t!("settings.common.cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.account_form = None;
                                     cx.notify();
@@ -1437,7 +1466,7 @@ impl SettingsView {
                                 .text_color(palette.on_accent)
                                 .text_sm()
                                 .hover(|style| style.bg(palette.accent_hover))
-                                .child("保存")
+                                .child(t!("settings.common.save"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.save_account_form(cx);
                                 })),
@@ -1450,12 +1479,12 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(self.section_title("账号"))
+            .child(self.section_title(t!("settings.section.accounts")))
             .child(
                 div()
                     .text_color(palette.text_muted)
                     .text_xs()
-                    .child("账号与密码使用主密码加密保存在本地保险箱，并随同步包加密后通过 WebDAV / S3 同步；可在新建/编辑 SSH 连接时选择。"),
+                    .child(t!("settings.accounts.note_unlocked")),
             )
             .child(
                 div()
@@ -1473,7 +1502,7 @@ impl SettingsView {
                             .text_color(palette.on_accent)
                             .text_sm()
                             .hover(|style| style.bg(palette.accent_hover))
-                            .child("＋ 新建账号")
+                            .child(t!("settings.accounts.new_button"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.begin_new_account(window, cx);
                             })),
@@ -1489,7 +1518,7 @@ impl SettingsView {
                             .text_color(palette.text_secondary)
                             .text_sm()
                             .hover(|style| style.bg(palette.hover))
-                            .child("锁定保险箱")
+                            .child(t!("settings.accounts.lock_button"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.lock_account_vault(cx);
                             })),
@@ -1519,7 +1548,8 @@ impl SettingsView {
                 }
             }
             Err(error) => {
-                self.sync_warning = Some(format!("读取已保存凭据失败: {error}"));
+                self.sync_warning =
+                    Some(t!("settings.sync.load_credentials_failed", error = error));
             }
         }
         cx.notify();
@@ -1543,29 +1573,29 @@ impl SettingsView {
     fn sync_field_label(&self, index: usize) -> &'static str {
         match self.manager.settings().sync.backend.as_str() {
             "webdav" => match index {
-                0 => "WebDAV 地址",
-                1 => "用户名（Basic，可选）",
-                2 => "密码（Basic，可选）",
-                3 => "Bearer Token（优先于 Basic，可选）",
-                4 => "命名空间 (namespace)",
-                5 => "历史快照保留数",
-                _ => "主密码（仅内存，不保存）",
+                0 => t!("settings.sync.field.webdav_url"),
+                1 => t!("settings.sync.field.webdav_username"),
+                2 => t!("settings.sync.field.webdav_password"),
+                3 => t!("settings.sync.field.webdav_token"),
+                4 => t!("settings.sync.field.namespace"),
+                5 => t!("settings.sync.field.history_limit"),
+                _ => t!("settings.sync.field.master_password"),
             },
             "s3" => match index {
-                0 => "Endpoint（自定义，可选）",
-                1 => "Region（如 us-east-1 / auto）",
+                0 => t!("settings.sync.field.s3_endpoint"),
+                1 => t!("settings.sync.field.s3_region"),
                 2 => "Bucket",
                 3 => "Access Key",
                 4 => "Secret Key",
-                5 => "命名空间 (namespace)",
-                6 => "历史快照保留数",
-                _ => "主密码（仅内存，不保存）",
+                5 => t!("settings.sync.field.namespace"),
+                6 => t!("settings.sync.field.history_limit"),
+                _ => t!("settings.sync.field.master_password"),
             },
             _ => match index {
-                0 => "本地目录路径",
-                1 => "命名空间 (namespace)",
-                2 => "历史快照保留数",
-                _ => "主密码（仅内存，不保存）",
+                0 => t!("settings.sync.field.local_path"),
+                1 => t!("settings.sync.field.namespace"),
+                2 => t!("settings.sync.field.history_limit"),
+                _ => t!("settings.sync.field.master_password"),
             },
         }
     }
@@ -1575,27 +1605,27 @@ impl SettingsView {
             "webdav" => match index {
                 0 => "https://dav.example.com/remote.php/dav",
                 1 => "alice",
-                2 => "Basic 密码",
+                2 => t!("settings.sync.placeholder.basic_password"),
                 3 => "Bearer Token",
                 4 => "tabby",
                 5 => "10",
-                _ => "用于本地加密/解密同步包",
+                _ => t!("settings.sync.placeholder.master_password"),
             },
             "s3" => match index {
-                0 => "https://<account>.r2.cloudflarestorage.com（留空使用 AWS）",
+                0 => t!("settings.sync.placeholder.s3_endpoint"),
                 1 => "us-east-1",
                 2 => "my-bucket",
                 3 => "Access Key ID",
                 4 => "Secret Access Key",
                 5 => "tabby",
                 6 => "10",
-                _ => "用于本地加密/解密同步包",
+                _ => t!("settings.sync.placeholder.master_password"),
             },
             _ => match index {
                 0 => "~/TabbySync",
                 1 => "tabby",
                 2 => "10",
-                _ => "用于本地加密/解密同步包",
+                _ => t!("settings.sync.placeholder.master_password"),
             },
         }
     }
@@ -1872,7 +1902,10 @@ impl SettingsView {
             return;
         }
         if index_check_history(&self.sync_history_limit_input).is_err() {
-            self.sync_status = Some(("历史快照保留数必须是正整数".to_string(), true));
+            self.sync_status = Some((
+                t!("settings.sync.error.history_limit_invalid").to_string(),
+                true,
+            ));
             cx.notify();
             return;
         }
@@ -1891,22 +1924,25 @@ impl SettingsView {
         match sync_service::save_stored_credentials(&credentials) {
             Ok(used_file_fallback) => {
                 self.sync_warning = if used_file_fallback {
-                    Some("系统钥匙串不可用，后端凭据已降级保存到本地受限权限文件".to_string())
+                    Some(t!("settings.sync.warning.keychain_fallback").to_string())
                 } else {
                     None
                 };
             }
             Err(error) => {
-                self.sync_warning = Some(format!("保存凭据失败（将仅本次会话使用）: {error}"));
+                self.sync_warning = Some(t!(
+                    "settings.sync.warning.save_credentials_failed",
+                    error = error
+                ));
             }
         }
         self.persist(cx);
         self.sync_busy = true;
         self.sync_status = Some((
             match action {
-                SyncAction::TestConnection => "正在测试连接…",
-                SyncAction::SyncNow => "正在同步…",
-                SyncAction::Restore => "正在从远端还原…",
+                SyncAction::TestConnection => t!("settings.sync.status.testing"),
+                SyncAction::SyncNow => t!("settings.sync.status.syncing"),
+                SyncAction::Restore => t!("settings.sync.status.restoring"),
             }
             .to_string(),
             false,
@@ -1919,11 +1955,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn render_sync(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+    fn render_sync(&mut self, window: &Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let palette = self.palette;
         let backend = self.manager.settings().sync.backend.clone();
         let enabled = self.manager.settings().sync.enabled;
@@ -1942,8 +1974,16 @@ impl SettingsView {
                 .py(px(5.0))
                 .rounded(px(4.0))
                 .cursor_pointer()
-                .bg(if active { palette.accent } else { palette.button })
-                .text_color(if active { palette.on_accent } else { palette.text })
+                .bg(if active {
+                    palette.accent
+                } else {
+                    palette.button
+                })
+                .text_color(if active {
+                    palette.on_accent
+                } else {
+                    palette.text
+                })
                 .text_sm()
                 .hover(|style| style.bg(palette.accent_hover))
                 .child(label)
@@ -2018,10 +2058,7 @@ impl SettingsView {
                             palette.text,
                         ))
                         .children(show_caret.then(|| {
-                            crate::ui::ime_input_handler(
-                                cx.entity(),
-                                ime_focus_handle.clone(),
-                            )
+                            crate::ui::ime_input_handler(cx.entity(), ime_focus_handle.clone())
                         }))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             window.focus(&this.focus_handle, cx);
@@ -2086,12 +2123,12 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(self.section_title("同步（WebDAV / S3）"))
+            .child(self.section_title(t!("settings.sync.title")))
             .child(
                 div()
                     .text_color(palette.text_muted)
                     .text_xs()
-                    .child("配置在本地加密后上传，远端只保存密文；同一时刻使用选中的后端。"),
+                    .child(t!("settings.sync.hint")),
             )
             .child(
                 div()
@@ -2099,13 +2136,13 @@ impl SettingsView {
                     .flex_row()
                     .gap(px(6.0))
                     .child(backend_button("webdav", "WebDAV"))
-                    .child(backend_button("s3", "S3 兼容"))
-                    .child(backend_button("local", "本地目录")),
+                    .child(backend_button("s3", t!("settings.sync.backend.s3")))
+                    .child(backend_button("local", t!("settings.sync.backend.local"))),
             )
             .child(div().flex().flex_col().gap(px(8.0)).children(fields))
             .children(if backend == "s3" {
                 Some(self.toggle_row(
-                    "S3 Path-style 寻址（MinIO / R2 / B2）",
+                    t!("settings.sync.s3_path_style"),
                     s3_path_style,
                     cx.listener(move |this, _, _, cx| {
                         this.manager.settings_mut().sync.s3_path_style =
@@ -2117,7 +2154,7 @@ impl SettingsView {
                 None
             })
             .child(self.toggle_row(
-                "启用同步（底部状态栏显示状态）",
+                t!("settings.sync.enable"),
                 enabled,
                 cx.listener(move |this, _, _, cx| {
                     this.manager.settings_mut().sync.enabled =
@@ -2126,7 +2163,7 @@ impl SettingsView {
                 }),
             ))
             .child(self.toggle_row(
-                "配置变更后自动同步",
+                t!("settings.sync.auto_sync"),
                 auto_sync,
                 cx.listener(move |this, _, _, cx| {
                     this.manager.settings_mut().sync.auto_sync =
@@ -2142,20 +2179,24 @@ impl SettingsView {
                     .gap(px(8.0))
                     .child(action_button(
                         SyncAction::TestConnection,
-                        "测试连接",
+                        t!("settings.sync.action.test"),
                         "sync-test-connection",
                     ))
-                    .child(action_button(SyncAction::SyncNow, "立即同步", "sync-now"))
+                    .child(action_button(
+                        SyncAction::SyncNow,
+                        t!("settings.sync.action.sync_now"),
+                        "sync-now",
+                    ))
                     .child(action_button(
                         SyncAction::Restore,
-                        "从远端还原",
+                        t!("settings.sync.action.restore"),
                         "sync-restore",
                     ))
                     .child(if busy {
                         div()
                             .text_color(palette.accent_text)
                             .text_xs()
-                            .child("处理中…")
+                            .child(t!("settings.sync.busy"))
                             .into_any_element()
                     } else {
                         div().into_any_element()
@@ -2164,9 +2205,10 @@ impl SettingsView {
             .children(status_view)
             .children(warning_view)
             .child(
-                div().text_color(palette.text_dim).text_xs().child(
-                    "后端凭据保存在系统钥匙串；主密码仅保存在内存中，不会写入配置或同步包。",
-                ),
+                div()
+                    .text_color(palette.text_dim)
+                    .text_xs()
+                    .child(t!("settings.sync.footer_note")),
             )
     }
 
@@ -2175,11 +2217,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn render_dropdown_menu(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_dropdown_menu(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self
             .open_dropdown
             .is_some_and(|_| !self.focus_handle.is_focused(window))
@@ -2296,10 +2334,10 @@ impl SettingsView {
             }
             "language-select" => {
                 let current = self.manager.settings().general.language.clone();
-                let values = ["en", "zh"];
-                let options = values
+                let languages = i18n::available_languages();
+                let options = languages
                     .iter()
-                    .map(|value| (value.to_string(), current == *value))
+                    .map(|(code, label)| (label.to_string(), current == *code))
                     .collect();
                 crate::ui::render_dropdown(
                     cx,
@@ -2307,7 +2345,8 @@ impl SettingsView {
                     160.0,
                     options,
                     move |this, index, _window, cx| {
-                        this.manager.settings_mut().general.language = values[index].to_string();
+                        this.manager.settings_mut().general.language =
+                            languages[index].0.to_string();
                         this.open_dropdown = None;
                         this.persist(cx);
                     },
@@ -2322,11 +2361,11 @@ impl SettingsView {
                     .unwrap_or(AccountAuthType::Password);
                 let options = vec![
                     (
-                        "密码".to_string(),
+                        t!("settings.auth.password").to_string(),
                         selected == AccountAuthType::Password,
                     ),
                     (
-                        "私钥".to_string(),
+                        t!("settings.auth.private_key").to_string(),
                         selected == AccountAuthType::PrivateKey,
                     ),
                 ];
@@ -2443,25 +2482,26 @@ impl SettingsView {
         on_inc: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     ) -> impl gpui::IntoElement {
         let palette = self.palette;
-        let step_button = |id: &'static str,
-                           glyph: &'static str,
-                           listener: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>| {
-            div()
-                .id(id)
-                .w(px(24.0))
-                .h(px(24.0))
-                .rounded(px(4.0))
-                .bg(palette.button)
-                .text_color(palette.text)
-                .text_sm()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|style| style.bg(palette.hover))
-                .on_click(listener)
-                .child(glyph)
-        };
+        let step_button =
+            |id: &'static str,
+             glyph: &'static str,
+             listener: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>| {
+                div()
+                    .id(id)
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .rounded(px(4.0))
+                    .bg(palette.button)
+                    .text_color(palette.text)
+                    .text_sm()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(palette.hover))
+                    .on_click(listener)
+                    .child(glyph)
+            };
         self.row(
             label,
             div()
@@ -2498,11 +2538,7 @@ impl SettingsView {
             .bg(palette.surface)
             .rounded(px(4.0))
             .border_1()
-            .border_color(if open {
-                palette.accent
-            } else {
-                palette.border
-            })
+            .border_color(if open { palette.accent } else { palette.border })
             .flex()
             .flex_row()
             .items_center()
@@ -2518,26 +2554,26 @@ impl SettingsView {
 
 fn theme_label(value: &str) -> &'static str {
     match value {
-        "light" => "浅色",
-        "high-contrast" => "高对比度",
-        _ => "深色",
+        "light" => t!("settings.label.theme.light"),
+        "high-contrast" => t!("settings.label.theme.high_contrast"),
+        _ => t!("settings.label.theme.dark"),
     }
 }
 
 fn tab_position_label(value: &str) -> &'static str {
     match value {
-        "bottom" => "底部",
-        "left" => "左侧",
-        "right" => "右侧",
-        _ => "顶部",
+        "bottom" => t!("settings.label.tab_position.bottom"),
+        "left" => t!("settings.label.tab_position.left"),
+        "right" => t!("settings.label.tab_position.right"),
+        _ => t!("settings.label.tab_position.top"),
     }
 }
 
 fn cursor_shape_label(value: &str) -> &'static str {
     match value {
-        "underline" => "下划线",
-        "bar" => "竖线",
-        _ => "方块",
+        "underline" => t!("settings.label.cursor_shape.underline"),
+        "bar" => t!("settings.label.cursor_shape.bar"),
+        _ => t!("settings.label.cursor_shape.block"),
     }
 }
 
@@ -2558,7 +2594,6 @@ fn index_check_history(value: &str) -> Result<usize, ()> {
         .filter(|limit| *limit > 0)
         .ok_or(())
 }
-
 
 impl EntityInputHandler for SettingsView {
     fn text_for_range(

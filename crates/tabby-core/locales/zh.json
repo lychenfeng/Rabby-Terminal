@@ -1,0 +1,481 @@
+{
+  "settings": {
+    "section": {
+      "appearance": "外观",
+      "terminal": "终端",
+      "accounts": "账号",
+      "sync": "同步",
+      "general": "通用"
+    },
+    "sidebar": {
+      "back": "← 返回首页"
+    },
+    "account": {
+      "field": {
+        "name": "名称",
+        "username": "用户名",
+        "auth_type": "认证方式（点击选择）",
+        "password": "密码",
+        "private_key_path": "私钥路径（~ 可用）",
+        "passphrase": "私钥口令（可选）"
+      },
+      "placeholder": {
+        "name": "例如：生产服务器",
+        "username": "SSH 登录用户名",
+        "password": "账号密码",
+        "passphrase": "私钥口令（留空表示无口令）"
+      }
+    },
+    "appearance": {
+      "theme": "主题",
+      "tab_position": "标签页位置",
+      "show_tab_bar": "显示标签栏",
+      "window_padding": "窗口内边距"
+    },
+    "terminal": {
+      "title": "终端",
+      "font": "字体",
+      "font_size": "字号",
+      "line_height": "行间距",
+      "scrollback": "回滚行数",
+      "cursor_shape": "光标形状",
+      "cursor_blink": "光标闪烁",
+      "color_scheme": "配色方案",
+      "hint": "终端设置会立即应用到所有已打开的标签页。"
+    },
+    "ssh": {
+      "default_port": "默认端口",
+      "default_username": "默认用户名",
+      "default_username_unset": "（未设置）",
+      "private_key_path": "私钥路径",
+      "compression": "压缩"
+    },
+    "general": {
+      "title": "通用",
+      "language": "语言",
+      "auto_update": "自动更新",
+      "check_updates_on_start": "启动时检查更新",
+      "telemetry": "遥测"
+    },
+    "error": {
+      "master_password_required": "请输入主密码以解锁账号保险箱",
+      "vault_locked": "账号保险箱已锁定，请在 设置 → 账号 中解锁",
+      "account_name_required": "账号名称不能为空",
+      "username_required": "用户名不能为空",
+      "password_required": "密码认证需要填写密码",
+      "private_key_required": "私钥认证需要填写私钥路径",
+      "vault_save_failed": "保存到加密保险箱失败: {error}",
+      "account_delete_failed": "删除账号失败: {error}"
+    },
+    "status": {
+      "enter_master_password": "请输入主密码",
+      "vault_unlocked": "账号保险箱已解锁",
+      "vault_created": "已创建加密账号保险箱并解锁",
+      "vault_locked": "账号保险箱已锁定",
+      "unlock_first": "请先解锁账号保险箱",
+      "account_missing_or_locked": "账号不存在或保险箱未解锁",
+      "account_saved": "账号「{name}」已加密保存",
+      "account_deleted": "已删除账号「{name}」"
+    },
+    "accounts": {
+      "placeholder": {
+        "master_password": "输入主密码"
+      },
+      "unlock_button": "解锁账号保险箱",
+      "create_button": "创建加密保险箱并解锁",
+      "title_locked": "账号保险箱已锁定",
+      "title_missing": "尚未创建账号保险箱",
+      "hint_locked": "请输入主密码解锁以查看和管理已保存的账号。",
+      "hint_missing": "设置主密码以创建本地加密保险箱；账号和密码使用主密码加密保存，并随同步包通过 WebDAV / S3 同步。",
+      "security_note": "账号与密码使用 Argon2id + XChaCha20-Poly1305 加密存储在本地保险箱，不会明文写入配置文件。",
+      "unlock_hint": "按 Enter 解锁 · 建议这里的主密码与设置 → 同步 中的主密码保持一致",
+      "empty": "还没有保存的账号。点击「＋ 新建账号」添加，之后可在新建 SSH 连接时选择。",
+      "form_title_edit": "编辑账号",
+      "form_title_new": "新建账号",
+      "form_hint": "Tab/↑↓ 切换字段 · ←/→ 切换认证方式 · Enter 保存 · Esc 取消",
+      "note_unlocked": "账号与密码使用主密码加密保存在本地保险箱，并随同步包加密后通过 WebDAV / S3 同步；可在新建/编辑 SSH 连接时选择。",
+      "new_button": "＋ 新建账号",
+      "lock_button": "锁定保险箱"
+    },
+    "common": {
+      "edit": "编辑",
+      "delete": "删除",
+      "cancel": "取消",
+      "save": "保存"
+    },
+    "sync": {
+      "load_credentials_failed": "读取已保存凭据失败: {error}",
+      "field": {
+        "webdav_url": "WebDAV 地址",
+        "webdav_username": "用户名（Basic，可选）",
+        "webdav_password": "密码（Basic，可选）",
+        "webdav_token": "Bearer Token（优先于 Basic，可选）",
+        "namespace": "命名空间 (namespace)",
+        "history_limit": "历史快照保留数",
+        "master_password": "主密码（仅内存，不保存）",
+        "s3_endpoint": "Endpoint（自定义，可选）",
+        "s3_region": "Region（如 us-east-1 / auto）",
+        "local_path": "本地目录路径"
+      },
+      "placeholder": {
+        "basic_password": "Basic 密码",
+        "s3_endpoint": "https://<account>.r2.cloudflarestorage.com（留空使用 AWS）",
+        "master_password": "用于本地加密/解密同步包"
+      },
+      "error": {
+        "history_limit_invalid": "历史快照保留数必须是正整数"
+      },
+      "warning": {
+        "keychain_fallback": "系统钥匙串不可用，后端凭据已降级保存到本地受限权限文件",
+        "save_credentials_failed": "保存凭据失败（将仅本次会话使用）: {error}"
+      },
+      "status": {
+        "testing": "正在测试连接…",
+        "syncing": "正在同步…",
+        "restoring": "正在从远端还原…"
+      },
+      "title": "同步（WebDAV / S3）",
+      "hint": "配置在本地加密后上传，远端只保存密文；同一时刻使用选中的后端。",
+      "backend": {
+        "s3": "S3 兼容",
+        "local": "本地目录"
+      },
+      "s3_path_style": "S3 Path-style 寻址（MinIO / R2 / B2）",
+      "enable": "启用同步（底部状态栏显示状态）",
+      "auto_sync": "配置变更后自动同步",
+      "action": {
+        "test": "测试连接",
+        "sync_now": "立即同步",
+        "restore": "从远端还原"
+      },
+      "busy": "处理中…",
+      "footer_note": "后端凭据保存在系统钥匙串；主密码仅保存在内存中，不会写入配置或同步包。"
+    },
+    "auth": {
+      "password": "密码",
+      "private_key": "私钥"
+    },
+    "label": {
+      "theme": {
+        "light": "浅色",
+        "high_contrast": "高对比度",
+        "dark": "深色"
+      },
+      "tab_position": {
+        "top": "顶部",
+        "bottom": "底部",
+        "left": "左侧",
+        "right": "右侧"
+      },
+      "cursor_shape": {
+        "block": "方块",
+        "underline": "下划线",
+        "bar": "竖线"
+      }
+    }
+  },
+  "app": {
+    "sync": {
+      "enabled_waiting": "已启用，等待同步",
+      "configure_hint": "可在 设置 → 同步 中配置 WebDAV / S3",
+      "busy": "已有同步任务正在进行，请稍候"
+    },
+    "error": {
+      "saved_account_unavailable": "无法使用已保存账号: {error}",
+      "sync_runtime_start": "无法启动同步运行时: {error}",
+      "sync_thread_start": "无法启动同步线程: {error}",
+      "vault_update_after_sync": "；账号保险箱更新失败: {error}"
+    },
+    "time": {
+      "just_now": "刚刚"
+    }
+  },
+  "home": {
+    "connection": {
+      "field": {
+        "name": "名称",
+        "host": "主机 (host)",
+        "port": "端口",
+        "user": "用户",
+        "private_key": "私钥路径（可选）",
+        "password": "密码（可选）",
+        "account": "已保存账号（可选，点击选择）",
+        "group": "分组（可选，点击选择）"
+      },
+      "placeholder": {
+        "name": "默认与主机相同",
+        "host": "例如 example.com 或 192.168.1.10",
+        "user": "默认当前系统用户",
+        "password": "留空时会尝试 ~/.ssh 下的默认私钥",
+        "account": "不使用已保存账号"
+      },
+      "form_title_edit": "编辑 SSH 连接",
+      "form_title_new": "新建 SSH 连接",
+      "form_hint": "Tab/↑↓ 切换字段 · Enter 保存 · Esc 取消",
+      "save_changes": "保存修改",
+      "save": "保存连接"
+    },
+    "group": {
+      "ungrouped": "未分组",
+      "rename": "重命名",
+      "empty_hint": "（空分组，可通过右键「移动到分组」或编辑连接加入）",
+      "move_title": "移动到分组",
+      "new_and_move": "＋ 新建分组并移入",
+      "rename_title": "重命名分组",
+      "new_title": "新建分组",
+      "name_placeholder": "输入分组名称",
+      "dialog_hint": "Enter 保存 · Esc 取消",
+      "delete": "删除"
+    },
+    "status": {
+      "only_ssh_editable": "目前仅支持编辑 SSH 连接",
+      "connection_updated": "连接已更新",
+      "connection_saved": "连接已保存，点击卡片即可连接",
+      "group_renamed": "分组已重命名为「{name}」",
+      "group_created": "已创建分组「{name}」",
+      "group_deleted": "已删除分组「{name}」，组内连接已移至未分组",
+      "moved_to_group": "已移动到「{group}」",
+      "ssh_config_imported": "已从 ~/.ssh/config 导入 {added} 个连接",
+      "ssh_config_no_new": "~/.ssh/config 中没有新的连接可导入"
+    },
+    "error": {
+      "host_required": "主机不能为空",
+      "port_invalid": "端口必须是 1-65535 之间的数字",
+      "account_missing": "所选账号已不存在，请重新选择或新建账号",
+      "group_missing": "所选分组已不存在，请重新选择",
+      "group_name_required": "分组名称不能为空",
+      "group_exists": "已存在同名分组",
+      "home_dir_unavailable": "无法定位用户主目录",
+      "ssh_config_unreadable": "未找到或无法读取 ~/.ssh/config: {error}"
+    },
+    "search": {
+      "placeholder": "搜索连接..."
+    },
+    "action": {
+      "local_terminal": "⌨ 本地终端",
+      "import_ssh": "导入 SSH 配置",
+      "new_connection": "＋ 新建连接",
+      "settings": "⚙ 设置",
+      "new_group": "＋ 新建分组",
+      "switch_to_list": "切换为列表视图",
+      "switch_to_grid": "切换为网格视图",
+      "edit": "✎ 编辑",
+      "delete": "删除",
+      "rename": "重命名"
+    },
+    "profile": {
+      "local_terminal_name": "本地终端"
+    },
+    "count": {
+      "connections": "{count} 个连接"
+    },
+    "sync": {
+      "enabled": "同步已启用 · {message}",
+      "disabled": "同步未启用 · {message}"
+    },
+    "context": {
+      "connect": "连接",
+      "open_sftp": "打开 SFTP",
+      "edit": "编辑",
+      "clone": "克隆",
+      "move_to_group": "移动到分组",
+      "delete": "删除",
+      "rename": "重命名"
+    },
+    "empty": {
+      "title": "还没有连接",
+      "hint": "点击右上角「＋ 新建连接」添加 SSH 连接，或「导入 SSH 配置」从 ~/.ssh/config 导入",
+      "local_hint": "也可以直接点击「⌨ 本地终端」打开本地 shell"
+    },
+    "account_dropdown": {
+      "none": "不使用账号"
+    },
+    "common": {
+      "cancel": "取消",
+      "save": "保存"
+    },
+    "clone_suffix": "{name} (副本)"
+  },
+  "sftp": {
+    "dialog": {
+      "title_new_folder": "新建远程文件夹",
+      "title_rename": "重命名远程文件",
+      "title_delete": "删除远程文件",
+      "placeholder_folder": "文件夹名称",
+      "placeholder_rename": "新名称",
+      "confirm": "确定",
+      "hint": "Enter 确认 · Esc 取消"
+    },
+    "common": {
+      "delete": "删除",
+      "cancel": "取消"
+    },
+    "status": {
+      "disconnected": "SFTP 会话已断开",
+      "uploading": "正在上传 {name} ...",
+      "downloading": "正在下载 {name} ...",
+      "creating_folder": "正在创建文件夹...",
+      "renaming": "正在重命名...",
+      "deleting": "正在删除..."
+    },
+    "error": {
+      "select_upload": "请先在左侧选择要上传的文件或文件夹",
+      "not_connected": "SFTP 尚未连接",
+      "select_download": "请先在右侧选择要下载的文件或文件夹",
+      "select_remote": "请先在右侧选择一个文件或文件夹",
+      "read_local_dir": "无法读取本地目录 {path}: {error}",
+      "name_empty": "名称不能为空",
+      "name_invalid": "名称无效",
+      "name_separator": "名称不能包含路径分隔符"
+    },
+    "local": {
+      "title": "💻 本地计算机",
+      "loading": "正在加载本地目录..."
+    },
+    "parent": "↑ 上级",
+    "column": {
+      "name": "名称",
+      "size": "大小",
+      "permissions": "权限"
+    },
+    "empty_dir": "（空目录）",
+    "remote": {
+      "new_folder_button": "＋ 目录",
+      "connecting": "正在连接并打开 SFTP ...",
+      "not_connected": "SFTP 未连接",
+      "loading": "正在加载目录..."
+    },
+    "confirm_delete": "确定要永久删除「{name}」吗？此操作不可撤销。",
+    "upload_button": "上传 →",
+    "download_button": "← 下载",
+    "ready": "就绪",
+    "footer_hint": "双击文件夹进入 · Tab 切换左右面板 · Backspace 返回上级",
+    "session": {
+      "error": {
+        "runtime": "无法启动 SFTP 运行时",
+        "connect": "连接失败",
+        "open": "打开 SFTP 失败",
+        "home": "无法获取远程主目录",
+        "download": "下载失败",
+        "upload": "上传失败",
+        "mkdir": "创建文件夹失败",
+        "delete": "删除失败",
+        "rename": "重命名失败",
+        "read_dir": "无法读取目录 {path}"
+      },
+      "status": {
+        "downloaded": "已下载到 {local}",
+        "uploaded": "已上传到 {remote}",
+        "folder_created": "已创建文件夹 {path}",
+        "deleted": "已删除 {path}",
+        "renamed": "已重命名为 {new}"
+      }
+    }
+  },
+  "workspace": {
+    "notice": {
+      "serial_unsupported": "[提示] 暂不支持在应用中直接打开串口连接 {port}（{baud} baud）。",
+      "telnet_unsupported": "[提示] 暂不支持在应用中直接打开 Telnet 连接 {host}:{port}。"
+    },
+    "tab": {
+      "local_terminal": "本地终端",
+      "home": "⌂ 首页",
+      "new": "+ 新建标签"
+    },
+    "error": {
+      "local_shell_failed": "启动本地 shell 失败: {error}",
+      "invalid_ssh_config": "无效的 SSH 配置",
+      "ssh_thread_failed": "[SSH] 无法启动 SSH 线程: {error}",
+      "sftp_needs_ssh": "只有 SSH 连接支持 SFTP",
+      "sftp_thread_failed": "无法启动 SFTP 线程"
+    },
+    "ssh": {
+      "connecting": "正在连接 {user}@{host}:{port} ..."
+    }
+  },
+  "session": {
+    "error": {
+      "ssh_runtime": "无法启动 SSH 运行时: {error}",
+      "connect": "连接失败: {error}",
+      "open_shell": "打开远程终端失败: {error}",
+      "no_credentials": "未配置密码或私钥（请在连接中填写密码或私钥路径，或在 ~/.ssh 下放置 id_ed25519 / id_rsa）"
+    },
+    "status": {
+      "ended": "[SSH 会话已结束]"
+    }
+  },
+  "notifications": {
+    "process": {
+      "completed": "进程完成",
+      "failed": "进程失败",
+      "body": "`{command}` 退出码 {exit_code}"
+    },
+    "sync": {
+      "completed": "同步完成",
+      "failed": "同步失败"
+    },
+    "error": "错误"
+  },
+  "tray": {
+    "new_tab": "新建标签页",
+    "new_window": "新建窗口",
+    "settings": "设置…",
+    "quit": "退出"
+  },
+  "sync": {
+    "error": {
+      "webdav_url_required": "请填写 WebDAV 地址",
+      "webdav_url_scheme": "WebDAV 地址必须以 http:// 或 https:// 开头",
+      "webdav_password_required": "使用 Basic 认证时请填写 WebDAV 密码",
+      "s3_region_required": "请填写 S3 区域 (region)",
+      "s3_bucket_required": "请填写 S3 存储桶 (bucket)",
+      "s3_keys_required": "请填写 S3 Access Key 与 Secret Key",
+      "local_path_required": "请填写本地同步目录",
+      "unknown_backend": "未知的同步后端: {backend}",
+      "master_password_required": "请填写同步主密码",
+      "connection_test_failed": "连接测试失败",
+      "sync_failed": "同步失败",
+      "restore_failed": "还原失败"
+    },
+    "status": {
+      "connection_ok": "连接成功，凭据有效",
+      "initial_snapshot_uploaded": "已上传首份加密配置快照",
+      "sync_merged": "同步完成：新增 {profiles} 个配置 / {groups} 个分组 / {accounts} 个账号 / {secrets} 个凭据，更新 {profiles_updated} 个配置 / {groups_updated} 个分组 / {accounts_updated} 个账号 / {secrets_updated} 个凭据",
+      "pulled": "已拉取远端配置：新增 {profiles} 个配置 / {groups} 个分组",
+      "up_to_date": "已是最新，无需同步"
+    }
+  },
+  "account_vault": {
+    "error": {
+      "master_password_empty": "主密码不能为空",
+      "unlock_failed": "解锁账号保险箱失败（主密码错误？）",
+      "create_failed": "创建账号保险箱失败",
+      "invalid_utf8": "账号保险箱内容不是有效的 UTF-8",
+      "parse_failed": "解析账号保险箱内容失败",
+      "locked": "账号保险箱已锁定",
+      "serialize_failed": "序列化账号保险箱内容失败",
+      "write_failed": "写入账号保险箱失败",
+      "locked_no_password": "账号保险箱已锁定且未提供主密码",
+      "secrets_invalid_utf8": "同步包中的账号凭据不是有效的 UTF-8",
+      "locked_unlock_in_settings": "账号保险箱已锁定，请在 设置 → 账号 中解锁",
+      "account_reference_missing": "引用的账号 {id} 不存在"
+    }
+  },
+  "core": {
+    "account": {
+      "auth_password": "密码认证",
+      "auth_private_key": "私钥认证",
+      "summary_password": "{username} · 密码认证",
+      "summary_private_key": "{username} · 私钥 {path}",
+      "summary_private_key_only": "{username} · 私钥认证"
+    }
+  },
+  "sync_core": {
+    "restore_no_snapshot": "远端没有可还原的快照",
+    "restore_unexpected": "意外的同步结果",
+    "restored_counts": "已还原：{profiles} 个配置、{groups} 个分组、{accounts} 个账号、{secrets} 个凭据",
+    "restore_summary": "已还原：新增 {profiles} 个配置、更新 {profiles_updated} 个配置，新增 {groups} 个分组、更新 {groups_updated} 个分组，新增 {accounts} 个账号、更新 {accounts_updated} 个账号，新增 {secrets} 个凭据、更新 {secrets_updated} 个凭据",
+    "no_remote_snapshot": "远端没有可还原的快照",
+    "unexpected_result": "意外的同步结果"
+  }
+}

@@ -4,7 +4,9 @@ use gpui::{
 use gpui_platform::application;
 use std::path::PathBuf;
 use tabby_core::config::{self, AppConfig};
+use tabby_core::i18n;
 use tabby_core::profile::{Profile, ProfileOptions};
+use tabby_core::t;
 use tabby_settings::SettingsManager;
 use workspace::WorkspaceView;
 
@@ -81,6 +83,7 @@ impl TabbyApp {
             tracing::warn!("Failed to load settings: {error}");
             SettingsManager::new()
         });
+        i18n::set_language(&settings_manager.settings().general.language);
         cx.set_global(theme::Palette::from_theme_name(
             &settings_manager.settings().appearance.theme,
         ));
@@ -92,14 +95,14 @@ impl TabbyApp {
                 SyncStatusInfo {
                     enabled: true,
                     last_sync: None,
-                    message: "已启用，等待同步".to_string(),
+                    message: t!("app.sync.enabled_waiting").to_string(),
                     is_error: false,
                 }
             } else {
                 SyncStatusInfo {
                     enabled: false,
                     last_sync: None,
-                    message: "可在 设置 → 同步 中配置 WebDAV / S3".to_string(),
+                    message: t!("app.sync.configure_hint").to_string(),
                     is_error: false,
                 }
             };
@@ -122,7 +125,10 @@ impl TabbyApp {
                             });
                         }
                         Err(error) => {
-                            let message = format!("无法使用已保存账号: {error:#}");
+                            let message = t!(
+                                "app.error.saved_account_unavailable",
+                                error = format!("{error:#}")
+                            );
                             tracing::warn!("{message}");
                             this.home.update(cx, |home, cx| {
                                 home.set_status_message(message, cx);
@@ -138,7 +144,10 @@ impl TabbyApp {
                             });
                         }
                         Err(error) => {
-                            let message = format!("无法使用已保存账号: {error:#}");
+                            let message = t!(
+                                "app.error.saved_account_unavailable",
+                                error = format!("{error:#}")
+                            );
                             tracing::warn!("{message}");
                             this.home.update(cx, |home, cx| {
                                 home.set_status_message(message, cx);
@@ -187,6 +196,14 @@ impl TabbyApp {
                         .appearance
                         .theme
                         .clone();
+                    let language = this
+                        .settings_view
+                        .read(cx)
+                        .settings()
+                        .general
+                        .language
+                        .clone();
+                    i18n::set_language(&language);
                     cx.set_global(theme::Palette::from_theme_name(&theme_name));
                     this.workspace.update(cx, |workspace, cx| {
                         workspace.apply_settings(cx);
@@ -216,7 +233,7 @@ impl TabbyApp {
     fn handle_sync_request(&mut self, request: SettingsSyncRequest, cx: &mut Context<Self>) {
         if self.sync_in_flight {
             self.settings_view.update(cx, |view, cx| {
-                view.set_sync_result("已有同步任务正在进行，请稍候", true, cx);
+                view.set_sync_result(t!("app.sync.busy"), true, cx);
             });
             return;
         }
@@ -247,7 +264,8 @@ impl TabbyApp {
                 return;
             }
             let accounts = self.settings_view.read(cx).account_sync_data().0;
-            self.home.update(cx, |home, cx| home.set_accounts(accounts, cx));
+            self.home
+                .update(cx, |home, cx| home.set_accounts(accounts, cx));
             self.build_sync_payload(cx)
         };
         self.spawn_sync(
@@ -277,7 +295,8 @@ impl TabbyApp {
             return;
         }
         let accounts = self.settings_view.read(cx).account_sync_data().0;
-        self.home.update(cx, |home, cx| home.set_accounts(accounts, cx));
+        self.home
+            .update(cx, |home, cx| home.set_accounts(accounts, cx));
         let payload = self.build_sync_payload(cx);
         self.spawn_sync(SyncAction::SyncNow, sync_settings, credentials, payload, cx);
     }
@@ -361,7 +380,10 @@ impl TabbyApp {
                                 .await
                         }),
                         Err(error) => (
-                            Err(anyhow::anyhow!("无法启动同步运行时: {error}")),
+                            Err(anyhow::anyhow!(t!(
+                                "app.error.sync_runtime_start",
+                                error = error
+                            ))),
                             tabby_sync::SyncPayload::new(),
                         ),
                     };
@@ -370,7 +392,7 @@ impl TabbyApp {
 
         if let Err(error) = thread_result {
             self.sync_in_flight = false;
-            let message = format!("无法启动同步线程: {error}");
+            let message = t!("app.error.sync_thread_start", error = error);
             self.settings_view.update(cx, |view, cx| {
                 view.set_sync_result(&message, true, cx);
             });
@@ -435,7 +457,10 @@ impl TabbyApp {
                     }) {
                         Ok(Ok(())) => true,
                         Ok(Err(error)) => {
-                            message.push_str(&format!("；账号保险箱更新失败: {error:#}"));
+                            message.push_str(&t!(
+                                "app.error.vault_update_after_sync",
+                                error = format!("{error:#}")
+                            ));
                             false
                         }
                         Err(_) => false,
@@ -466,7 +491,7 @@ impl TabbyApp {
                     last_sync: if is_error {
                         None
                     } else {
-                        Some("刚刚".to_string())
+                        Some(t!("app.time.just_now").to_string())
                     },
                     message: message.clone(),
                     is_error,

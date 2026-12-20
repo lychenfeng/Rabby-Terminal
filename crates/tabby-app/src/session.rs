@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use russh::ChannelMsg;
 use tabby_core::profile::{Profile, ProfileOptions};
+use tabby_core::t;
 use tabby_ssh::{KnownHosts, SshCredentials, SshSession};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -66,7 +67,7 @@ pub fn run_ssh_session(
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            send_error(&output, &format!("无法启动 SSH 运行时: {error}"));
+            send_error(&output, &t!("session.error.ssh_runtime", error = error));
             return;
         }
     };
@@ -93,7 +94,10 @@ pub fn run_ssh_session(
         let mut session = match connect {
             Ok(session) => session,
             Err(error) => {
-                send_error(&output, &format!("连接失败: {error:#}"));
+                send_error(
+                    &output,
+                    &t!("session.error.connect", error = format!("{error:#}")),
+                );
                 return;
             }
         };
@@ -101,7 +105,10 @@ pub fn run_ssh_session(
         let mut shell = match session.open_shell(80, 24).await {
             Ok(shell) => shell,
             Err(error) => {
-                send_error(&output, &format!("打开远程终端失败: {error:#}"));
+                send_error(
+                    &output,
+                    &t!("session.error.open_shell", error = format!("{error:#}")),
+                );
                 let _ = session.disconnect().await;
                 return;
             }
@@ -136,8 +143,7 @@ pub fn run_ssh_session(
                 | Event::Remote(Some(ChannelMsg::Close))
                 | Event::Remote(None) => {
                     let _ = output.send(
-                        "\r\n\x1b[33m[SSH 会话已结束]\x1b[0m\r\n"
-                            .to_string()
+                        format!("\r\n\x1b[33m{}\x1b[0m\r\n", t!("session.status.ended"))
                             .into_bytes(),
                     );
                     break;
@@ -185,9 +191,7 @@ pub(crate) fn resolve_credentials(config: &SshLaunchConfig) -> Result<SshCredent
             }
         }
     }
-    anyhow::bail!(
-        "未配置密码或私钥（请在连接中填写密码或私钥路径，或在 ~/.ssh 下放置 id_ed25519 / id_rsa）"
-    )
+    anyhow::bail!(t!("session.error.no_credentials"))
 }
 
 pub(crate) fn expand_tilde(path: &str) -> String {

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tabby_core::profile::{Profile, ProfileOptions};
+use tabby_core::t;
 use tabby_core::{Account, AccountAuthType, Secret, Vault};
 use tabby_sync::models::{SecretKind, SecretRecord};
 use uuid::Uuid;
@@ -70,24 +71,26 @@ impl AccountVault {
     /// Unlock an existing vault, or create a new one when none exists.
     pub fn unlock(&mut self, password: &str) -> Result<()> {
         if password.is_empty() {
-            bail!("主密码不能为空");
+            bail!(t!("account_vault.error.master_password_empty"));
         }
         if self.vault.path().exists() {
             self.vault
                 .unlock(password)
-                .context("解锁账号保险箱失败（主密码错误？）")?;
+                .context(t!("account_vault.error.unlock_failed"))?;
         } else {
-            self.vault.initialize(password).context("创建账号保险箱失败")?;
+            self.vault
+                .initialize(password)
+                .context(t!("account_vault.error.create_failed"))?;
         }
         let bundle = match self.vault.get(ACCOUNTS_KEY) {
             Some(secret) => {
                 let json = secret
                     .as_string()
-                    .context("账号保险箱内容不是有效的 UTF-8")?;
+                    .context(t!("account_vault.error.invalid_utf8"))?;
                 if json.trim().is_empty() {
                     AccountBundle::default()
                 } else {
-                    serde_json::from_str(&json).context("解析账号保险箱内容失败")?
+                    serde_json::from_str(&json).context(t!("account_vault.error.parse_failed"))?
                 }
             }
             None => AccountBundle::default(),
@@ -128,20 +131,20 @@ impl AccountVault {
 
     fn persist(&mut self) -> Result<()> {
         if !self.unlocked {
-            bail!("账号保险箱已锁定");
+            bail!(t!("account_vault.error.locked"));
         }
         let json = serde_json::to_string(&self.bundle)
-            .context("序列化账号保险箱内容失败")?;
+            .context(t!("account_vault.error.serialize_failed"))?;
         self.vault
             .put(ACCOUNTS_KEY, Secret::from_string(&json))
-            .context("写入账号保险箱失败")?;
+            .context(t!("account_vault.error.write_failed"))?;
         Ok(())
     }
 
     /// Insert or update an account and its password / passphrase.
     pub fn upsert(&mut self, account: Account, secret: &str) -> Result<()> {
         if !self.unlocked {
-            bail!("账号保险箱已锁定");
+            bail!(t!("account_vault.error.locked"));
         }
         if let Some(existing) = self
             .bundle
@@ -164,7 +167,7 @@ impl AccountVault {
 
     pub fn delete(&mut self, account_id: Uuid) -> Result<()> {
         if !self.unlocked {
-            bail!("账号保险箱已锁定");
+            bail!(t!("account_vault.error.locked"));
         }
         self.bundle
             .accounts
@@ -211,7 +214,7 @@ impl AccountVault {
     ) -> Result<()> {
         if !self.unlocked {
             if master_password.is_empty() {
-                bail!("账号保险箱已锁定且未提供主密码");
+                bail!(t!("account_vault.error.locked_no_password"));
             }
             self.unlock(master_password)?;
         }
@@ -227,7 +230,7 @@ impl AccountVault {
                 continue;
             }
             let value = String::from_utf8(record.ciphertext.clone())
-                .context("同步包中的账号凭据不是有效的 UTF-8")?;
+                .context(t!("account_vault.error.secrets_invalid_utf8"))?;
             if !value.is_empty() {
                 secret_map.insert(record.id.to_string(), value);
             }
@@ -287,11 +290,14 @@ pub fn resolve_profile_with_account(profile: &Profile, vault: &AccountVault) -> 
         return Ok(profile.clone());
     };
     if !vault.is_unlocked() {
-        bail!("账号保险箱已锁定，请在 设置 → 账号 中解锁");
+        bail!(t!("account_vault.error.locked_unlock_in_settings"));
     }
-    let (account, secret) = vault
-        .account_with_secret(account_id)
-        .with_context(|| format!("引用的账号 {} 不存在", account_id))?;
+    let (account, secret) = vault.account_with_secret(account_id).with_context(|| {
+        t!(
+            "account_vault.error.account_reference_missing",
+            id = account_id
+        )
+    })?;
     Ok(apply_account_to_profile(
         profile,
         account,
@@ -442,7 +448,9 @@ mod tests {
         // Fresh device: applying the snapshot creates a local encrypted vault.
         let target_path = dir.path().join("target.vault");
         let mut target = AccountVault::new(target_path.clone());
-        target.apply_synced(accounts.clone(), &secrets, "master-pw").unwrap();
+        target
+            .apply_synced(accounts.clone(), &secrets, "master-pw")
+            .unwrap();
         assert!(target.is_unlocked());
         assert!(target_path.exists());
         let (restored, secret) = target.account_with_secret(id).unwrap();

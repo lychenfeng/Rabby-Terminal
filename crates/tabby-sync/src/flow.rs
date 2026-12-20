@@ -8,6 +8,7 @@ use crate::layout::{
     DEFAULT_HISTORY_LIMIT,
 };
 use crate::models::{Manifest, ManifestKdf, SyncPayload};
+use tabby_core::t;
 
 /// The result of a sync operation.
 #[derive(Debug, Clone)]
@@ -253,7 +254,7 @@ impl SyncFlow {
                     accounts_updated: 0,
                     secrets_added: 0,
                     secrets_updated: 0,
-                    message: "No remote snapshot to restore".to_string(),
+                    message: t!("sync_core.restore_no_snapshot").to_string(),
                 })
             }
             _ => {
@@ -266,7 +267,7 @@ impl SyncFlow {
                     accounts_updated: 0,
                     secrets_added: 0,
                     secrets_updated: 0,
-                    message: "Unexpected sync result".to_string(),
+                    message: t!("sync_core.restore_unexpected").to_string(),
                 })
             }
         };
@@ -280,12 +281,12 @@ impl SyncFlow {
             accounts_updated: 0,
             secrets_added: payload.secrets.len(),
             secrets_updated: 0,
-            message: format!(
-                "Restored {} profiles, {} groups, {} accounts, {} secrets",
-                payload.profiles.len(),
-                payload.groups.len(),
-                payload.accounts.len(),
-                payload.secrets.len()
+            message: t!(
+                "sync_core.restored_counts",
+                profiles = payload.profiles.len(),
+                groups = payload.groups.len(),
+                accounts = payload.accounts.len(),
+                secrets = payload.secrets.len()
             ),
         })
     }
@@ -307,25 +308,25 @@ impl SyncFlow {
                     accounts_updated: merge.accounts_updated,
                     secrets_added: merge.secrets_added,
                     secrets_updated: merge.secrets_updated,
-                    message: format!(
-                        "已还原：新增 {} 个配置、更新 {} 个配置，新增 {} 个分组、更新 {} 个分组，新增 {} 个账号、更新 {} 个账号，新增 {} 个凭据、更新 {} 个凭据",
-                        merge.profiles_added,
-                        merge.profiles_updated,
-                        merge.groups_added,
-                        merge.groups_updated,
-                        merge.accounts_added,
-                        merge.accounts_updated,
-                        merge.secrets_added,
-                        merge.secrets_updated,
+                    message: t!(
+                        "sync_core.restore_summary",
+                        profiles = merge.profiles_added,
+                        profiles_updated = merge.profiles_updated,
+                        groups = merge.groups_added,
+                        groups_updated = merge.groups_updated,
+                        accounts = merge.accounts_added,
+                        accounts_updated = merge.accounts_updated,
+                        secrets = merge.secrets_added,
+                        secrets_updated = merge.secrets_updated
                     ),
                 })
             }
             SyncResult::UpToDate => Ok(RestoreReport {
-                message: "远端没有可还原的快照".to_string(),
+                message: t!("sync_core.no_remote_snapshot").to_string(),
                 ..RestoreReport::default()
             }),
             _ => Ok(RestoreReport {
-                message: "意外的同步结果".to_string(),
+                message: t!("sync_core.unexpected_result").to_string(),
                 ..RestoreReport::default()
             }),
         }

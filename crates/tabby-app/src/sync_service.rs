@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use tabby_core::t;
 use tabby_core::Account;
 use tabby_settings::SyncSettings;
 use tabby_sync::{create_backend, BackendConfig, SecretStorage, SyncFlow, SyncPayload, SyncResult};
@@ -45,16 +46,16 @@ pub fn build_backend_config(
         "webdav" => {
             let url = settings.webdav_url.trim().to_string();
             if url.is_empty() {
-                anyhow::bail!("请填写 WebDAV 地址");
+                anyhow::bail!(t!("sync.error.webdav_url_required"));
             }
             if !url.starts_with("http://") && !url.starts_with("https://") {
-                anyhow::bail!("WebDAV 地址必须以 http:// 或 https:// 开头");
+                anyhow::bail!(t!("sync.error.webdav_url_scheme"));
             }
             let token = credentials.webdav_token.trim().to_string();
             let username = settings.webdav_username.trim().to_string();
             let password = credentials.webdav_password.clone();
             if token.is_empty() && !username.is_empty() && password.is_empty() {
-                anyhow::bail!("使用 Basic 认证时请填写 WebDAV 密码");
+                anyhow::bail!(t!("sync.error.webdav_password_required"));
             }
             Ok(BackendConfig::WebDAV {
                 url,
@@ -81,15 +82,15 @@ pub fn build_backend_config(
             let region = settings.s3_region.trim();
             let bucket = settings.s3_bucket.trim();
             if region.is_empty() {
-                anyhow::bail!("请填写 S3 区域 (region)");
+                anyhow::bail!(t!("sync.error.s3_region_required"));
             }
             if bucket.is_empty() {
-                anyhow::bail!("请填写 S3 存储桶 (bucket)");
+                anyhow::bail!(t!("sync.error.s3_bucket_required"));
             }
             if credentials.s3_access_key.trim().is_empty()
                 || credentials.s3_secret_key.trim().is_empty()
             {
-                anyhow::bail!("请填写 S3 Access Key 与 Secret Key");
+                anyhow::bail!(t!("sync.error.s3_keys_required"));
             }
             Ok(BackendConfig::S3 {
                 endpoint,
@@ -103,13 +104,13 @@ pub fn build_backend_config(
         "local" => {
             let path = settings.local_path.trim();
             if path.is_empty() {
-                anyhow::bail!("请填写本地同步目录");
+                anyhow::bail!(t!("sync.error.local_path_required"));
             }
             Ok(BackendConfig::LocalDir {
                 path: std::path::PathBuf::from(path),
             })
         }
-        other => anyhow::bail!("未知的同步后端: {}", other),
+        other => anyhow::bail!(t!("sync.error.unknown_backend", backend = other)),
     }
 }
 
@@ -124,7 +125,7 @@ fn normalized_namespace(settings: &SyncSettings) -> String {
 
 fn ensure_master_password(credentials: &SyncCredentials) -> Result<()> {
     if credentials.master_password.is_empty() {
-        anyhow::bail!("请填写同步主密码");
+        anyhow::bail!(t!("sync.error.master_password_required"));
     }
     Ok(())
 }
@@ -155,51 +156,55 @@ pub async fn execute_action(
 
         match action {
             SyncAction::TestConnection => {
-                backend.test().await.context("连接测试失败")?;
+                backend
+                    .test()
+                    .await
+                    .context(t!("sync.error.connection_test_failed"))?;
                 Ok(SyncOutcome {
-                    message: "连接成功，凭据有效".to_string(),
+                    message: t!("sync.status.connection_ok").to_string(),
                     state_changed: false,
                 })
             }
             SyncAction::SyncNow => {
                 ensure_master_password(credentials)?;
-                let mut flow = SyncFlow::new(
-                    backend,
-                    namespace,
-                    credentials.master_password.clone(),
-                )
-                .with_history_limit(settings.history_limit.max(1));
-                let result = flow.sync(&mut payload).await.context("同步失败")?;
+                let mut flow =
+                    SyncFlow::new(backend, namespace, credentials.master_password.clone())
+                        .with_history_limit(settings.history_limit.max(1));
+                let result = flow
+                    .sync(&mut payload)
+                    .await
+                    .context(t!("sync.error.sync_failed"))?;
                 let (message, state_changed) = match result {
                     SyncResult::Pushed { .. } => (
-                        "已上传首份加密配置快照".to_string(),
+                        t!("sync.status.initial_snapshot_uploaded").to_string(),
                         false,
                     ),
                     SyncResult::Merged { report, .. } => (
-                        format!(
-                            "同步完成：新增 {} 个配置 / {} 个分组 / {} 个账号 / {} 个凭据，更新 {} 个配置 / {} 个分组 / {} 个账号 / {} 个凭据",
-                            report.profiles_added,
-                            report.groups_added,
-                            report.accounts_added,
-                            report.secrets_added,
-                            report.profiles_updated,
-                            report.groups_updated,
-                            report.accounts_updated,
-                            report.secrets_updated
+                        t!(
+                            "sync.status.sync_merged",
+                            profiles = report.profiles_added,
+                            groups = report.groups_added,
+                            accounts = report.accounts_added,
+                            secrets = report.secrets_added,
+                            profiles_updated = report.profiles_updated,
+                            groups_updated = report.groups_updated,
+                            accounts_updated = report.accounts_updated,
+                            secrets_updated = report.secrets_updated
                         ),
                         merge_changed(&report),
                     ),
                     SyncResult::Pulled { payload: remote } => {
                         let report = SyncFlow::merge_payloads(&mut payload, &remote);
                         (
-                            format!(
-                                "已拉取远端配置：新增 {} 个配置 / {} 个分组",
-                                report.profiles_added, report.groups_added
+                            t!(
+                                "sync.status.pulled",
+                                profiles = report.profiles_added,
+                                groups = report.groups_added
                             ),
                             merge_changed(&report),
                         )
                     }
-                    SyncResult::UpToDate => ("已是最新，无需同步".to_string(), false),
+                    SyncResult::UpToDate => (t!("sync.status.up_to_date").to_string(), false),
                 };
                 Ok(SyncOutcome {
                     message,
@@ -208,12 +213,12 @@ pub async fn execute_action(
             }
             SyncAction::Restore => {
                 ensure_master_password(credentials)?;
-                let mut flow = SyncFlow::new(
-                    backend,
-                    namespace,
-                    credentials.master_password.clone(),
-                );
-                let report = flow.restore_into(&mut payload).await.context("还原失败")?;
+                let mut flow =
+                    SyncFlow::new(backend, namespace, credentials.master_password.clone());
+                let report = flow
+                    .restore_into(&mut payload)
+                    .await
+                    .context(t!("sync.error.restore_failed"))?;
                 let state_changed = report.profiles_added > 0
                     || report.profiles_updated > 0
                     || report.groups_added > 0
@@ -450,7 +455,7 @@ mod tests {
         )
         .await;
         let outcome = result.unwrap();
-        assert!(outcome.message.contains("连接成功"));
+        assert!(outcome.message.contains("Connection succeeded"));
 
         let (result, payload_after) = execute_action(
             SyncAction::SyncNow,
@@ -460,7 +465,7 @@ mod tests {
         )
         .await;
         let outcome = result.unwrap();
-        assert!(outcome.message.contains("已上传"), "{}", outcome.message);
+        assert!(outcome.message.contains("Uploaded"), "{}", outcome.message);
         assert!(!outcome.state_changed);
         assert_eq!(payload_after.profiles.len(), 1);
 

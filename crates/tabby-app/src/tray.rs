@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use tabby_core::t;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -33,16 +34,20 @@ impl TrayManager {
     pub fn install() -> Result<Self> {
         let menu = Menu::new();
 
-        let new_tab = MenuItem::with_id(MENU_NEW_TAB, "新建标签页", true, None);
-        let new_window = MenuItem::with_id(MENU_NEW_WINDOW, "新建窗口", true, None);
-        let settings = MenuItem::with_id(MENU_SETTINGS, "设置…", true, None);
-        let quit = MenuItem::with_id(MENU_QUIT, "退出", true, None);
+        let new_tab = MenuItem::with_id(MENU_NEW_TAB, t!("tray.new_tab"), true, None);
+        let new_window = MenuItem::with_id(MENU_NEW_WINDOW, t!("tray.new_window"), true, None);
+        let settings = MenuItem::with_id(MENU_SETTINGS, t!("tray.settings"), true, None);
+        let quit = MenuItem::with_id(MENU_QUIT, t!("tray.quit"), true, None);
         let separator = PredefinedMenuItem::separator();
 
-        menu.append(&new_tab).context("Failed to append menu item")?;
-        menu.append(&new_window).context("Failed to append menu item")?;
-        menu.append(&separator).context("Failed to append separator")?;
-        menu.append(&settings).context("Failed to append menu item")?;
+        menu.append(&new_tab)
+            .context("Failed to append menu item")?;
+        menu.append(&new_window)
+            .context("Failed to append menu item")?;
+        menu.append(&separator)
+            .context("Failed to append separator")?;
+        menu.append(&settings)
+            .context("Failed to append menu item")?;
         menu.append(&quit).context("Failed to append menu item")?;
 
         // A simple 16x16 icon (solid blue square) as a placeholder.

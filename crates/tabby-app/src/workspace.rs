@@ -3,13 +3,14 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::tty;
 use gpui::{
-    prelude::*, div, px, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle,
+    div, prelude::*, px, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle,
     Focusable, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, Window,
 };
 use std::sync::{Arc, Mutex};
 use tabby_core::profile::{Profile, ProfileOptions};
 use tabby_core::split::{SplitDirection, SplitTree};
+use tabby_core::t;
 use tabby_local::ShellDetector;
 use tabby_terminal::color::ColorScheme;
 use tabby_terminal::terminal::TerminalSize;
@@ -343,18 +344,19 @@ impl WorkspaceView {
             ProfileOptions::Ssh(_) => self.build_ssh_tab(profile, title, cx),
             ProfileOptions::Serial(serial) => self.build_message_tab(
                 title,
-                format!(
-                    "[提示] 暂不支持在应用中直接打开串口连接 {}（{} baud）。",
-                    serial.port, serial.baud_rate
+                t!(
+                    "workspace.notice.serial_unsupported",
+                    port = serial.port,
+                    baud = serial.baud_rate
                 ),
                 cx,
             ),
             ProfileOptions::Telnet(telnet) => self.build_message_tab(
                 title,
-                format!(
-                    "[提示] 暂不支持在应用中直接打开 Telnet 连接 {}:{}。",
-                    telnet.host,
-                    telnet.port.unwrap_or(23)
+                t!(
+                    "workspace.notice.telnet_unsupported",
+                    host = telnet.host,
+                    port = telnet.port.unwrap_or(23)
                 ),
                 cx,
             ),
@@ -370,7 +372,7 @@ impl WorkspaceView {
 
     /// Open a new local shell tab.
     pub fn new_tab(&mut self, cx: &mut Context<Self>) {
-        let tab = self.build_local_tab("本地终端".to_string(), None, cx);
+        let tab = self.build_local_tab(t!("workspace.tab.local_terminal").to_string(), None, cx);
         self.push_tab(tab, cx);
     }
 
@@ -419,9 +421,8 @@ impl WorkspaceView {
                 let writer: Arc<Mutex<dyn InputWriter>> =
                     Arc::new(Mutex::new(PtyInputWriter::new(session.clone())));
 
-                let terminal = cx.new(|cx| {
-                    TerminalView::new(core, view_config, cx).with_input_writer(writer)
-                });
+                let terminal =
+                    cx.new(|cx| TerminalView::new(core, view_config, cx).with_input_writer(writer));
 
                 // Bridge alacritty's crossbeam wakeup events to a tokio channel
                 // polled by a GPUI foreground task.
@@ -458,9 +459,14 @@ impl WorkspaceView {
                     _output_task: Some(output_task),
                 }
             }
-            Err(error) => {
-                self.build_message_tab(title, format!("启动本地 shell 失败: {error:#}"), cx)
-            }
+            Err(error) => self.build_message_tab(
+                title,
+                t!(
+                    "workspace.error.local_shell_failed",
+                    error = format!("{error:#}")
+                ),
+                cx,
+            ),
         }
     }
 
@@ -471,7 +477,11 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> TabEntry {
         let Some(launch) = SshLaunchConfig::from_profile(profile) else {
-            return self.build_message_tab(title, "无效的 SSH 配置".to_string(), cx);
+            return self.build_message_tab(
+                title,
+                t!("workspace.error.invalid_ssh_config").to_string(),
+                cx,
+            );
         };
 
         let view_config = self.terminal_view_config(cx);
@@ -479,8 +489,13 @@ impl WorkspaceView {
         let size = TerminalSize { cols: 80, rows: 24 };
         let mut core = TerminalCore::with_history(size, &scheme, view_config.scrollback_lines);
         let status = format!(
-            "\x1b[38;5;244m正在连接 {}@{}:{} ...\x1b[0m\r\n",
-            launch.user, launch.host, launch.port
+            "\x1b[38;5;244m{}\x1b[0m\r\n",
+            t!(
+                "workspace.ssh.connecting",
+                user = launch.user,
+                host = launch.host,
+                port = launch.port
+            )
         );
         core.input(status.as_bytes());
 
@@ -490,9 +505,8 @@ impl WorkspaceView {
             commands: command_tx.clone(),
         }));
 
-        let terminal = cx.new(|cx| {
-            TerminalView::new(core, view_config, cx).with_input_writer(writer)
-        });
+        let terminal =
+            cx.new(|cx| TerminalView::new(core, view_config, cx).with_input_writer(writer));
 
         let worker_output = output_tx.clone();
         if let Err(error) = std::thread::Builder::new()
@@ -500,7 +514,11 @@ impl WorkspaceView {
             .spawn(move || session::run_ssh_session(launch, command_rx, output_tx))
         {
             let _ = worker_output.send(
-                format!("\r\n\x1b[31m[SSH] 无法启动 SSH 线程: {error}\x1b[0m\r\n").into_bytes(),
+                format!(
+                    "\r\n\x1b[31m{}\x1b[0m\r\n",
+                    t!("workspace.error.ssh_thread_failed", error = error)
+                )
+                .into_bytes(),
             );
         }
 
@@ -532,19 +550,17 @@ impl WorkspaceView {
         let Some(launch) = SshLaunchConfig::from_profile(profile) else {
             return self.build_message_tab(
                 profile.name.clone(),
-                "只有 SSH 连接支持 SFTP".to_string(),
+                t!("workspace.error.sftp_needs_ssh").to_string(),
                 cx,
             );
         };
         let title = profile.name.clone();
         let host_label = format!("{}@{}:{}", launch.user, launch.host, launch.port);
         let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SftpCommand>();
-        let (output_tx, mut output_rx) =
-            tokio::sync::mpsc::unbounded_channel::<SftpResponse>();
+        let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel::<SftpResponse>();
 
-        let sftp_view = cx.new(|cx| {
-            SftpView::new(title.clone(), host_label, command_tx.clone(), cx)
-        });
+        let sftp_view =
+            cx.new(|cx| SftpView::new(title.clone(), host_label, command_tx.clone(), cx));
         sftp_view.update(cx, |view, cx| view.start(cx));
 
         let worker_output = output_tx.clone();
@@ -553,7 +569,7 @@ impl WorkspaceView {
             .spawn(move || sftp_session::run_sftp_session(launch, command_rx, output_tx))
         {
             let _ = worker_output.send(SftpResponse::Error {
-                context: "无法启动 SFTP 线程".to_string(),
+                context: t!("workspace.error.sftp_thread_failed").to_string(),
                 message: error.to_string(),
                 refresh: SftpRefresh::None,
             });
@@ -705,12 +721,7 @@ impl WorkspaceView {
         }
     }
 
-    fn render_tab_bar(
-        &self,
-        vertical: bool,
-        bottom: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_tab_bar(&self, vertical: bool, bottom: bool, cx: &mut Context<Self>) -> AnyElement {
         let palette = Palette::current(cx);
         let home_active = self.active == ActiveTab::Home;
         let tabs: Vec<(Uuid, SharedString, bool, bool)> = self
@@ -773,7 +784,7 @@ impl WorkspaceView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.switch_to_home(cx);
                     }))
-                    .child("⌂ 首页"),
+                    .child(t!("workspace.tab.home")),
             )
             .children(tabs.into_iter().map(|(id, title, is_active, can_sftp)| {
                 div()
@@ -817,17 +828,13 @@ impl WorkspaceView {
                                 .cursor_pointer()
                                 .text_color(palette.text_muted)
                                 .hover(|style| {
-                                    style
-                                        .bg(palette.hover)
-                                        .text_color(palette.text_strong)
+                                    style.bg(palette.hover).text_color(palette.text_strong)
                                 })
                                 .child("⋯")
-                                .on_click(cx.listener(
-                                    move |this, event: &ClickEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        this.toggle_tab_menu(id, event.position(), cx);
-                                    },
-                                )),
+                                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_tab_menu(id, event.position(), cx);
+                                })),
                         )
                     })
                     .child(
@@ -838,9 +845,7 @@ impl WorkspaceView {
                             .cursor_pointer()
                             .text_color(palette.text_muted)
                             .hover(|style| {
-                                style
-                                    .bg(palette.danger_bg)
-                                    .text_color(palette.text_strong)
+                                style.bg(palette.danger_bg).text_color(palette.text_strong)
                             })
                             .child("×")
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -894,7 +899,7 @@ impl WorkspaceView {
                     .text_color(palette.text_secondary)
                     .text_sm()
                     .hover(|style| style.bg(palette.hover))
-                    .child("+ 新建标签")
+                    .child(t!("workspace.tab.new"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.new_tab(cx);
                     })),
@@ -1015,11 +1020,7 @@ impl Render for WorkspaceView {
                 .unwrap_or_else(|| self.home.clone().into_any_element()),
         };
 
-        let content = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .child(content);
+        let content = div().flex_1().min_w(px(0.0)).min_h(px(0.0)).child(content);
 
         let mut root = div()
             .size_full()

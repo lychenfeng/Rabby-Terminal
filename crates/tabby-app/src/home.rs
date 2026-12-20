@@ -1,5 +1,5 @@
 use gpui::{
-    prelude::*, div, px, AnyElement, App, Bounds, Context, EntityInputHandler, EventEmitter,
+    div, prelude::*, px, AnyElement, App, Bounds, Context, EntityInputHandler, EventEmitter,
     FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
     Styled, UTF16Selection, Window,
@@ -7,6 +7,7 @@ use gpui::{
 use std::collections::HashSet;
 use std::ops::Range;
 use tabby_core::profile::{Profile, ProfileOptions, ProfileType};
+use tabby_core::t;
 use tabby_core::Account;
 use tabby_sync::models::Group;
 
@@ -208,27 +209,27 @@ impl Default for ConnectionForm {
 impl ConnectionForm {
     fn field_label(index: usize) -> &'static str {
         match index {
-            0 => "名称",
-            1 => "主机 (host)",
-            2 => "端口",
-            3 => "用户",
-            4 => "私钥路径（可选）",
-            5 => "密码（可选）",
-            CONNECTION_ACCOUNT_FIELD => "已保存账号（可选，点击选择）",
-            _ => "分组（可选，点击选择）",
+            0 => t!("home.connection.field.name"),
+            1 => t!("home.connection.field.host"),
+            2 => t!("home.connection.field.port"),
+            3 => t!("home.connection.field.user"),
+            4 => t!("home.connection.field.private_key"),
+            5 => t!("home.connection.field.password"),
+            CONNECTION_ACCOUNT_FIELD => t!("home.connection.field.account"),
+            _ => t!("home.connection.field.group"),
         }
     }
 
     fn field_placeholder(index: usize) -> &'static str {
         match index {
-            0 => "默认与主机相同",
-            1 => "例如 example.com 或 192.168.1.10",
+            0 => t!("home.connection.placeholder.name"),
+            1 => t!("home.connection.placeholder.host"),
             2 => "22",
-            3 => "默认当前系统用户",
+            3 => t!("home.connection.placeholder.user"),
             4 => "~/.ssh/id_ed25519",
-            5 => "留空时会尝试 ~/.ssh 下的默认私钥",
-            CONNECTION_ACCOUNT_FIELD => "不使用已保存账号",
-            _ => "未分组",
+            5 => t!("home.connection.placeholder.password"),
+            CONNECTION_ACCOUNT_FIELD => t!("home.connection.placeholder.account"),
+            _ => t!("home.group.ungrouped"),
         }
     }
 
@@ -549,7 +550,7 @@ impl HomeView {
             ContextMenuAction::Clone => {
                 let mut clone = self.state.connections[index].profile.clone();
                 clone.id = uuid::Uuid::new_v4();
-                clone.name = format!("{} (副本)", clone.name);
+                clone.name = t!("home.clone_suffix", name = clone.name);
                 self.state.connections.push(ConnectionItem::new(clone));
                 cx.emit(HomeEvent::ProfilesChanged);
                 cx.notify();
@@ -595,7 +596,7 @@ impl HomeView {
             return;
         };
         let ProfileOptions::Ssh(ssh) = &profile.options else {
-            self.status_message = Some("目前仅支持编辑 SSH 连接".to_string());
+            self.status_message = Some(t!("home.status.only_ssh_editable").to_string());
             cx.notify();
             return;
         };
@@ -786,7 +787,7 @@ impl HomeView {
     fn submit_connection_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = self.connection_form.host.trim().to_string();
         if host.is_empty() {
-            self.connection_form.error = Some("主机不能为空".to_string());
+            self.connection_form.error = Some(t!("home.error.host_required").to_string());
             cx.notify();
             return;
         }
@@ -796,7 +797,7 @@ impl HomeView {
             value => match value.parse::<u16>() {
                 Ok(port) if port > 0 => Some(port),
                 _ => {
-                    self.connection_form.error = Some("端口必须是 1-65535 之间的数字".to_string());
+                    self.connection_form.error = Some(t!("home.error.port_invalid").to_string());
                     self.connection_form.focused = 2;
                     cx.notify();
                     return;
@@ -818,8 +819,7 @@ impl HomeView {
             {
                 Some(account) => Some(account),
                 None => {
-                    self.connection_form.error =
-                        Some("所选账号已不存在，请重新选择或新建账号".to_string());
+                    self.connection_form.error = Some(t!("home.error.account_missing").to_string());
                     self.connection_form.focused = CONNECTION_ACCOUNT_FIELD;
                     cx.notify();
                     return;
@@ -848,8 +848,7 @@ impl HomeView {
                 if self.state.groups.iter().any(|group| group.id == group_id) {
                     Some(group_id)
                 } else {
-                    self.connection_form.error =
-                        Some("所选分组已不存在，请重新选择".to_string());
+                    self.connection_form.error = Some(t!("home.error.group_missing").to_string());
                     self.connection_form.focused = CONNECTION_GROUP_FIELD;
                     cx.notify();
                     return;
@@ -884,7 +883,7 @@ impl HomeView {
                 }
                 item.profile.group_id = group_id;
             }
-            self.status_message = Some("连接已更新".to_string());
+            self.status_message = Some(t!("home.status.connection_updated").to_string());
         } else {
             let mut profile = Profile::new_ssh(name, host);
             if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
@@ -902,7 +901,7 @@ impl HomeView {
             }
             profile.group_id = group_id;
             self.state.add_profile(profile);
-            self.status_message = Some("连接已保存，点击卡片即可连接".to_string());
+            self.status_message = Some(t!("home.status.connection_saved").to_string());
         }
 
         self.show_connection_form = false;
@@ -1058,7 +1057,7 @@ impl HomeView {
         let name = dialog.name.trim().to_string();
         if name.is_empty() {
             if let Some(dialog) = &mut self.group_dialog {
-                dialog.error = Some("分组名称不能为空".to_string());
+                dialog.error = Some(t!("home.error.group_name_required").to_string());
             }
             cx.notify();
             return;
@@ -1068,7 +1067,7 @@ impl HomeView {
         });
         if duplicate {
             if let Some(dialog) = &mut self.group_dialog {
-                dialog.error = Some("已存在同名分组".to_string());
+                dialog.error = Some(t!("home.error.group_exists").to_string());
             }
             cx.notify();
             return;
@@ -1076,7 +1075,7 @@ impl HomeView {
 
         if let Some(group_id) = dialog.group_id {
             self.state.rename_group(group_id, &name);
-            self.status_message = Some(format!("分组已重命名为「{name}」"));
+            self.status_message = Some(t!("home.status.group_renamed", name = name));
         } else {
             let group = Group::new(&name);
             let group_id = group.id;
@@ -1091,7 +1090,7 @@ impl HomeView {
                     item.profile.group_id = Some(group_id);
                 }
             }
-            self.status_message = Some(format!("已创建分组「{name}」"));
+            self.status_message = Some(t!("home.status.group_created", name = name));
         }
         self.group_dialog = None;
         self.ime_marked_range = None;
@@ -1108,7 +1107,7 @@ impl HomeView {
             .map(|group| group.name.clone())
             .unwrap_or_default();
         self.state.remove_group(group_id);
-        self.status_message = Some(format!("已删除分组「{name}」，组内连接已移至未分组"));
+        self.status_message = Some(t!("home.status.group_deleted", name = name));
         cx.emit(HomeEvent::ProfilesChanged);
         cx.notify();
     }
@@ -1142,9 +1141,9 @@ impl HomeView {
                     .find(|group| group.id == gid)
                     .map(|group| group.name.clone())
             })
-            .unwrap_or_else(|| "未分组".to_string());
+            .unwrap_or_else(|| t!("home.group.ungrouped").to_string());
         self.group_picker = None;
-        self.status_message = Some(format!("已移动到「{group_name}」"));
+        self.status_message = Some(t!("home.status.moved_to_group", group = group_name));
         cx.emit(HomeEvent::ProfilesChanged);
         cx.notify();
     }
@@ -1152,7 +1151,7 @@ impl HomeView {
     fn import_openssh_config(&mut self, cx: &mut Context<Self>) {
         let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
         else {
-            self.status_message = Some("无法定位用户主目录".to_string());
+            self.status_message = Some(t!("home.error.home_dir_unavailable").to_string());
             cx.notify();
             return;
         };
@@ -1160,7 +1159,7 @@ impl HomeView {
         let hosts = match tabby_ssh::parse_openssh_config(&path) {
             Ok(hosts) => hosts,
             Err(error) => {
-                self.status_message = Some(format!("未找到或无法读取 ~/.ssh/config: {error}"));
+                self.status_message = Some(t!("home.error.ssh_config_unreadable", error = error));
                 cx.notify();
                 return;
             }
@@ -1182,10 +1181,10 @@ impl HomeView {
         }
 
         if added > 0 {
-            self.status_message = Some(format!("已从 ~/.ssh/config 导入 {added} 个连接"));
+            self.status_message = Some(t!("home.status.ssh_config_imported", added = added));
             cx.emit(HomeEvent::ProfilesChanged);
         } else {
-            self.status_message = Some("~/.ssh/config 中没有新的连接可导入".to_string());
+            self.status_message = Some(t!("home.status.ssh_config_no_new").to_string());
         }
         cx.notify();
     }
@@ -1221,7 +1220,7 @@ impl Render for HomeView {
         let search_focused = self.search_focus.is_focused(window);
         let search_empty = self.state.search_query.is_empty();
         let search_display = if search_empty {
-            "搜索连接...".to_string()
+            t!("home.search.placeholder").to_string()
         } else {
             self.state.search_query.clone()
         };
@@ -1241,7 +1240,8 @@ impl Render for HomeView {
         let content: gpui::AnyElement = if connections.is_empty() {
             self.render_empty_state(cx).into_any_element()
         } else {
-            self.render_sections(&sections, view_mode, has_groups, cx).into_any_element()
+            self.render_sections(&sections, view_mode, has_groups, cx)
+                .into_any_element()
         };
 
         div()
@@ -1284,9 +1284,11 @@ impl Render for HomeView {
                             .text_color(palette.text)
                             .text_sm()
                             .hover(|style| style.bg(palette.hover))
-                            .child("⌨ 本地终端")
+                            .child(t!("home.action.local_terminal"))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                let profile = Profile::new_local("本地终端".to_string());
+                                let profile = Profile::new_local(
+                                    t!("home.profile.local_terminal_name").to_string(),
+                                );
                                 this.connect(&profile, cx);
                             })),
                     )
@@ -1301,7 +1303,7 @@ impl Render for HomeView {
                             .text_color(palette.text)
                             .text_sm()
                             .hover(|style| style.bg(palette.hover))
-                            .child("导入 SSH 配置")
+                            .child(t!("home.action.import_ssh"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.import_openssh_config(cx);
                             })),
@@ -1317,7 +1319,7 @@ impl Render for HomeView {
                             .text_color(palette.on_accent)
                             .text_sm()
                             .hover(|style| style.bg(palette.accent_hover))
-                            .child("＋ 新建连接")
+                            .child(t!("home.action.new_connection"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_connection_form(window, cx);
                             })),
@@ -1333,7 +1335,7 @@ impl Render for HomeView {
                             .text_color(palette.text)
                             .text_sm()
                             .hover(|style| style.bg(palette.hover))
-                            .child("⚙ 设置")
+                            .child(t!("home.action.settings"))
                             .on_click(cx.listener(|_this, _, _, cx| {
                                 cx.emit(HomeEvent::OpenSettings);
                             })),
@@ -1393,7 +1395,7 @@ impl Render for HomeView {
                                 div()
                                     .text_color(palette.text_muted)
                                     .text_xs()
-                                    .child(format!("{total} 个连接")),
+                                    .child(t!("home.count.connections", count = total)),
                             )
                             .child(
                                 div()
@@ -1405,7 +1407,7 @@ impl Render for HomeView {
                                     .text_color(palette.accent_text)
                                     .text_xs()
                                     .hover(|style| style.bg(palette.panel))
-                                    .child("＋ 新建分组")
+                                    .child(t!("home.action.new_group"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.begin_new_group(window, cx);
                                     })),
@@ -1421,8 +1423,8 @@ impl Render for HomeView {
                                     .text_xs()
                                     .hover(|style| style.bg(palette.panel))
                                     .child(match view_mode {
-                                        HomeViewMode::Grid => "切换为列表视图",
-                                        HomeViewMode::List => "切换为网格视图",
+                                        HomeViewMode::Grid => t!("home.action.switch_to_list"),
+                                        HomeViewMode::List => t!("home.action.switch_to_grid"),
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.state.view_mode = match this.state.view_mode {
@@ -1484,9 +1486,9 @@ impl HomeView {
         };
 
         let label = if status.enabled {
-            format!("同步已启用 · {}", status.message)
+            t!("home.sync.enabled", message = status.message)
         } else {
-            format!("同步未启用 · {}", status.message)
+            t!("home.sync.disabled", message = status.message)
         };
 
         div()
@@ -1519,15 +1521,18 @@ impl HomeView {
             .connections
             .get(menu.connection_index)
             .is_some_and(|item| matches!(item.profile.options, ProfileOptions::Ssh(_)));
-        let mut actions = vec![(ContextMenuAction::Connect, "连接")];
+        let mut actions = vec![(ContextMenuAction::Connect, t!("home.context.connect"))];
         if is_ssh {
-            actions.push((ContextMenuAction::OpenSftp, "打开 SFTP"));
+            actions.push((ContextMenuAction::OpenSftp, t!("home.context.open_sftp")));
         }
         actions.extend([
-            (ContextMenuAction::Edit, "编辑"),
-            (ContextMenuAction::Clone, "克隆"),
-            (ContextMenuAction::MoveToGroup, "移动到分组"),
-            (ContextMenuAction::Delete, "删除"),
+            (ContextMenuAction::Edit, t!("home.context.edit")),
+            (ContextMenuAction::Clone, t!("home.context.clone")),
+            (
+                ContextMenuAction::MoveToGroup,
+                t!("home.context.move_to_group"),
+            ),
+            (ContextMenuAction::Delete, t!("home.context.delete")),
         ]);
 
         div()
@@ -1578,16 +1583,19 @@ impl HomeView {
                 div()
                     .text_color(palette.text_secondary)
                     .text_lg()
-                    .child("还没有连接"),
+                    .child(t!("home.empty.title")),
             )
-            .child(div().text_color(palette.text_muted).text_sm().child(
-                "点击右上角「＋ 新建连接」添加 SSH 连接，或「导入 SSH 配置」从 ~/.ssh/config 导入",
-            ))
             .child(
                 div()
                     .text_color(palette.text_muted)
                     .text_sm()
-                    .child("也可以直接点击「⌨ 本地终端」打开本地 shell"),
+                    .child(t!("home.empty.hint")),
+            )
+            .child(
+                div()
+                    .text_color(palette.text_muted)
+                    .text_sm()
+                    .child(t!("home.empty.local_hint")),
             )
     }
 
@@ -1659,7 +1667,7 @@ impl HomeView {
                                 div()
                                     .text_color(palette.text_muted)
                                     .text_xs()
-                                    .child(format!("{count} 个连接")),
+                                    .child(t!("home.count.connections", count = count)),
                             )
                             .child(div().flex_1())
                             .child(
@@ -1672,7 +1680,7 @@ impl HomeView {
                                     .text_color(palette.accent_text)
                                     .text_xs()
                                     .hover(|style| style.bg(palette.panel))
-                                    .child("重命名")
+                                    .child(t!("home.context.rename"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.begin_rename_group(group_id, window, cx);
                                     })),
@@ -1687,7 +1695,7 @@ impl HomeView {
                                     .text_color(palette.error)
                                     .text_xs()
                                     .hover(|style| style.bg(palette.danger_bg))
-                                    .child("删除")
+                                    .child(t!("home.context.delete"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.delete_group(group_id, cx);
                                     })),
@@ -1707,13 +1715,13 @@ impl HomeView {
                                         .text_color(palette.text_muted)
                                         .text_base()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child("未分组"),
+                                        .child(t!("home.group.ungrouped")),
                                 )
                                 .child(
                                     div()
                                         .text_color(palette.text_muted)
                                         .text_xs()
-                                        .child(format!("{} 个连接", items.len())),
+                                        .child(t!("home.count.connections", count = items.len())),
                                 )
                                 .into_any_element()
                         } else {
@@ -1726,7 +1734,7 @@ impl HomeView {
                     div()
                         .text_color(palette.text_dim)
                         .text_xs()
-                        .child("（空分组，可通过右键「移动到分组」或编辑连接加入）")
+                        .child(t!("home.group.empty_hint"))
                         .into_any_element()
                 } else {
                     match view_mode {
@@ -1846,7 +1854,7 @@ impl HomeView {
                             .text_color(palette.accent_text)
                             .text_xs()
                             .hover(|style| style.bg(palette.border))
-                            .child("✎ 编辑")
+                            .child(t!("home.action.edit"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.begin_edit_profile(profile_id, window, cx);
@@ -1937,7 +1945,7 @@ impl HomeView {
                     .text_color(palette.accent_text)
                     .text_xs()
                     .hover(|style| style.bg(palette.border))
-                    .child("✎ 编辑")
+                    .child(t!("home.action.edit"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.begin_edit_profile(profile_id, window, cx);
@@ -1945,11 +1953,7 @@ impl HomeView {
             )
     }
 
-    fn render_account_dropdown(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_account_dropdown(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self
             .account_dropdown
             .is_some_and(|_| !self.focus_handle.is_focused(window))
@@ -1962,7 +1966,10 @@ impl HomeView {
         match state.id {
             "connection-account-select" => {
                 let current_id = self.connection_form.account_id;
-                let mut options = vec![("不使用账号".to_string(), current_id.is_none())];
+                let mut options = vec![(
+                    t!("home.account_dropdown.none").to_string(),
+                    current_id.is_none(),
+                )];
                 for account in &self.state.accounts {
                     options.push((
                         format!("{} (@{})", account.name, account.username),
@@ -1992,7 +1999,8 @@ impl HomeView {
             }
             "connection-group-select" => {
                 let current_id = self.connection_form.group_id;
-                let mut options = vec![("未分组".to_string(), current_id.is_none())];
+                let mut options =
+                    vec![(t!("home.group.ungrouped").to_string(), current_id.is_none())];
                 for group in &self.state.groups {
                     options.push((group.name.clone(), current_id == Some(group.id)));
                 }
@@ -2029,9 +2037,9 @@ impl HomeView {
         let form = &self.connection_form;
         let is_editing = self.editing_profile_id.is_some();
         let title = if is_editing {
-            "编辑 SSH 连接"
+            t!("home.connection.form_title_edit")
         } else {
-            "新建 SSH 连接"
+            t!("home.connection.form_title_new")
         };
 
         div()
@@ -2098,9 +2106,8 @@ impl HomeView {
                         } else {
                             palette.text_strong
                         };
-                        let show_caret = is_focused
-                            && !is_select_field
-                            && self.focus_handle.is_focused(window);
+                        let show_caret =
+                            is_focused && !is_select_field && self.focus_handle.is_focused(window);
                         let marked = if show_caret && idx != 5 {
                             self.ime_marked_range.clone()
                         } else {
@@ -2138,27 +2145,29 @@ impl HomeView {
                             .flex_col()
                             .gap(px(4.0))
                             .cursor_pointer()
-                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                                this.connection_form.focused = idx;
-                                window.focus(&this.focus_handle, cx);
-                                if let Some(select_id) = select_id {
-                                    let already_open = this
-                                        .account_dropdown
-                                        .as_ref()
-                                        .is_some_and(|dropdown| dropdown.id == select_id);
-                                    this.account_dropdown = if already_open {
-                                        None
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    this.connection_form.focused = idx;
+                                    window.focus(&this.focus_handle, cx);
+                                    if let Some(select_id) = select_id {
+                                        let already_open = this
+                                            .account_dropdown
+                                            .as_ref()
+                                            .is_some_and(|dropdown| dropdown.id == select_id);
+                                        this.account_dropdown = if already_open {
+                                            None
+                                        } else {
+                                            Some(crate::ui::DropdownState {
+                                                id: select_id,
+                                                position: event.position(),
+                                            })
+                                        };
                                     } else {
-                                        Some(crate::ui::DropdownState {
-                                            id: select_id,
-                                            position: event.position(),
-                                        })
-                                    };
-                                } else {
-                                    this.account_dropdown = None;
-                                }
-                                cx.notify();
-                            }))
+                                        this.account_dropdown = None;
+                                    }
+                                    cx.notify();
+                                },
+                            ))
                             .child(
                                 div()
                                     .text_xs()
@@ -2201,7 +2210,7 @@ impl HomeView {
                         div()
                             .text_xs()
                             .text_color(palette.text_muted)
-                            .child("Tab/↑↓ 切换字段 · Enter 保存 · Esc 取消"),
+                            .child(t!("home.connection.form_hint")),
                     )
                     .child(
                         div()
@@ -2220,7 +2229,7 @@ impl HomeView {
                                     .text_sm()
                                     .text_color(palette.text_secondary)
                                     .hover(|style| style.bg(palette.hover))
-                                    .child("取消")
+                                    .child(t!("home.common.cancel"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.close_connection_form(cx);
                                     })),
@@ -2237,9 +2246,9 @@ impl HomeView {
                                     .text_color(palette.on_accent)
                                     .hover(|style| style.bg(palette.accent_hover))
                                     .child(if is_editing {
-                                        "保存修改"
+                                        t!("home.connection.save_changes")
                                     } else {
-                                        "保存连接"
+                                        t!("home.connection.save")
                                     })
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_connection_form(window, cx);
@@ -2308,7 +2317,7 @@ impl HomeView {
                             .text_color(palette.text_strong)
                             .text_lg()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("移动到分组"),
+                            .child(t!("home.group.move_title")),
                     )
                     .child(
                         div()
@@ -2321,7 +2330,7 @@ impl HomeView {
                             .text_color(palette.text_secondary)
                             .text_sm()
                             .hover(|style| style.bg(palette.border))
-                            .child("未分组")
+                            .child(t!("home.group.ungrouped"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.assign_profile_to_group(profile_id, None, cx);
                             })),
@@ -2337,7 +2346,7 @@ impl HomeView {
                             .text_color(palette.accent_text)
                             .text_sm()
                             .hover(|style| style.bg(palette.border))
-                            .child("＋ 新建分组并移入")
+                            .child(t!("home.group.new_and_move"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_new_group_for_profile(profile_id, window, cx);
                             })),
@@ -2354,7 +2363,7 @@ impl HomeView {
                                 .text_sm()
                                 .text_color(palette.text_secondary)
                                 .hover(|style| style.bg(palette.hover))
-                                .child("取消")
+                                .child(t!("home.common.cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.group_picker = None;
                                     cx.notify();
@@ -2372,13 +2381,13 @@ impl HomeView {
         };
         let is_rename = dialog.group_id.is_some();
         let title = if is_rename {
-            "重命名分组"
+            t!("home.group.rename_title")
         } else {
-            "新建分组"
+            t!("home.group.new_title")
         };
         let is_empty = dialog.name.is_empty();
         let display = if is_empty {
-            "输入分组名称".to_string()
+            t!("home.group.name_placeholder").to_string()
         } else {
             dialog.name.clone()
         };
@@ -2432,9 +2441,7 @@ impl HomeView {
                                 display,
                                 is_empty,
                                 show_caret,
-                                show_caret
-                                    .then(|| self.ime_marked_range.clone())
-                                    .flatten(),
+                                show_caret.then(|| self.ime_marked_range.clone()).flatten(),
                                 "group-dialog-caret",
                                 palette.text_strong,
                             ))
@@ -2443,10 +2450,7 @@ impl HomeView {
                                 cx.notify();
                             }))
                             .children(show_caret.then(|| {
-                                crate::ui::ime_input_handler(
-                                    cx.entity(),
-                                    self.focus_handle.clone(),
-                                )
+                                crate::ui::ime_input_handler(cx.entity(), self.focus_handle.clone())
                             })),
                     )
                     .child(if let Some(error) = &dialog.error {
@@ -2461,7 +2465,7 @@ impl HomeView {
                         div()
                             .text_xs()
                             .text_color(palette.text_muted)
-                            .child("Enter 保存 · Esc 取消"),
+                            .child(t!("home.group.dialog_hint")),
                     )
                     .child(
                         div()
@@ -2480,7 +2484,7 @@ impl HomeView {
                                     .text_sm()
                                     .text_color(palette.text_secondary)
                                     .hover(|style| style.bg(palette.hover))
-                                    .child("取消")
+                                    .child(t!("home.common.cancel"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.group_dialog = None;
                                         cx.notify();
@@ -2497,7 +2501,7 @@ impl HomeView {
                                     .text_sm()
                                     .text_color(palette.on_accent)
                                     .hover(|style| style.bg(palette.accent_hover))
-                                    .child("保存")
+                                    .child(t!("home.common.save"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.submit_group_dialog(cx);
                                     })),
@@ -2507,7 +2511,6 @@ impl HomeView {
             .into_any_element()
     }
 }
-
 
 impl EntityInputHandler for HomeView {
     fn text_for_range(

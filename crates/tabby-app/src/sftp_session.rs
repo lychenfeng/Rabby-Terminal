@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use tabby_core::t;
 use tabby_ssh::{KnownHosts, SftpClient, SftpEntry, SshSession};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -71,7 +72,7 @@ pub fn run_sftp_session(
         Err(error) => {
             send_error(
                 &output,
-                "无法启动 SFTP 运行时",
+                t!("sftp.session.error.runtime"),
                 &format!("{error:#}"),
                 SftpRefresh::None,
             );
@@ -83,7 +84,12 @@ pub fn run_sftp_session(
         let credentials = match resolve_credentials(&config) {
             Ok(credentials) => credentials,
             Err(error) => {
-                send_error(&output, "连接失败", &format!("{error:#}"), SftpRefresh::None);
+                send_error(
+                    &output,
+                    t!("sftp.session.error.connect"),
+                    &format!("{error:#}"),
+                    SftpRefresh::None,
+                );
                 return;
             }
         };
@@ -100,7 +106,12 @@ pub fn run_sftp_session(
         {
             Ok(session) => session,
             Err(error) => {
-                send_error(&output, "连接失败", &format!("{error:#}"), SftpRefresh::None);
+                send_error(
+                    &output,
+                    t!("sftp.session.error.connect"),
+                    &format!("{error:#}"),
+                    SftpRefresh::None,
+                );
                 return;
             }
         };
@@ -110,7 +121,7 @@ pub fn run_sftp_session(
             Err(error) => {
                 send_error(
                     &output,
-                    "打开 SFTP 失败",
+                    t!("sftp.session.error.open"),
                     &format!("{error:#}"),
                     SftpRefresh::None,
                 );
@@ -124,7 +135,7 @@ pub fn run_sftp_session(
             Err(error) => {
                 send_error(
                     &output,
-                    "无法获取远程主目录",
+                    t!("sftp.session.error.home"),
                     &format!("{error:#}"),
                     SftpRefresh::None,
                 );
@@ -156,14 +167,14 @@ pub fn run_sftp_session(
                 } => match download_path(&sftp, &remote, &local, is_dir).await {
                     Ok(()) => {
                         let _ = output.send(SftpResponse::OperationDone {
-                            message: format!("已下载到 {local}"),
+                            message: t!("sftp.session.status.downloaded", local = local),
                             refresh: SftpRefresh::Local,
                         });
                     }
                     Err(error) => {
                         send_error(
                             &output,
-                            "下载失败",
+                            t!("sftp.session.error.download"),
                             &format!("{error:#}"),
                             SftpRefresh::Local,
                         );
@@ -176,7 +187,7 @@ pub fn run_sftp_session(
                 } => match upload_path(&sftp, &local, &remote, is_dir).await {
                     Ok(()) => {
                         let _ = output.send(SftpResponse::OperationDone {
-                            message: format!("已上传到 {remote}"),
+                            message: t!("sftp.session.status.uploaded", remote = remote),
                             refresh: SftpRefresh::Remote,
                         });
                         if let Ok(resolved) = list_and_send(&sftp, &current_path, &output).await {
@@ -186,7 +197,7 @@ pub fn run_sftp_session(
                     Err(error) => {
                         send_error(
                             &output,
-                            "上传失败",
+                            t!("sftp.session.error.upload"),
                             &format!("{error:#}"),
                             SftpRefresh::Remote,
                         );
@@ -195,7 +206,7 @@ pub fn run_sftp_session(
                 SftpCommand::CreateDir(path) => match sftp.create_dir(&path).await {
                     Ok(()) => {
                         let _ = output.send(SftpResponse::OperationDone {
-                            message: format!("已创建文件夹 {path}"),
+                            message: t!("sftp.session.status.folder_created", path = path),
                             refresh: SftpRefresh::Remote,
                         });
                         if let Ok(resolved) = list_and_send(&sftp, &current_path, &output).await {
@@ -205,7 +216,7 @@ pub fn run_sftp_session(
                     Err(error) => {
                         send_error(
                             &output,
-                            "创建文件夹失败",
+                            t!("sftp.session.error.mkdir"),
                             &format!("{error:#}"),
                             SftpRefresh::Remote,
                         );
@@ -220,7 +231,7 @@ pub fn run_sftp_session(
                     match result {
                         Ok(()) => {
                             let _ = output.send(SftpResponse::OperationDone {
-                                message: format!("已删除 {path}"),
+                                message: t!("sftp.session.status.deleted", path = path),
                                 refresh: SftpRefresh::Remote,
                             });
                             if let Ok(resolved) = list_and_send(&sftp, &current_path, &output).await
@@ -231,7 +242,7 @@ pub fn run_sftp_session(
                         Err(error) => {
                             send_error(
                                 &output,
-                                "删除失败",
+                                t!("sftp.session.error.delete"),
                                 &format!("{error:#}"),
                                 SftpRefresh::Remote,
                             );
@@ -241,7 +252,7 @@ pub fn run_sftp_session(
                 SftpCommand::Rename { old, new } => match sftp.rename(&old, &new).await {
                     Ok(()) => {
                         let _ = output.send(SftpResponse::OperationDone {
-                            message: format!("已重命名为 {new}"),
+                            message: t!("sftp.session.status.renamed", new = new),
                             refresh: SftpRefresh::Remote,
                         });
                         if let Ok(resolved) = list_and_send(&sftp, &current_path, &output).await {
@@ -251,7 +262,7 @@ pub fn run_sftp_session(
                     Err(error) => {
                         send_error(
                             &output,
-                            "重命名失败",
+                            t!("sftp.session.error.rename"),
                             &format!("{error:#}"),
                             SftpRefresh::Remote,
                         );
@@ -277,7 +288,9 @@ async fn upload_path(sftp: &SftpClient, local: &str, remote: &str, is_dir: bool)
             .with_context(|| format!("Failed to read local directory {}", local_dir.display()))?;
         for entry in read_dir {
             let entry = entry.context("Failed to read local directory entry")?;
-            let file_type = entry.file_type().context("Failed to read local entry type")?;
+            let file_type = entry
+                .file_type()
+                .context("Failed to read local entry type")?;
             if file_type.is_symlink() {
                 continue;
             }
@@ -351,7 +364,7 @@ async fn list_and_send(
         Err(error) => {
             send_error(
                 output,
-                &format!("无法读取目录 {path}"),
+                &t!("sftp.session.error.read_dir", path = path),
                 &format!("{error:#}"),
                 SftpRefresh::None,
             );

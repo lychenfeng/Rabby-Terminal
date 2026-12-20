@@ -1,0 +1,481 @@
+{
+  "settings": {
+    "section": {
+      "appearance": "Appearance",
+      "terminal": "Terminal",
+      "accounts": "Accounts",
+      "sync": "Sync",
+      "general": "General"
+    },
+    "sidebar": {
+      "back": "← Back to Home"
+    },
+    "account": {
+      "field": {
+        "name": "Name",
+        "username": "Username",
+        "auth_type": "Authentication (click to select)",
+        "password": "Password",
+        "private_key_path": "Private key path (~ supported)",
+        "passphrase": "Key passphrase (optional)"
+      },
+      "placeholder": {
+        "name": "e.g. Production server",
+        "username": "SSH login username",
+        "password": "Account password",
+        "passphrase": "Key passphrase (leave empty for none)"
+      }
+    },
+    "appearance": {
+      "theme": "Theme",
+      "tab_position": "Tab position",
+      "show_tab_bar": "Show tab bar",
+      "window_padding": "Window padding"
+    },
+    "terminal": {
+      "title": "Terminal",
+      "font": "Font",
+      "font_size": "Font size",
+      "line_height": "Line height",
+      "scrollback": "Scrollback lines",
+      "cursor_shape": "Cursor shape",
+      "cursor_blink": "Cursor blink",
+      "color_scheme": "Color scheme",
+      "hint": "Terminal settings apply immediately to all open tabs."
+    },
+    "ssh": {
+      "default_port": "Default port",
+      "default_username": "Default username",
+      "default_username_unset": "(not set)",
+      "private_key_path": "Private key path",
+      "compression": "Compression"
+    },
+    "general": {
+      "title": "General",
+      "language": "Language",
+      "auto_update": "Automatic updates",
+      "check_updates_on_start": "Check for updates on startup",
+      "telemetry": "Telemetry"
+    },
+    "error": {
+      "master_password_required": "Enter the master password to unlock the account vault",
+      "vault_locked": "The account vault is locked; unlock it in Settings → Accounts",
+      "account_name_required": "Account name cannot be empty",
+      "username_required": "Username cannot be empty",
+      "password_required": "Password authentication requires a password",
+      "private_key_required": "Private key authentication requires a key path",
+      "vault_save_failed": "Failed to save to encrypted vault: {error}",
+      "account_delete_failed": "Failed to delete account: {error}"
+    },
+    "status": {
+      "enter_master_password": "Enter the master password",
+      "vault_unlocked": "Account vault unlocked",
+      "vault_created": "Encrypted account vault created and unlocked",
+      "vault_locked": "Account vault locked",
+      "unlock_first": "Unlock the account vault first",
+      "account_missing_or_locked": "Account not found or vault is locked",
+      "account_saved": "Account \"{name}\" saved encrypted",
+      "account_deleted": "Deleted account \"{name}\""
+    },
+    "accounts": {
+      "placeholder": {
+        "master_password": "Enter master password"
+      },
+      "unlock_button": "Unlock account vault",
+      "create_button": "Create encrypted vault and unlock",
+      "title_locked": "Account vault locked",
+      "title_missing": "No account vault yet",
+      "hint_locked": "Enter the master password to unlock and manage saved accounts.",
+      "hint_missing": "Set a master password to create a local encrypted vault. Accounts and passwords are encrypted with it and synced inside the sync package via WebDAV / S3.",
+      "security_note": "Account credentials are stored in a local vault encrypted with Argon2id + XChaCha20-Poly1305 and are never written in plain text to config files.",
+      "unlock_hint": "Press Enter to unlock · Use the same master password as in Settings → Sync",
+      "empty": "No saved accounts yet. Click \"+ New account\" to add one, then select it when creating an SSH connection.",
+      "form_title_edit": "Edit account",
+      "form_title_new": "New account",
+      "form_hint": "Tab/↑↓ Switch field · ←/→ Switch auth type · Enter Save · Esc Cancel",
+      "note_unlocked": "Account credentials are encrypted with the master password in the local vault and synced inside the encrypted sync package via WebDAV / S3. Select them when creating/editing an SSH connection.",
+      "new_button": "+ New account",
+      "lock_button": "Lock vault"
+    },
+    "common": {
+      "edit": "Edit",
+      "delete": "Delete",
+      "cancel": "Cancel",
+      "save": "Save"
+    },
+    "sync": {
+      "load_credentials_failed": "Failed to load saved credentials: {error}",
+      "field": {
+        "webdav_url": "WebDAV URL",
+        "webdav_username": "Username (Basic, optional)",
+        "webdav_password": "Password (Basic, optional)",
+        "webdav_token": "Bearer Token (preferred over Basic, optional)",
+        "namespace": "Namespace",
+        "history_limit": "Snapshot history limit",
+        "master_password": "Master password (memory only, not saved)",
+        "s3_endpoint": "Endpoint (custom, optional)",
+        "s3_region": "Region (e.g. us-east-1 / auto)",
+        "local_path": "Local directory path"
+      },
+      "placeholder": {
+        "basic_password": "Basic password",
+        "s3_endpoint": "https://<account>.r2.cloudflarestorage.com (leave empty for AWS)",
+        "master_password": "Used to encrypt/decrypt the sync package locally"
+      },
+      "error": {
+        "history_limit_invalid": "Snapshot history limit must be a positive integer"
+      },
+      "warning": {
+        "keychain_fallback": "System keychain unavailable; backend credentials saved to a restricted local file instead",
+        "save_credentials_failed": "Failed to save credentials (will be used for this session only): {error}"
+      },
+      "status": {
+        "testing": "Testing connection…",
+        "syncing": "Syncing…",
+        "restoring": "Restoring from remote…"
+      },
+      "title": "Sync (WebDAV / S3)",
+      "hint": "Configuration is encrypted locally before upload; the remote only stores ciphertext. One backend is active at a time.",
+      "backend": {
+        "s3": "S3-compatible",
+        "local": "Local directory"
+      },
+      "s3_path_style": "S3 path-style addressing (MinIO / R2 / B2)",
+      "enable": "Enable sync (status shown in bottom bar)",
+      "auto_sync": "Auto-sync after configuration changes",
+      "action": {
+        "test": "Test connection",
+        "sync_now": "Sync now",
+        "restore": "Restore from remote"
+      },
+      "busy": "Working…",
+      "footer_note": "Backend credentials are stored in the system keychain; the master password only lives in memory and is never written to config or the sync package."
+    },
+    "auth": {
+      "password": "Password",
+      "private_key": "Private key"
+    },
+    "label": {
+      "theme": {
+        "light": "Light",
+        "high_contrast": "High contrast",
+        "dark": "Dark"
+      },
+      "tab_position": {
+        "top": "Top",
+        "bottom": "Bottom",
+        "left": "Left",
+        "right": "Right"
+      },
+      "cursor_shape": {
+        "block": "Block",
+        "underline": "Underline",
+        "bar": "Bar"
+      }
+    }
+  },
+  "app": {
+    "sync": {
+      "enabled_waiting": "Enabled, waiting for sync",
+      "configure_hint": "Configure WebDAV / S3 in Settings → Sync",
+      "busy": "A sync is already running, please wait"
+    },
+    "error": {
+      "saved_account_unavailable": "Cannot use saved account: {error}",
+      "sync_runtime_start": "Failed to start sync runtime: {error}",
+      "sync_thread_start": "Failed to start sync thread: {error}",
+      "vault_update_after_sync": "; failed to update account vault: {error}"
+    },
+    "time": {
+      "just_now": "Just now"
+    }
+  },
+  "home": {
+    "connection": {
+      "field": {
+        "name": "Name",
+        "host": "Host",
+        "port": "Port",
+        "user": "User",
+        "private_key": "Private key path (optional)",
+        "password": "Password (optional)",
+        "account": "Saved account (optional, click to select)",
+        "group": "Group (optional, click to select)"
+      },
+      "placeholder": {
+        "name": "Same as host by default",
+        "host": "e.g. example.com or 192.168.1.10",
+        "user": "Current system user by default",
+        "password": "If empty, default keys under ~/.ssh are tried",
+        "account": "No saved account"
+      },
+      "form_title_edit": "Edit SSH connection",
+      "form_title_new": "New SSH connection",
+      "form_hint": "Tab/↑↓ Switch field · Enter Save · Esc Cancel",
+      "save_changes": "Save changes",
+      "save": "Save connection"
+    },
+    "group": {
+      "ungrouped": "Ungrouped",
+      "rename": "Rename",
+      "empty_hint": "(Empty group; use right-click \"Move to group\" or edit a connection to add)",
+      "move_title": "Move to group",
+      "new_and_move": "+ New group and move",
+      "rename_title": "Rename group",
+      "new_title": "New group",
+      "name_placeholder": "Enter group name",
+      "dialog_hint": "Enter Save · Esc Cancel",
+      "delete": "Delete"
+    },
+    "status": {
+      "only_ssh_editable": "Only SSH connections can be edited",
+      "connection_updated": "Connection updated",
+      "connection_saved": "Connection saved; click the card to connect",
+      "group_renamed": "Renamed group to \"{name}\"",
+      "group_created": "Created group \"{name}\"",
+      "group_deleted": "Deleted group \"{name}\"; its connections moved to Ungrouped",
+      "moved_to_group": "Moved to \"{group}\"",
+      "ssh_config_imported": "Imported {added} connections from ~/.ssh/config",
+      "ssh_config_no_new": "No new connections to import from ~/.ssh/config"
+    },
+    "error": {
+      "host_required": "Host cannot be empty",
+      "port_invalid": "Port must be a number between 1 and 65535",
+      "account_missing": "Selected account no longer exists; choose another or create one",
+      "group_missing": "Selected group no longer exists; choose another",
+      "group_name_required": "Group name cannot be empty",
+      "group_exists": "A group with that name already exists",
+      "home_dir_unavailable": "Unable to locate the user home directory",
+      "ssh_config_unreadable": "Could not find or read ~/.ssh/config: {error}"
+    },
+    "search": {
+      "placeholder": "Search connections..."
+    },
+    "action": {
+      "local_terminal": "⌨ Local terminal",
+      "import_ssh": "Import SSH config",
+      "new_connection": "+ New connection",
+      "settings": "⚙ Settings",
+      "new_group": "+ New group",
+      "switch_to_list": "Switch to list view",
+      "switch_to_grid": "Switch to grid view",
+      "edit": "✎ Edit",
+      "delete": "Delete",
+      "rename": "Rename"
+    },
+    "profile": {
+      "local_terminal_name": "Local terminal"
+    },
+    "count": {
+      "connections": "{count} connections"
+    },
+    "sync": {
+      "enabled": "Sync enabled · {message}",
+      "disabled": "Sync disabled · {message}"
+    },
+    "context": {
+      "connect": "Connect",
+      "open_sftp": "Open SFTP",
+      "edit": "Edit",
+      "clone": "Clone",
+      "move_to_group": "Move to group",
+      "delete": "Delete",
+      "rename": "Rename"
+    },
+    "empty": {
+      "title": "No connections yet",
+      "hint": "Click \"+ New connection\" in the top right to add an SSH connection, or \"Import SSH config\" to import from ~/.ssh/config",
+      "local_hint": "Or click \"⌨ Local terminal\" to open a local shell"
+    },
+    "account_dropdown": {
+      "none": "No account"
+    },
+    "common": {
+      "cancel": "Cancel",
+      "save": "Save"
+    },
+    "clone_suffix": "{name} (copy)"
+  },
+  "sftp": {
+    "dialog": {
+      "title_new_folder": "New remote folder",
+      "title_rename": "Rename remote file",
+      "title_delete": "Delete remote file",
+      "placeholder_folder": "Folder name",
+      "placeholder_rename": "New name",
+      "confirm": "OK",
+      "hint": "Enter Confirm · Esc Cancel"
+    },
+    "common": {
+      "delete": "Delete",
+      "cancel": "Cancel"
+    },
+    "status": {
+      "disconnected": "SFTP session disconnected",
+      "uploading": "Uploading {name} ...",
+      "downloading": "Downloading {name} ...",
+      "creating_folder": "Creating folder...",
+      "renaming": "Renaming...",
+      "deleting": "Deleting..."
+    },
+    "error": {
+      "select_upload": "Select a local file or folder on the left first",
+      "not_connected": "SFTP is not connected",
+      "select_download": "Select a remote file or folder on the right first",
+      "select_remote": "Select a remote file or folder on the right first",
+      "read_local_dir": "Cannot read local directory {path}: {error}",
+      "name_empty": "Name cannot be empty",
+      "name_invalid": "Invalid name",
+      "name_separator": "Name cannot contain path separators"
+    },
+    "local": {
+      "title": "💻 This computer",
+      "loading": "Loading local directory..."
+    },
+    "parent": "↑ Parent",
+    "column": {
+      "name": "Name",
+      "size": "Size",
+      "permissions": "Permissions"
+    },
+    "empty_dir": "(empty directory)",
+    "remote": {
+      "new_folder_button": "+ Folder",
+      "connecting": "Connecting and opening SFTP ...",
+      "not_connected": "SFTP not connected",
+      "loading": "Loading directory..."
+    },
+    "confirm_delete": "Permanently delete \"{name}\"? This cannot be undone.",
+    "upload_button": "Upload →",
+    "download_button": "← Download",
+    "ready": "Ready",
+    "footer_hint": "Double-click a folder to open · Tab switches pane · Backspace goes up",
+    "session": {
+      "error": {
+        "runtime": "Failed to start SFTP runtime",
+        "connect": "Connection failed",
+        "open": "Failed to open SFTP",
+        "home": "Cannot determine remote home directory",
+        "download": "Download failed",
+        "upload": "Upload failed",
+        "mkdir": "Failed to create folder",
+        "delete": "Delete failed",
+        "rename": "Rename failed",
+        "read_dir": "Cannot read directory {path}"
+      },
+      "status": {
+        "downloaded": "Downloaded to {local}",
+        "uploaded": "Uploaded to {remote}",
+        "folder_created": "Created folder {path}",
+        "deleted": "Deleted {path}",
+        "renamed": "Renamed to {new}"
+      }
+    }
+  },
+  "workspace": {
+    "notice": {
+      "serial_unsupported": "[Notice] Opening serial connection {port} ({baud} baud) directly in the app is not supported yet.",
+      "telnet_unsupported": "[Notice] Opening Telnet connection {host}:{port} directly in the app is not supported yet."
+    },
+    "tab": {
+      "local_terminal": "Local terminal",
+      "home": "⌂ Home",
+      "new": "+ New tab"
+    },
+    "error": {
+      "local_shell_failed": "Failed to start local shell: {error}",
+      "invalid_ssh_config": "Invalid SSH configuration",
+      "ssh_thread_failed": "[SSH] Failed to start SSH thread: {error}",
+      "sftp_needs_ssh": "Only SSH connections support SFTP",
+      "sftp_thread_failed": "Failed to start SFTP thread"
+    },
+    "ssh": {
+      "connecting": "Connecting to {user}@{host}:{port} ..."
+    }
+  },
+  "session": {
+    "error": {
+      "ssh_runtime": "Failed to start SSH runtime: {error}",
+      "connect": "Connection failed: {error}",
+      "open_shell": "Failed to open remote terminal: {error}",
+      "no_credentials": "No password or private key configured (enter a password or key path in the connection, or place id_ed25519 / id_rsa under ~/.ssh)"
+    },
+    "status": {
+      "ended": "[SSH session ended]"
+    }
+  },
+  "notifications": {
+    "process": {
+      "completed": "Process completed",
+      "failed": "Process failed",
+      "body": "`{command}` exited with code {exit_code}"
+    },
+    "sync": {
+      "completed": "Sync completed",
+      "failed": "Sync failed"
+    },
+    "error": "Error"
+  },
+  "tray": {
+    "new_tab": "New tab",
+    "new_window": "New window",
+    "settings": "Settings…",
+    "quit": "Quit"
+  },
+  "sync": {
+    "error": {
+      "webdav_url_required": "Please enter the WebDAV URL",
+      "webdav_url_scheme": "WebDAV URL must start with http:// or https://",
+      "webdav_password_required": "Enter the WebDAV password when using Basic authentication",
+      "s3_region_required": "Please enter the S3 region",
+      "s3_bucket_required": "Please enter the S3 bucket",
+      "s3_keys_required": "Please enter the S3 Access Key and Secret Key",
+      "local_path_required": "Please enter the local sync directory",
+      "unknown_backend": "Unknown sync backend: {backend}",
+      "master_password_required": "Please enter the sync master password",
+      "connection_test_failed": "Connection test failed",
+      "sync_failed": "Sync failed",
+      "restore_failed": "Restore failed"
+    },
+    "status": {
+      "connection_ok": "Connection succeeded, credentials are valid",
+      "initial_snapshot_uploaded": "Uploaded the first encrypted configuration snapshot",
+      "sync_merged": "Sync complete: added {profiles} profiles / {groups} groups / {accounts} accounts / {secrets} secrets, updated {profiles_updated} profiles / {groups_updated} groups / {accounts_updated} accounts / {secrets_updated} secrets",
+      "pulled": "Pulled remote configuration: added {profiles} profiles / {groups} groups",
+      "up_to_date": "Already up to date, no sync needed"
+    }
+  },
+  "account_vault": {
+    "error": {
+      "master_password_empty": "Master password cannot be empty",
+      "unlock_failed": "Failed to unlock account vault (wrong master password?)",
+      "create_failed": "Failed to create account vault",
+      "invalid_utf8": "Account vault contents are not valid UTF-8",
+      "parse_failed": "Failed to parse account vault contents",
+      "locked": "Account vault is locked",
+      "serialize_failed": "Failed to serialize account vault contents",
+      "write_failed": "Failed to write account vault",
+      "locked_no_password": "Account vault is locked and no master password was provided",
+      "secrets_invalid_utf8": "Account secrets in the sync package are not valid UTF-8",
+      "locked_unlock_in_settings": "The account vault is locked; unlock it in Settings → Accounts",
+      "account_reference_missing": "Referenced account {id} does not exist"
+    }
+  },
+  "core": {
+    "account": {
+      "auth_password": "Password authentication",
+      "auth_private_key": "Private key authentication",
+      "summary_password": "{username} · Password authentication",
+      "summary_private_key": "{username} · Private key {path}",
+      "summary_private_key_only": "{username} · Private key authentication"
+    }
+  },
+  "sync_core": {
+    "restore_no_snapshot": "No remote snapshot to restore",
+    "restore_unexpected": "Unexpected sync result",
+    "restored_counts": "Restored {profiles} profiles, {groups} groups, {accounts} accounts, {secrets} secrets",
+    "restore_summary": "Restored: added {profiles} profiles, updated {profiles_updated} profiles, added {groups} groups, updated {groups_updated} groups, added {accounts} accounts, updated {accounts_updated} accounts, added {secrets} secrets, updated {secrets_updated} secrets",
+    "no_remote_snapshot": "No snapshot available to restore on the remote",
+    "unexpected_result": "Unexpected sync result"
+  }
+}

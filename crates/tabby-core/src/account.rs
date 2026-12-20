@@ -1,3 +1,4 @@
+use crate::t;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -15,8 +16,8 @@ pub enum AccountAuthType {
 impl AccountAuthType {
     pub fn label(&self) -> &'static str {
         match self {
-            AccountAuthType::Password => "密码认证",
-            AccountAuthType::PrivateKey => "私钥认证",
+            AccountAuthType::Password => t!("core.account.auth_password"),
+            AccountAuthType::PrivateKey => t!("core.account.auth_private_key"),
         }
     }
 
@@ -69,12 +70,21 @@ impl Account {
     /// Short summary shown in account lists.
     pub fn summary(&self) -> String {
         match self.auth_type {
-            AccountAuthType::Password => format!("{} · 密码认证", self.username),
+            AccountAuthType::Password => {
+                t!("core.account.summary_password", username = self.username)
+            }
             AccountAuthType::PrivateKey => match &self.private_key_path {
                 Some(path) if !path.is_empty() => {
-                    format!("{} · 私钥 {}", self.username, path)
+                    t!(
+                        "core.account.summary_private_key",
+                        username = self.username,
+                        path = path
+                    )
                 }
-                _ => format!("{} · 私钥认证", self.username),
+                _ => t!(
+                    "core.account.summary_private_key_only",
+                    username = self.username
+                ),
             },
         }
     }

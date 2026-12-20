@@ -1,4 +1,5 @@
 use anyhow::Result;
+use tabby_core::t;
 
 /// Desktop notification helper (FR-PL08 / T-E01).
 ///
@@ -19,23 +20,31 @@ impl Notifier {
     /// Show a notification for a completed process/command.
     pub fn notify_process_complete(command: &str, exit_code: i32) -> Result<()> {
         let title = if exit_code == 0 {
-            "进程完成".to_string()
+            t!("notifications.process.completed")
         } else {
-            "进程失败".to_string()
+            t!("notifications.process.failed")
         };
-        let body = format!("`{}` 退出码 {}", command, exit_code);
+        let body = t!(
+            "notifications.process.body",
+            command = command,
+            exit_code = exit_code
+        );
         Self::notify(&title, &body)
     }
 
     /// Show a notification for a sync result.
     pub fn notify_sync(success: bool, message: &str) -> Result<()> {
-        let title = if success { "同步完成" } else { "同步失败" };
+        let title = if success {
+            t!("notifications.sync.completed")
+        } else {
+            t!("notifications.sync.failed")
+        };
         Self::notify(title, message)
     }
 
     /// Show an error notification.
     pub fn notify_error(message: &str) -> Result<()> {
-        Self::notify("错误", message)
+        Self::notify(t!("notifications.error"), message)
     }
 
     /// Show an informational notification.
