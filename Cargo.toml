@@ -5,6 +5,7 @@ members = [
     "crates/tabby-terminal",
     "crates/tabby-local",
     "crates/tabby-ssh",
+    "crates/tabby-settings",
 ]
 # Exclude tabby-app until GPUI dependency is resolved
 # "crates/tabby-app",
