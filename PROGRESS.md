@@ -22,7 +22,8 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 **真实 russh 集成**：
 - `client.rs` SshHandler/SshSession：russh::client::Handler、known_hosts 校验、密码/公钥/键盘交互认证、accept-new 未知主机信任并记录 known_hosts、密码认证失败时回退 keyboard-interactive
 - `session.rs`（tabby-app）：后台线程 + 独立 tokio runtime 运行交互式 SSH shell，远程输出/输入/resize 与 TerminalView 双向桥接；支持密码、私钥路径及 ~/.ssh 默认私钥自动探测
-- `sftp.rs` SftpClient：russh-sftp 包装（list/read/write/upload/download/mkdir/remove/rename）
+- `sftp.rs` SftpClient：russh-sftp 包装（list/read/write/upload/download/mkdir/remove/rename）；`SshSession::open_sftp` 打开 SFTP 子系统通道
+- `sftp_session.rs` + `sftp_view.rs`：SFTP 文件浏览标签页（目录导航、上传/下载、新建文件夹、重命名、删除），连接 Home 的 SFTP 入口后作为独立标签页打开
 - `forward.rs` PortForward/ForwardSession：本地端口转发（direct-tcpip 通道 + 双向 TCP 复制）
 - `jump.rs` JumpHost：跳板机脚手架（完整通道隧道文档为 TODO）
 - `algorithms.rs` AlgorithmPrefs：KEX/cipher/MAC/host-key 常量 + russh::Preferred 转换
@@ -115,8 +116,8 @@ Tabby-Rust/
 | tabby-serial | 7 | ✅ 通过 |
 | tabby-telnet | 8 | ✅ 通过 |
 | tabby-sync | 68 | ✅ 通过 |
-| tabby-app | 64 | ✅ 通过 (2 ignored) |
-| **总计** | **384** | **✅ 全部通过 (4 ignored)** |
+| tabby-app | 69 | ✅ 通过 (2 ignored) |
+| **总计** | **389** | **✅ 全部通过 (4 ignored)** |
 
 ## 技术栈
 
@@ -168,4 +169,4 @@ MIT License - 详见 [LICENSE](LICENSE) 文件。
 **项目状态**: 🟢 积极开发中
 **当前版本**: v0.1.0
 **最后更新**: 2026-12-20
-**测试**: 384 通过 / 0 失败 / 4 ignored
+**测试**: 389 通过 / 0 失败 / 4 ignored

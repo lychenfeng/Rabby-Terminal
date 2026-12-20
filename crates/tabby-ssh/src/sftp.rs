@@ -1,8 +1,7 @@
 use anyhow::{Context, Result};
 use russh_sftp::client::SftpSession;
-use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 
-use crate::client::SshSession;
 
 /// High-level SFTP client wrapping russh-sftp.
 pub struct SftpClient {
@@ -16,6 +15,8 @@ pub struct SftpEntry {
     pub is_dir: bool,
     pub is_symlink: bool,
     pub size: u64,
+    pub modified: Option<u32>,
+    pub permissions: Option<u32>,
 }
 
 impl SftpClient {
@@ -34,7 +35,15 @@ impl SftpClient {
         Ok(Self { session })
     }
 
-    /// List a directory.
+    /// Resolve a path to its canonical absolute form on the remote host.
+    pub async fn canonicalize(&self, path: &str) -> Result<String> {
+        self.session
+            .canonicalize(path)
+            .await
+            .with_context(|| format!("Failed to resolve path {}", path))
+    }
+
+    /// List a directory, directories first and sorted case-insensitively by name.
     pub async fn list(&self, path: &str) -> Result<Vec<SftpEntry>> {
         let read_dir = self
             .session
@@ -45,13 +54,28 @@ impl SftpClient {
         let mut entries = Vec::new();
         for entry in read_dir {
             let metadata = entry.metadata();
+            let is_symlink = metadata.is_symlink();
+            let mut is_dir = metadata.is_dir();
+            if is_symlink {
+                if let Ok(target) = self.session.metadata(entry.path()).await {
+                    is_dir = target.is_dir();
+                }
+            }
             entries.push(SftpEntry {
                 name: entry.file_name(),
-                is_dir: metadata.is_dir(),
-                is_symlink: metadata.is_symlink(),
+                is_dir,
+                is_symlink,
                 size: metadata.size.unwrap_or(0),
+                modified: metadata.mtime,
+                permissions: metadata.permissions,
             });
         }
+        entries.sort_by(|left, right| {
+            right
+                .is_dir
+                .cmp(&left.is_dir)
+                .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+        });
         Ok(entries)
     }
 
@@ -65,10 +89,18 @@ impl SftpClient {
 
     /// Write data to a file (creates or overwrites).
     pub async fn write_file(&self, path: &str, data: &[u8]) -> Result<()> {
-        self.session
-            .write(path, data)
+        let mut file = self
+            .session
+            .create(path)
             .await
-            .with_context(|| format!("Failed to write file {}", path))
+            .with_context(|| format!("Failed to create remote file {}", path))?;
+        file.write_all(data)
+            .await
+            .with_context(|| format!("Failed to write file {}", path))?;
+        file.close()
+            .await
+            .with_context(|| format!("Failed to close file {}", path))?;
+        Ok(())
     }
 
     /// Create a directory.
@@ -125,18 +157,47 @@ impl SftpClient {
         })
     }
 
-    /// Upload a local file to the remote path.
+    /// Upload a local file to the remote path, streaming the contents.
     pub async fn upload(&self, local_path: &str, remote_path: &str) -> Result<()> {
-        let data = std::fs::read(local_path)
-            .with_context(|| format!("Failed to read local file {}", local_path))?;
-        self.write_file(remote_path, &data).await
+        let mut local = tokio::fs::File::open(local_path)
+            .await
+            .with_context(|| format!("Failed to open local file {}", local_path))?;
+        let mut remote = self
+            .session
+            .create(remote_path)
+            .await
+            .with_context(|| format!("Failed to create remote file {}", remote_path))?;
+        tokio::io::copy(&mut local, &mut remote)
+            .await
+            .with_context(|| format!("Failed to upload {} to {}", local_path, remote_path))?;
+        remote
+            .close()
+            .await
+            .with_context(|| format!("Failed to close remote file {}", remote_path))?;
+        Ok(())
     }
 
-    /// Download a remote file to a local path.
+    /// Download a remote file to a local path, streaming the contents.
     pub async fn download(&self, remote_path: &str, local_path: &str) -> Result<()> {
-        let data = self.read_file(remote_path).await?;
-        std::fs::write(local_path, data)
-            .with_context(|| format!("Failed to write local file {}", local_path))?;
+        let mut remote = self
+            .session
+            .open(remote_path)
+            .await
+            .with_context(|| format!("Failed to open remote file {}", remote_path))?;
+        let mut local = tokio::fs::File::create(local_path)
+            .await
+            .with_context(|| format!("Failed to create local file {}", local_path))?;
+        tokio::io::copy(&mut remote, &mut local)
+            .await
+            .with_context(|| format!("Failed to download {} to {}", remote_path, local_path))?;
+        local
+            .flush()
+            .await
+            .with_context(|| format!("Failed to flush local file {}", local_path))?;
+        remote
+            .close()
+            .await
+            .with_context(|| format!("Failed to close remote file {}", remote_path))?;
         Ok(())
     }
 
@@ -166,6 +227,8 @@ mod tests {
             is_dir: false,
             is_symlink: false,
             size: 1024,
+            modified: Some(1_700_000_000),
+            permissions: Some(0o100644),
         };
         assert_eq!(entry.name, "test.txt");
         assert!(!entry.is_dir);

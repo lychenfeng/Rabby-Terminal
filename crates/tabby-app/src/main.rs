@@ -18,6 +18,8 @@ mod notifications;
 mod portable;
 mod session;
 mod settings;
+mod sftp_session;
+mod sftp_view;
 mod sync_service;
 mod tray;
 mod updater;
@@ -110,6 +112,22 @@ impl TabbyApp {
                         Ok(resolved) => {
                             this.workspace.update(cx, |workspace, cx| {
                                 workspace.open_profile(&resolved, cx);
+                            });
+                        }
+                        Err(error) => {
+                            let message = format!("无法使用已保存账号: {error:#}");
+                            tracing::warn!("{message}");
+                            this.home.update(cx, |home, cx| {
+                                home.set_status_message(message, cx);
+                            });
+                        }
+                    }
+                }
+                HomeEvent::OpenSftp(profile) => {
+                    match this.settings_view.read(cx).resolve_profile_account(profile) {
+                        Ok(resolved) => {
+                            this.workspace.update(cx, |workspace, cx| {
+                                workspace.open_sftp_profile(&resolved, cx);
                             });
                         }
                         Err(error) => {

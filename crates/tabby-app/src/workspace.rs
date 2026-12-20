@@ -21,6 +21,8 @@ use uuid::Uuid;
 use crate::home::HomeView;
 use crate::session::{self, SshCommand, SshLaunchConfig};
 use crate::settings::{SettingsEvent, SettingsView};
+use crate::sftp_session::{self, SftpCommand, SftpResponse};
+use crate::sftp_view::SftpView;
 
 /// A local PTY session backed by alacritty_terminal's EventLoop.
 pub struct LocalPtySession {
@@ -149,6 +151,9 @@ enum TabSession {
     Ssh {
         commands: UnboundedSender<SshCommand>,
     },
+    Sftp {
+        commands: UnboundedSender<SftpCommand>,
+    },
     /// A terminal showing a static message (e.g. errors or unsupported types).
     None,
 }
@@ -164,15 +169,23 @@ impl TabSession {
             TabSession::Ssh { commands } => {
                 let _ = commands.send(SshCommand::Shutdown);
             }
+            TabSession::Sftp { commands } => {
+                let _ = commands.send(SftpCommand::Shutdown);
+            }
             TabSession::None => {}
         }
     }
 }
 
+enum TabContent {
+    Terminal(Entity<TerminalView>),
+    Sftp(Entity<SftpView>),
+}
+
 struct TabEntry {
     id: Uuid,
     title: SharedString,
-    terminal: Entity<TerminalView>,
+    content: TabContent,
     session: TabSession,
     /// Keeps the output-forwarding task alive for as long as the tab exists.
     _output_task: Option<Task<()>>,
@@ -182,7 +195,7 @@ struct TabEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
     Home,
-    Terminal(Uuid),
+    Tab(Uuid),
 }
 
 /// The main workspace view: a pinned Home tab, terminal tabs, and content area.
@@ -265,6 +278,12 @@ impl WorkspaceView {
         self.push_tab(tab, cx);
     }
 
+    /// Open a new SFTP browser tab for the given SSH profile.
+    pub fn open_sftp_profile(&mut self, profile: &Profile, cx: &mut Context<Self>) {
+        let tab = self.build_sftp_tab(profile, cx);
+        self.push_tab(tab, cx);
+    }
+
     /// Open a new local shell tab.
     pub fn new_tab(&mut self, cx: &mut Context<Self>) {
         let tab = self.build_local_tab("本地终端".to_string(), None, cx);
@@ -274,7 +293,7 @@ impl WorkspaceView {
     fn push_tab(&mut self, tab: TabEntry, cx: &mut Context<Self>) {
         let id = tab.id;
         self.tabs.push(tab);
-        self.active = ActiveTab::Terminal(id);
+        self.active = ActiveTab::Tab(id);
         self.show_settings = false;
         cx.notify();
     }
@@ -348,7 +367,7 @@ impl WorkspaceView {
                 TabEntry {
                     id: Uuid::new_v4(),
                     title: SharedString::new(title),
-                    terminal,
+                    content: TabContent::Terminal(terminal),
                     session: TabSession::Local { session },
                     _output_task: Some(output_task),
                 }
@@ -413,8 +432,61 @@ impl WorkspaceView {
         TabEntry {
             id: Uuid::new_v4(),
             title: SharedString::new(title),
-            terminal,
+            content: TabContent::Terminal(terminal),
             session: TabSession::Ssh {
+                commands: command_tx,
+            },
+            _output_task: Some(output_task),
+        }
+    }
+
+    fn build_sftp_tab(&mut self, profile: &Profile, cx: &mut Context<Self>) -> TabEntry {
+        let Some(launch) = SshLaunchConfig::from_profile(profile) else {
+            return self.build_message_tab(
+                profile.name.clone(),
+                "只有 SSH 连接支持 SFTP".to_string(),
+                cx,
+            );
+        };
+        let title = profile.name.clone();
+        let host_label = format!("{}@{}:{}", launch.user, launch.host, launch.port);
+        let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SftpCommand>();
+        let (output_tx, mut output_rx) =
+            tokio::sync::mpsc::unbounded_channel::<SftpResponse>();
+
+        let sftp_view = cx.new(|cx| {
+            SftpView::new(title.clone(), host_label, command_tx.clone(), cx)
+        });
+
+        let worker_output = output_tx.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("tabby-sftp".into())
+            .spawn(move || sftp_session::run_sftp_session(launch, command_rx, output_tx))
+        {
+            let _ = worker_output.send(SftpResponse::Error {
+                context: "无法启动 SFTP 线程".to_string(),
+                message: error.to_string(),
+                refresh: false,
+            });
+        }
+
+        let view_weak = sftp_view.downgrade();
+        let output_task = cx.spawn(async move |_this, cx| {
+            while let Some(response) = output_rx.recv().await {
+                let updated = view_weak.update(cx, |view, cx| {
+                    view.handle_response(response, cx);
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        });
+
+        TabEntry {
+            id: Uuid::new_v4(),
+            title: SharedString::new(format!("SFTP · {title}")),
+            content: TabContent::Sftp(sftp_view),
+            session: TabSession::Sftp {
                 commands: command_tx,
             },
             _output_task: Some(output_task),
@@ -436,7 +508,7 @@ impl WorkspaceView {
         TabEntry {
             id: Uuid::new_v4(),
             title: SharedString::new(title),
-            terminal,
+            content: TabContent::Terminal(terminal),
             session: TabSession::None,
             _output_task: None,
         }
@@ -450,7 +522,7 @@ impl WorkspaceView {
 
     pub fn switch_tab(&mut self, id: Uuid, cx: &mut Context<Self>) {
         if self.tabs.iter().any(|tab| tab.id == id) {
-            self.active = ActiveTab::Terminal(id);
+            self.active = ActiveTab::Tab(id);
             cx.notify();
         }
     }
@@ -462,12 +534,12 @@ impl WorkspaceView {
         let tab = self.tabs.remove(index);
         tab.session.shutdown();
 
-        if self.active == ActiveTab::Terminal(id) {
+        if self.active == ActiveTab::Tab(id) {
             self.active = if self.tabs.is_empty() {
                 ActiveTab::Home
             } else {
                 let neighbor = index.min(self.tabs.len() - 1);
-                ActiveTab::Terminal(self.tabs[neighbor].id)
+                ActiveTab::Tab(self.tabs[neighbor].id)
             };
         }
 
@@ -547,7 +619,7 @@ impl WorkspaceView {
                 (
                     tab.id,
                     tab.title.clone(),
-                    self.active == ActiveTab::Terminal(tab.id),
+                    self.active == ActiveTab::Tab(tab.id),
                 )
             })
             .collect();
@@ -697,11 +769,14 @@ impl Render for WorkspaceView {
                     self.home.clone().into_any_element()
                 }
             }
-            ActiveTab::Terminal(active_id) => self
+            ActiveTab::Tab(active_id) => self
                 .tabs
                 .iter()
                 .find(|tab| tab.id == active_id)
-                .map(|tab| tab.terminal.clone().into_any_element())
+                .map(|tab| match &tab.content {
+                    TabContent::Terminal(terminal) => terminal.clone().into_any_element(),
+                    TabContent::Sftp(sftp) => sftp.clone().into_any_element(),
+                })
                 .unwrap_or_else(|| self.home.clone().into_any_element()),
         };
 

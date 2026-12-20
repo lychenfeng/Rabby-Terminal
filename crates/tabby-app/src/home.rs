@@ -1,5 +1,5 @@
 use gpui::{
-    div, px, rgb, rgba, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable,
+    prelude::*, div, px, rgb, rgba, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, Window,
 };
@@ -13,6 +13,8 @@ use tabby_sync::models::Group;
 pub enum HomeEvent {
     /// Open the given connection in a new workspace tab.
     Connect(Profile),
+    /// Open an SFTP file browser tab for the given SSH profile.
+    OpenSftp(Profile),
     /// The list of profiles changed and should be persisted.
     ProfilesChanged,
     /// Show the settings view.
@@ -328,6 +330,7 @@ pub struct ContextMenuState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextMenuAction {
     Connect,
+    OpenSftp,
     Edit,
     Clone,
     MoveToGroup,
@@ -496,6 +499,10 @@ impl HomeView {
                 let profile = self.state.connections[index].profile.clone();
                 self.connect(&profile, cx);
             }
+            ContextMenuAction::OpenSftp => {
+                let profile = self.state.connections[index].profile.clone();
+                self.open_sftp(&profile, cx);
+            }
             ContextMenuAction::Edit => {
                 let id = self.state.connections[index].profile.id;
                 self.begin_edit_profile(id, window, cx);
@@ -526,6 +533,10 @@ impl HomeView {
             f(profile);
         }
         cx.emit(HomeEvent::Connect(profile.clone()));
+    }
+
+    fn open_sftp(&mut self, profile: &Profile, cx: &mut Context<Self>) {
+        cx.emit(HomeEvent::OpenSftp(profile.clone()));
     }
 
     fn open_connection_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1307,13 +1318,21 @@ impl HomeView {
             return div().into_any_element();
         }
 
-        let actions = [
-            (ContextMenuAction::Connect, "连接"),
+        let is_ssh = self
+            .state
+            .connections
+            .get(menu.connection_index)
+            .is_some_and(|item| matches!(item.profile.options, ProfileOptions::Ssh(_)));
+        let mut actions = vec![(ContextMenuAction::Connect, "连接")];
+        if is_ssh {
+            actions.push((ContextMenuAction::OpenSftp, "打开 SFTP"));
+        }
+        actions.extend([
             (ContextMenuAction::Edit, "编辑"),
             (ContextMenuAction::Clone, "克隆"),
             (ContextMenuAction::MoveToGroup, "移动到分组"),
             (ContextMenuAction::Delete, "删除"),
-        ];
+        ]);
 
         div()
             .absolute()
@@ -1592,6 +1611,28 @@ impl HomeView {
                             .child(conn.profile.name.clone()),
                     )
                     .child(div().flex_1())
+                    .when(
+                        matches!(conn.profile.options, ProfileOptions::Ssh(_)),
+                        |el| {
+                            let sftp_profile = conn.profile.clone();
+                            el.child(
+                                div()
+                                    .id(SharedString::new(format!("conn-sftp-{profile_id}")))
+                                    .px(px(5.0))
+                                    .py(px(2.0))
+                                    .rounded(px(3.0))
+                                    .cursor_pointer()
+                                    .text_color(rgb(0x9cdcfe))
+                                    .text_xs()
+                                    .hover(|style| style.bg(rgb(0x3e3e42)))
+                                    .child("SFTP")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.open_sftp(&sftp_profile, cx);
+                                    })),
+                            )
+                        },
+                    )
                     .child(
                         div()
                             .id(SharedString::new(format!("conn-edit-{profile_id}")))
@@ -1652,12 +1693,34 @@ impl HomeView {
                     .text_base()
                     .child(conn.profile.name.clone()),
             )
-            .child(div().flex_1())
             .child(
                 div()
                     .text_color(rgb(0x969696))
                     .text_sm()
                     .child(conn.summary()),
+            )
+            .child(div().flex_1())
+            .when(
+                matches!(conn.profile.options, ProfileOptions::Ssh(_)),
+                |el| {
+                    let sftp_profile = conn.profile.clone();
+                    el.child(
+                        div()
+                            .id(SharedString::new(format!("conn-row-sftp-{profile_id}")))
+                            .px(px(5.0))
+                            .py(px(2.0))
+                            .rounded(px(3.0))
+                            .cursor_pointer()
+                            .text_color(rgb(0x9cdcfe))
+                            .text_xs()
+                            .hover(|style| style.bg(rgb(0x3e3e42)))
+                            .child("SFTP")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_sftp(&sftp_profile, cx);
+                            })),
+                    )
+                },
             )
             .child(
                 div()

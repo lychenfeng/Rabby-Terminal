@@ -2,7 +2,7 @@
 
 > 依据 `../REQUIREMENTS.md`（v2.0 完整版）与 `../AGENTS.md`（架构）拆分。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成
-> **当前状态：M-A/M-B/M-C/M-D(大部分)/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分) 已完成，384 测试通过（4 ignored）**。
+> **当前状态：M-A/M-B/M-C/M-D(大部分)/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分) 已完成，389 测试通过（4 ignored）**。
 
 ## 里程碑（对应 `REQUIREMENTS.md` §18）
 
@@ -35,7 +35,7 @@
 - [x] T-B01 接入 `russh`：SSH 连接（host/port/user）（FR-SSH01）— **真实 russh 集成**（client.rs + session.rs 交互式 shell）
 - [x] T-B02 密码认证 + 公钥认证 + known_hosts 校验（FR-SSH02/03/04）— **含 accept-new 首次信任记录与 keyboard-interactive 回退**
 - [x] T-B03 SSH profile 字段与连接管理集成（FR-SSH05）— **Home 点击连接 → 新标签页交互式 SSH 会话**
-- [x] T-B04 跳板机 / Agent 转发 / 端口转发 / SFTP（FR-SSH06/07/08/11）— **SFTP/转发/跳板已实现**（sftp.rs/forward.rs/jump.rs）
+- [x] T-B04 跳板机 / Agent 转发 / 端口转发 / SFTP（FR-SSH06/07/08/11）— **SFTP/转发/跳板已实现**（sftp.rs/forward.rs/jump.rs）；**SFTP 文件浏览在独立标签页打开**（Home 卡片/行「SFTP」按钮或右键「打开 SFTP」，支持目录浏览/上传/下载/新建/重命名/删除）
 - [x] T-B05 快速连接、会话保活（FR-SSH13/16）— **parse_ssh_url + keepalive**
 
 ## M-C 配置与设置

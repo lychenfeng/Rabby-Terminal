@@ -164,7 +164,7 @@ fn send_error(output: &UnboundedSender<Vec<u8>>, message: &str) {
     let _ = output.send(text.into_bytes());
 }
 
-fn resolve_credentials(config: &SshLaunchConfig) -> Result<SshCredentials> {
+pub(crate) fn resolve_credentials(config: &SshLaunchConfig) -> Result<SshCredentials> {
     if let Some(key_path) = &config.private_key_path {
         return Ok(SshCredentials::PublicKey {
             key_path: expand_tilde(key_path),
@@ -190,7 +190,7 @@ fn resolve_credentials(config: &SshLaunchConfig) -> Result<SshCredentials> {
     )
 }
 
-fn expand_tilde(path: &str) -> String {
+pub(crate) fn expand_tilde(path: &str) -> String {
     if let Some(rest) = path.strip_prefix("~/") {
         if let Some(home) = home_dir() {
             return home.join(rest).to_string_lossy().into_owned();
@@ -199,7 +199,7 @@ fn expand_tilde(path: &str) -> String {
     path.to_string()
 }
 
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)

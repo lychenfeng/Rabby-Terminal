@@ -9,6 +9,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::known_hosts::KnownHosts;
+use crate::sftp::SftpClient;
 
 /// SSH connection handler implementing russh's client::Handler.
 pub struct SshHandler {
@@ -269,6 +270,22 @@ impl SshSession {
             .context("Failed to request shell")?;
 
         Ok(ShellChannel { channel })
+    }
+
+    /// Open an SFTP subsystem channel on this connection.
+    pub async fn open_sftp(&mut self) -> Result<SftpClient> {
+        let channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .context("Failed to open SFTP session channel")?;
+        channel
+            .request_subsystem(false, "sftp")
+            .await
+            .context("Failed to request SFTP subsystem")?;
+        SftpClient::from_channel(channel.into_stream())
+            .await
+            .context("Failed to start SFTP session")
     }
 
     /// Execute a single command and return its output.
