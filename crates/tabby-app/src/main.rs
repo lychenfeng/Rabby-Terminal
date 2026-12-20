@@ -1,4 +1,4 @@
-use gpui::*;
+use gpui::{prelude::*, App, AppContext, Bounds, Context, Window, WindowBounds, WindowOptions, div, px, rgb};
 use std::path::PathBuf;
 use tabby_core::config::{self, AppConfig};
 use tabby_core::profile::Profile;
@@ -39,16 +39,17 @@ impl Render for TabbyApp {
             .flex()
             .flex_col()
             .size_full()
+            .bg(rgb(0x1e1e1e))
             .child(
                 div()
-                    .h_8()
-                    .bg(rgb(0x1e1e1e))
+                    .h(px(32.0))
+                    .bg(rgb(0x252526))
                     .flex()
                     .items_center()
-                    .px_2()
+                    .px(px(8.0))
                     .child(
                         div()
-                            .text_color(gpui::white())
+                            .text_color(rgb(0xffffff))
                             .text_sm()
                             .child("Tabby-Rust")
                     )
@@ -58,12 +59,12 @@ impl Render for TabbyApp {
                     .flex()
                     .flex_1()
                     .flex_col()
-                    .p_4()
+                    .p(px(16.0))
                     .child(
                         div()
-                            .text_color(gpui::white())
+                            .text_color(rgb(0xffffff))
                             .text_lg()
-                            .mb_2()
+                            .mb(px(8.0))
                             .child(format!("Profiles: {}", self.config.profiles.len()))
                     )
             )
@@ -75,10 +76,17 @@ fn main() {
 
     let app = gpui_platform::application();
 
-    app.run(|cx| {
-        cx.add_window(|window, cx| {
-            let tabby = cx.new(|_| TabbyApp::new());
-            window.set_root(tabby.clone());
-        });
+    app.run(|cx: &mut App| {
+        let bounds = Bounds::centered(None, gpui::size(px(800.0), px(600.0)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            |_window, cx| cx.new(|_cx| TabbyApp::new()),
+        )
+        .detach_and_log_err(cx);
+
+        cx.activate(true);
     });
 }
