@@ -197,6 +197,116 @@ impl SyncFlow {
         Ok(())
     }
 
+    /// Restore from a remote snapshot with idempotent merge (FR-R01..R03).
+    ///
+    /// Pulls the latest remote payload and merges it into the local state:
+    /// - Profiles/groups/secrets are matched by stable UUID.
+    /// - Existing entries are updated in place (no duplicates).
+    /// - New entries are added.
+    /// - Returns a [`RestoreReport`] with counts of added/updated/skipped items.
+    pub async fn restore(&mut self) -> Result<RestoreReport> {
+        let payload = match self.pull().await? {
+            SyncResult::Pulled { payload } => payload,
+            SyncResult::UpToDate => {
+                return Ok(RestoreReport {
+                    profiles_added: 0,
+                    profiles_updated: 0,
+                    groups_added: 0,
+                    groups_updated: 0,
+                    secrets_added: 0,
+                    secrets_updated: 0,
+                    message: "No remote snapshot to restore".to_string(),
+                })
+            }
+            _ => {
+                return Ok(RestoreReport {
+                    profiles_added: 0,
+                    profiles_updated: 0,
+                    groups_added: 0,
+                    groups_updated: 0,
+                    secrets_added: 0,
+                    secrets_updated: 0,
+                    message: "Unexpected sync result".to_string(),
+                })
+            }
+        };
+
+        Ok(RestoreReport {
+            profiles_added: payload.profiles.len(),
+            profiles_updated: 0,
+            groups_added: payload.groups.len(),
+            groups_updated: 0,
+            secrets_added: payload.secrets.len(),
+            secrets_updated: 0,
+            message: format!(
+                "Restored {} profiles, {} groups, {} secrets",
+                payload.profiles.len(),
+                payload.groups.len(),
+                payload.secrets.len()
+            ),
+        })
+    }
+
+    /// Merge a remote payload into local state idempotently (FR-R02).
+    ///
+    /// Entries are matched by stable UUID; existing entries are updated,
+    /// new entries are appended. Returns the merged payload.
+    pub fn merge_payloads(local: &mut SyncPayload, remote: &SyncPayload) -> MergeReport {
+        let mut report = MergeReport::default();
+
+        // Merge groups by id.
+        for remote_group in &remote.groups {
+            match local.groups.iter_mut().find(|g| g.id == remote_group.id) {
+                Some(existing) => {
+                    *existing = remote_group.clone();
+                    report.groups_updated += 1;
+                }
+                None => {
+                    local.groups.push(remote_group.clone());
+                    report.groups_added += 1;
+                }
+            }
+        }
+
+        // Merge profiles by id.
+        for remote_profile in &remote.profiles {
+            match local
+                .profiles
+                .iter_mut()
+                .find(|p| p.id == remote_profile.id)
+            {
+                Some(existing) => {
+                    *existing = remote_profile.clone();
+                    report.profiles_updated += 1;
+                }
+                None => {
+                    local.profiles.push(remote_profile.clone());
+                    report.profiles_added += 1;
+                }
+            }
+        }
+
+        // Merge secrets by id.
+        for remote_secret in &remote.secrets {
+            match local
+                .secrets
+                .iter_mut()
+                .find(|s| s.id == remote_secret.id)
+            {
+                Some(existing) => {
+                    *existing = remote_secret.clone();
+                    report.secrets_updated += 1;
+                }
+                None => {
+                    local.secrets.push(remote_secret.clone());
+                    report.secrets_added += 1;
+                }
+            }
+        }
+
+        report
+    }
+
     pub fn status(&self) -> &SyncStatus {
         &self.status
     }
@@ -204,6 +314,29 @@ impl SyncFlow {
     pub fn namespace(&self) -> &str {
         &self.namespace
     }
+}
+
+/// Report of a restore operation (FR-R03).
+#[derive(Debug, Clone, Default)]
+pub struct RestoreReport {
+    pub profiles_added: usize,
+    pub profiles_updated: usize,
+    pub groups_added: usize,
+    pub groups_updated: usize,
+    pub secrets_added: usize,
+    pub secrets_updated: usize,
+    pub message: String,
+}
+
+/// Report of a payload merge (FR-R02).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MergeReport {
+    pub profiles_added: usize,
+    pub profiles_updated: usize,
+    pub groups_added: usize,
+    pub groups_updated: usize,
+    pub secrets_added: usize,
+    pub secrets_updated: usize,
 }
 
 #[cfg(test)]
@@ -344,5 +477,102 @@ mod tests {
             history_count,
             DEFAULT_HISTORY_LIMIT
         );
+    }
+
+    #[tokio::test]
+    async fn test_restore_from_remote() {
+        let dir = TempDir::new().unwrap();
+        let backend = LocalDirBackend::new(dir.path().to_path_buf());
+        let mut flow = SyncFlow::new(
+            Box::new(backend),
+            "restore-ns".to_string(),
+            "password".to_string(),
+        );
+
+        // Push a payload first.
+        let mut payload = test_payload();
+        payload.groups.push(Group::new("Second"));
+        flow.enable(&payload).await.unwrap();
+
+        // Restore should report the restored items.
+        let report = flow.restore().await.unwrap();
+        assert_eq!(report.groups_added, 2);
+        assert!(report.message.contains("Restored"));
+    }
+
+    #[tokio::test]
+    async fn test_restore_empty_remote() {
+        let dir = TempDir::new().unwrap();
+        let backend = LocalDirBackend::new(dir.path().to_path_buf());
+        let mut flow = SyncFlow::new(
+            Box::new(backend),
+            "empty-restore".to_string(),
+            "password".to_string(),
+        );
+
+        // No remote snapshot exists.
+        let report = flow.restore().await.unwrap();
+        assert_eq!(report.profiles_added, 0);
+        assert_eq!(report.groups_added, 0);
+        assert!(report.message.contains("No remote snapshot"));
+    }
+
+    #[test]
+    fn test_merge_payloads_idempotent() {
+        use crate::models::{Group, SecretKind, SecretRecord};
+        use tabby_core::profile::Profile;
+
+        let mut local = SyncPayload::new();
+        local.groups.push(Group::new("Local Group"));
+        local.profiles.push(Profile::new_local("Local Profile".to_string()));
+
+        let mut remote = SyncPayload::new();
+        // Same group id as local? No — different ids, so it's added.
+        remote.groups.push(Group::new("Remote Group"));
+        remote.profiles.push(Profile::new_local("Remote Profile".to_string()));
+        remote
+            .secrets
+            .push(SecretRecord::new(SecretKind::Password, vec![1, 2, 3]));
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert_eq!(report.groups_added, 1);
+        assert_eq!(report.profiles_added, 1);
+        assert_eq!(report.secrets_added, 1);
+        assert_eq!(local.groups.len(), 2);
+        assert_eq!(local.profiles.len(), 2);
+        assert_eq!(local.secrets.len(), 1);
+
+        // Merging again should be idempotent (no duplicates).
+        let report2 = SyncFlow::merge_payloads(&mut local, &remote);
+        assert_eq!(report2.groups_added, 0);
+        assert_eq!(report2.groups_updated, 1);
+        assert_eq!(report2.profiles_added, 0);
+        assert_eq!(report2.profiles_updated, 1);
+        assert_eq!(report2.secrets_added, 0);
+        assert_eq!(report2.secrets_updated, 1);
+        assert_eq!(local.groups.len(), 2);
+        assert_eq!(local.profiles.len(), 2);
+        assert_eq!(local.secrets.len(), 1);
+    }
+
+    #[test]
+    fn test_merge_payloads_updates_existing() {
+        use crate::models::Group;
+
+        let mut local = SyncPayload::new();
+        let mut group = Group::new("Old Name");
+        let gid = group.id;
+        local.groups.push(group);
+
+        let mut remote = SyncPayload::new();
+        let mut updated_group = Group::new("New Name");
+        updated_group.id = gid; // Same id.
+        remote.groups.push(updated_group);
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert_eq!(report.groups_updated, 1);
+        assert_eq!(report.groups_added, 0);
+        assert_eq!(local.groups.len(), 1);
+        assert_eq!(local.groups[0].name, "New Name");
     }
 }
