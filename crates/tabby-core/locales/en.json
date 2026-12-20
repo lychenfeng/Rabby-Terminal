@@ -281,7 +281,9 @@
       "serial_flow_invalid": "Flow control must be none, hardware or software"
     },
     "search": {
-      "placeholder": "Search connections..."
+      "placeholder": "Search connections...",
+      "no_results": "No matching connections",
+      "no_results_hint": "Nothing matches \"{query}\". Try another name, host, IP, user, or group."
     },
     "action": {
       "local_terminal": "⌨ Local terminal",
@@ -299,7 +301,8 @@
       "local_terminal_name": "Local terminal"
     },
     "count": {
-      "connections": "{count} connections"
+      "connections": "{count} connections",
+      "filtered": "{matched} / {total} connections"
     },
     "sync": {
       "enabled": "Sync enabled · {message}",

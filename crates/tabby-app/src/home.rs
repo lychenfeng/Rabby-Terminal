@@ -118,17 +118,28 @@ impl HomeState {
         }
     }
 
-    /// Filter connections by the search query (name/host/user).
+    /// Whether a non-empty search query is active.
+    pub fn is_searching(&self) -> bool {
+        !self.search_query.trim().is_empty()
+    }
+
+    /// Filter connections by the search query (name, host/IP, user, group).
     pub fn filtered_connections(&self) -> Vec<&ConnectionItem> {
-        let query = self.search_query.to_lowercase();
+        let query = self.search_query.trim().to_lowercase();
         self.connections
             .iter()
             .filter(|c| {
                 if query.is_empty() {
                     return true;
                 }
+                let group_matches = c.profile.group_id.is_some_and(|group_id| {
+                    self.groups.iter().any(|group| {
+                        group.id == group_id && group.name.to_lowercase().contains(&query)
+                    })
+                });
                 c.profile.name.to_lowercase().contains(&query)
                     || c.summary().to_lowercase().contains(&query)
+                    || group_matches
             })
             .collect()
     }
@@ -328,8 +339,11 @@ pub struct SyncStatusInfo {
 
 impl HomeView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(t!("home.search.placeholder")));
+        let search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("home.search.placeholder"))
+                .clean_on_escape()
+        });
         let form_name = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("home.connection.placeholder.name"))
         });
@@ -365,8 +379,9 @@ impl HomeView {
             Choice::new(t!("home.connection.type.serial"), ProfileType::Serial),
             Choice::new(t!("home.connection.type.telnet"), ProfileType::Telnet),
         ];
-        let form_type_select = cx
-            .new(|cx| SelectState::new(type_options, Some(IndexPath::default().row(0)), window, cx));
+        let form_type_select = cx.new(|cx| {
+            SelectState::new(type_options, Some(IndexPath::default().row(0)), window, cx)
+        });
         let form_account_select = cx
             .new(|cx| SelectState::new(Vec::<Choice<Option<uuid::Uuid>>>::new(), None, window, cx));
         let form_group_select = cx
@@ -379,9 +394,22 @@ impl HomeView {
         let mut subscriptions = Vec::new();
         subscriptions.push(
             cx.subscribe(&search_input, |this, input, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.state.search_query = input.read(cx).value().to_string();
-                    cx.notify();
+                match event {
+                    InputEvent::Change => {
+                        this.state.search_query = input.read(cx).value().to_string();
+                        // Keep the first match selected so Enter connects it.
+                        this.selected_profile = this.filtered_ids().first().copied();
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        if this.selected_profile.is_none() {
+                            this.selected_profile = this.filtered_ids().first().copied();
+                        }
+                        if this.activate_selected(cx) {
+                            cx.stop_propagation();
+                        }
+                    }
+                    _ => {}
                 }
             }),
         );
@@ -558,9 +586,7 @@ impl HomeView {
             .selected_profile
             .and_then(|id| ids.iter().position(|candidate| *candidate == id));
         let next = match current {
-            Some(index) => {
-                ((index as i32 + delta).rem_euclid(ids.len() as i32)) as usize
-            }
+            Some(index) => ((index as i32 + delta).rem_euclid(ids.len() as i32)) as usize,
             None if delta > 0 => 0,
             None => ids.len() - 1,
         };
@@ -609,10 +635,12 @@ impl HomeView {
             "escape" => {
                 if !self.state.search_query.is_empty() {
                     self.state.search_query.clear();
+                    self.selected_profile = self.filtered_ids().first().copied();
                     let input = self.search_input.clone();
                     input.update(cx, |state, cx| {
                         state.set_value(String::new(), window, cx);
                     });
+                    cx.notify();
                     cx.stop_propagation();
                 }
             }
@@ -1214,7 +1242,12 @@ impl HomeView {
                         return false;
                     }
                 };
-                let parity_value = self.form_parity.read(cx).value().trim().to_ascii_lowercase();
+                let parity_value = self
+                    .form_parity
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_ascii_lowercase();
                 let parity = match parity_value.as_str() {
                     "" | "none" => None,
                     "odd" => Some("odd".to_string()),
@@ -1593,7 +1626,9 @@ impl HomeView {
         let mut item = item;
         item.profile.group_id = self.state.connections[to].profile.group_id;
         item.profile.sort_index = self.state.connections[to].profile.sort_index;
-        self.state.connections.insert((to + 1).min(self.state.connections.len()), item);
+        self.state
+            .connections
+            .insert((to + 1).min(self.state.connections.len()), item);
         cx.emit(HomeEvent::ProfilesChanged);
         cx.notify();
     }
@@ -1677,16 +1712,13 @@ impl HomeView {
             .border_color(cx.theme().border)
             .bg(cx.theme().sidebar)
             .child(
-                h_flex()
-                    .gap_1()
-                    .child(crate::icons::app_logo(22.0))
-                    .child(
-                        div()
-                            .text_color(cx.theme().primary)
-                            .text_lg()
-                            .font_weight(gpui_kit::FontWeight::BOLD)
-                            .child("Rabby Terminal"),
-                    ),
+                h_flex().gap_1().child(crate::icons::app_logo(22.0)).child(
+                    div()
+                        .text_color(cx.theme().primary)
+                        .text_lg()
+                        .font_weight(gpui_kit::FontWeight::BOLD)
+                        .child("Rabby Terminal"),
+                ),
             )
             .child(div().flex_1())
             .child(
@@ -1732,9 +1764,15 @@ impl HomeView {
     fn render_search_bar(
         &self,
         total: usize,
+        matched: usize,
         view_mode: HomeViewMode,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let count_label = if self.state.is_searching() && matched != total {
+            t!("home.count.filtered", matched = matched, total = total).to_string()
+        } else {
+            t!("home.count.connections", count = total).to_string()
+        };
         v_flex()
             .px_3()
             .pt_3()
@@ -1750,7 +1788,7 @@ impl HomeView {
                     .gap_2()
                     .items_center()
                     .child(
-                        Label::new(t!("home.count.connections", count = total))
+                        Label::new(count_label)
                             .text_xs()
                             .text_color(cx.theme().muted_foreground),
                     )
@@ -1841,9 +1879,30 @@ impl HomeView {
         )
     }
 
+    fn render_no_results(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().w_full().py_20().child(
+            Empty::new()
+                .header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(gpui_kit::component::Icon::new(IconName::Search)),
+                        )
+                        .title(EmptyTitle::new().child(t!("home.search.no_results")))
+                        .description(EmptyDescription::new().child(t!(
+                            "home.search.no_results_hint",
+                            query = self.state.search_query.trim()
+                        ))),
+                )
+                .text_color(cx.theme().foreground),
+        )
+    }
+
     fn build_sections(
         groups: &[Group],
         connections: &[(ConnectionItem, usize)],
+        hide_empty_groups: bool,
     ) -> Vec<(Option<Group>, Vec<(ConnectionItem, usize)>)> {
         let mut sections = Vec::new();
         let mut assigned = vec![false; connections.len()];
@@ -1860,6 +1919,9 @@ impl HomeView {
                 })
                 .map(|(_, item)| item.clone())
                 .collect();
+            if hide_empty_groups && items.is_empty() {
+                continue;
+            }
             sections.push((Some(group.clone()), items));
         }
         let ungrouped: Vec<(ConnectionItem, usize)> = connections
@@ -1868,7 +1930,7 @@ impl HomeView {
             .filter(|(index, _)| !assigned[*index])
             .map(|(_, item)| item.clone())
             .collect();
-        if !ungrouped.is_empty() || groups.is_empty() {
+        if !ungrouped.is_empty() || (groups.is_empty() && !hide_empty_groups) {
             sections.push((None, ungrouped));
         }
         sections
@@ -2265,11 +2327,17 @@ impl Render for HomeView {
             .collect();
         let view_mode = self.state.view_mode;
         let total = self.state.connections.len();
+        let matched = connections.len();
+        let is_searching = self.state.is_searching();
         let has_groups = !self.state.groups.is_empty();
-        let sections = Self::build_sections(&self.state.groups, &connections);
+        let sections = Self::build_sections(&self.state.groups, &connections, is_searching);
 
         let content: AnyElement = if connections.is_empty() {
-            self.render_empty_state(cx).into_any_element()
+            if is_searching && total > 0 {
+                self.render_no_results(cx).into_any_element()
+            } else {
+                self.render_empty_state(cx).into_any_element()
+            }
         } else {
             self.render_sections(&sections, view_mode, has_groups, cx)
                 .into_any_element()
@@ -2284,7 +2352,7 @@ impl Render for HomeView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.render_header(cx))
-            .child(self.render_search_bar(total, view_mode, cx))
+            .child(self.render_search_bar(total, matched, view_mode, cx))
             .child(
                 div()
                     .id("home-connections")
@@ -2350,6 +2418,39 @@ mod tests {
 
         state.search_query = String::new();
         assert_eq!(state.filtered_connections().len(), 2);
+    }
+
+    #[test]
+    fn test_home_state_search_by_host_ip_user_and_group() {
+        let mut state = HomeState::new();
+        let group = Group::new("Staging");
+        let group_id = group.id;
+        state.add_group(group);
+        state.add_profile(Profile::new_ssh(
+            "Dev Box".to_string(),
+            "dev.example.com".to_string(),
+        ));
+        let mut prod = Profile::new_ssh("Prod".to_string(), "192.168.50.32".to_string());
+        prod.options = ProfileOptions::Ssh(tabby_core::profile::SshOptions {
+            host: "192.168.50.32".to_string(),
+            user: Some("chenfeng".to_string()),
+            port: Some(2233),
+            ..Default::default()
+        });
+        prod.group_id = Some(group_id);
+        state.add_profile(prod);
+
+        for query in ["192.168.50.32", "chenfeng", "staging", "2233"] {
+            state.search_query = query.to_string();
+            let matched = state.filtered_connections();
+            assert_eq!(matched.len(), 1, "query {query:?} should match Prod");
+            assert_eq!(matched[0].profile.name, "Prod");
+        }
+
+        state.search_query = "  DEV.Example.com ".to_string();
+        let matched = state.filtered_connections();
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].profile.name, "Dev Box");
     }
 
     #[test]

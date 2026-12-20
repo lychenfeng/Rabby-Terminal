@@ -281,7 +281,9 @@
       "serial_flow_invalid": "流控必须为 none、hardware 或 software"
     },
     "search": {
-      "placeholder": "搜索连接..."
+      "placeholder": "搜索连接...",
+      "no_results": "没有匹配的连接",
+      "no_results_hint": "没有找到与“{query}”匹配的连接，试试其他名称、主机、IP、用户或分组。"
     },
     "action": {
       "local_terminal": "⌨ 本地终端",
@@ -299,7 +301,8 @@
       "local_terminal_name": "本地终端"
     },
     "count": {
-      "connections": "{count} 个连接"
+      "connections": "{count} 个连接",
+      "filtered": "{matched} / {total} 个连接"
     },
     "sync": {
       "enabled": "同步已启用 · {message}",
