@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use tabby_core::config::{self, AppConfig};
 use workspace::WorkspaceView;
 
+mod home;
 mod workspace;
 
 struct TabbyApp {

@@ -9,6 +9,7 @@ license.workspace = true
 tabby-core = { path = "../tabby-core" }
 tabby-terminal = { path = "../tabby-terminal" }
 tabby-local = { path = "../tabby-local" }
+tabby-sync = { path = "../tabby-sync" }
 gpui = { workspace = true }
 gpui_platform = { path = "../../../gpui/crates/gpui_platform" }
 alacritty_terminal = { workspace = true }
@@ -20,3 +21,4 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 crossbeam-channel = "0.5"
+uuid = { version = "1", features = ["v4", "serde"] }
