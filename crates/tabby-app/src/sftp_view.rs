@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use gpui::{
+use gpui_kit::{
     div, prelude::*, px, AnyElement, App, Bounds, ClickEvent, Context, EntityInputHandler,
     FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
     Render, SharedString, StatefulInteractiveElement, Styled, UTF16Selection, Window,
@@ -612,7 +612,7 @@ impl SftpView {
                 div()
                     .text_color(palette.success)
                     .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(t!("sftp.local.title")),
             )
             .child(div().flex_1())
@@ -851,7 +851,7 @@ impl SftpView {
                 div()
                     .text_color(palette.accent)
                     .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(format!("🌐 SSH · {}", self.title)),
             )
             .child(div().flex_1())
@@ -1200,7 +1200,7 @@ impl SftpView {
                         div()
                             .text_color(palette.text_strong)
                             .text_lg()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(kind.title()),
                     )
                     .child(body)
@@ -1346,7 +1346,7 @@ impl EntityInputHandler for SftpView {
 
     fn character_index_for_point(
         &mut self,
-        _point: gpui::Point<Pixels>,
+        _point: gpui_kit::Point<Pixels>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
@@ -1386,7 +1386,7 @@ impl Render for SftpView {
                 div()
                     .text_color(palette.accent)
                     .text_base()
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_weight(gpui_kit::FontWeight::BOLD)
                     .child("📁 SFTP"),
             )
             .child(

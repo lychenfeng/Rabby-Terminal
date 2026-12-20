@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui::{
+use gpui_kit::{
     anchored, canvas, deferred, div, point, px, size, Animation, AnimationExt, AnyElement,
     AnchoredPositionMode, Bounds, Canvas, ClickEvent, Context, Div, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, FocusHandle, InteractiveElement,

@@ -18,9 +18,9 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-# UI & Rendering - using local GPUI clone
-gpui = { path = "../gpui/crates/gpui" }
-gpui_macros = { path = "../gpui/crates/gpui_macros" }
+# UI & Rendering - GPUI Kit from the self-hosted GitLab mirror (pinned revision).
+# gpui-kit re-exports GPUI itself, the styled components and the icon assets.
+gpui-kit = { git = "https://gitlab.chenfengly.com/opensource/gpui-kit.git", rev = "98f977dd4f7e128c4037fa71658a9a2816fd0e07" }
 
 # Terminal
 alacritty_terminal = "=0.25.1"

@@ -1,6 +1,6 @@
 //! Application-wide UI color palette derived from the appearance theme setting.
 
-use gpui::{rgb, App, Global, Rgba};
+use gpui_kit::{rgb, App, Global, Rgba};
 
 /// Semantic UI colors for a theme.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,7 +102,7 @@ impl Palette {
             danger: rgb(0xc42b1c),
             danger_bg: rgb(0x3a2020),
             dropdown_selected: rgb(0x37373d),
-            backdrop: gpui::rgba(0x000000aa),
+            backdrop: gpui_kit::rgba(0x000000aa),
         }
     }
 
@@ -135,7 +135,7 @@ impl Palette {
             danger: rgb(0xc42b1c),
             danger_bg: rgb(0xf6d5d1),
             dropdown_selected: rgb(0xd9e9f7),
-            backdrop: gpui::rgba(0x00000066),
+            backdrop: gpui_kit::rgba(0x00000066),
         }
     }
 
@@ -168,7 +168,7 @@ impl Palette {
             danger: rgb(0xe00000),
             danger_bg: rgb(0x4a1010),
             dropdown_selected: rgb(0x3a3a3a),
-            backdrop: gpui::rgba(0x000000cc),
+            backdrop: gpui_kit::rgba(0x000000cc),
         }
     }
 

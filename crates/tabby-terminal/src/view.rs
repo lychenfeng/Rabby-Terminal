@@ -1,4 +1,4 @@
-use gpui::{
+use gpui_kit::{
     App, Bounds, ClipboardItem, Context, FocusHandle, Focusable, Hsla, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
     Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement,
@@ -192,7 +192,7 @@ impl TerminalView {
     fn paste_from_clipboard(&mut self, cx: &mut App) {
         if let Some(item) = cx.read_from_clipboard() {
             for entry in &item.entries {
-                if let gpui::ClipboardEntry::String(s) = entry {
+                if let gpui_kit::ClipboardEntry::String(s) = entry {
                     self.send_input(s.text.as_bytes());
                 }
             }
@@ -286,7 +286,7 @@ impl Focusable for TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let config = self.config.clone();
         let focus_handle = self.focus_handle.clone();
         let entity = cx.entity();
@@ -508,7 +508,7 @@ fn is_cell_selected(snapshot: &RenderSnapshot, col: usize, row: usize) -> bool {
 }
 
 fn scheme_rgb_to_hsla(rgb: SchemeRgb) -> Hsla {
-    Hsla::from(gpui::Rgba {
+    Hsla::from(gpui_kit::Rgba {
         r: rgb.r as f32 / 255.0,
         g: rgb.g as f32 / 255.0,
         b: rgb.b as f32 / 255.0,
@@ -518,7 +518,7 @@ fn scheme_rgb_to_hsla(rgb: SchemeRgb) -> Hsla {
 
 fn color_to_hsla(color: &ColorValue) -> Option<Hsla> {
     match color {
-        ColorValue::Rgb(r, g, b) => Some(Hsla::from(gpui::Rgba {
+        ColorValue::Rgb(r, g, b) => Some(Hsla::from(gpui_kit::Rgba {
             r: *r as f32 / 255.0,
             g: *g as f32 / 255.0,
             b: *b as f32 / 255.0,
@@ -530,7 +530,7 @@ fn color_to_hsla(color: &ColorValue) -> Option<Hsla> {
 }
 
 /// Encode a GPUI keystroke into VT/ANSI bytes for the terminal.
-fn encode_keystroke(keystroke: &gpui::Keystroke) -> Option<Vec<u8>> {
+fn encode_keystroke(keystroke: &gpui_kit::Keystroke) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let modifiers = &keystroke.modifiers;
     let key = keystroke.key.as_str();
@@ -659,8 +659,8 @@ mod tests {
 
     #[test]
     fn test_encode_enter() {
-        let keystroke = gpui::Keystroke {
-            modifiers: gpui::Modifiers::default(),
+        let keystroke = gpui_kit::Keystroke {
+            modifiers: gpui_kit::Modifiers::default(),
             key: "enter".to_string(),
             key_char: None,
         };
@@ -669,8 +669,8 @@ mod tests {
 
     #[test]
     fn test_encode_char() {
-        let keystroke = gpui::Keystroke {
-            modifiers: gpui::Modifiers::default(),
+        let keystroke = gpui_kit::Keystroke {
+            modifiers: gpui_kit::Modifiers::default(),
             key: "a".to_string(),
             key_char: Some("a".to_string()),
         };
@@ -679,8 +679,8 @@ mod tests {
 
     #[test]
     fn test_encode_ctrl_c() {
-        let keystroke = gpui::Keystroke {
-            modifiers: gpui::Modifiers {
+        let keystroke = gpui_kit::Keystroke {
+            modifiers: gpui_kit::Modifiers {
                 control: true,
                 ..Default::default()
             },
@@ -692,8 +692,8 @@ mod tests {
 
     #[test]
     fn test_encode_arrow_up() {
-        let keystroke = gpui::Keystroke {
-            modifiers: gpui::Modifiers::default(),
+        let keystroke = gpui_kit::Keystroke {
+            modifiers: gpui_kit::Modifiers::default(),
             key: "up".to_string(),
             key_char: None,
         };
@@ -702,8 +702,8 @@ mod tests {
 
     #[test]
     fn test_encode_backspace() {
-        let keystroke = gpui::Keystroke {
-            modifiers: gpui::Modifiers::default(),
+        let keystroke = gpui_kit::Keystroke {
+            modifiers: gpui_kit::Modifiers::default(),
             key: "backspace".to_string(),
             key_char: None,
         };

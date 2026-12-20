@@ -1,4 +1,4 @@
-use gpui::{
+use gpui_kit::{
     div, prelude::*, px, AnyElement, App, Bounds, Context, EntityInputHandler, EventEmitter,
     FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
@@ -330,7 +330,7 @@ pub struct ContextMenuState {
     /// The connection the menu was opened for.
     pub connection_index: usize,
     /// Screen position of the menu.
-    pub position: gpui::Point<gpui::Pixels>,
+    pub position: gpui_kit::Point<gpui_kit::Pixels>,
     /// Whether the menu is currently visible.
     pub visible: bool,
 }
@@ -488,7 +488,7 @@ impl HomeView {
     pub fn open_context_menu(
         &mut self,
         connection_index: usize,
-        position: gpui::Point<gpui::Pixels>,
+        position: gpui_kit::Point<gpui_kit::Pixels>,
         cx: &mut Context<Self>,
     ) {
         self.context_menu = Some(ContextMenuState {
@@ -1199,7 +1199,7 @@ impl Focusable for HomeView {
 }
 
 impl Render for HomeView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let palette = Palette::current(cx);
         let connections: Vec<(ConnectionItem, usize)> = self
             .state
@@ -1237,7 +1237,7 @@ impl Render for HomeView {
         let has_groups = !self.state.groups.is_empty();
         let sections = Self::build_sections(&self.state.groups, &connections);
 
-        let content: gpui::AnyElement = if connections.is_empty() {
+        let content: gpui_kit::AnyElement = if connections.is_empty() {
             self.render_empty_state(cx).into_any_element()
         } else {
             self.render_sections(&sections, view_mode, has_groups, cx)
@@ -1269,7 +1269,7 @@ impl Render for HomeView {
                         div()
                             .text_color(palette.accent)
                             .text_lg()
-                            .font_weight(gpui::FontWeight::BOLD)
+                            .font_weight(gpui_kit::FontWeight::BOLD)
                             .child("⚡ Tabby-Rust"),
                     )
                     .child(div().flex_1())
@@ -1471,7 +1471,7 @@ impl Render for HomeView {
 
 impl HomeView {
     /// Render the sync status bar at the bottom (FR-F17).
-    fn render_sync_status(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_sync_status(&self, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let palette = Palette::current(cx);
         let Some(status) = self.sync_status.as_ref() else {
             return div().into_any_element();
@@ -1507,7 +1507,7 @@ impl HomeView {
     }
 
     /// Render the context menu overlay when visible (FR-A02).
-    fn render_context_menu(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_context_menu(&self, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let palette = Palette::current(cx);
         let Some(menu) = self.context_menu.as_ref() else {
             return div().into_any_element();
@@ -1549,8 +1549,8 @@ impl HomeView {
             .py(px(4.0))
             .shadow_lg()
             .children(actions.into_iter().map(|(action, label)| {
-                let id: gpui::SharedString =
-                    gpui::SharedString::new(format!("ctx-action-{}", label));
+                let id: gpui_kit::SharedString =
+                    gpui_kit::SharedString::new(format!("ctx-action-{}", label));
                 div()
                     .id(id)
                     .px(px(12.0))
@@ -1569,7 +1569,7 @@ impl HomeView {
 }
 
 impl HomeView {
-    fn render_empty_state(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_empty_state(&self, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let palette = Palette::current(cx);
         div()
             .w_full()
@@ -1638,7 +1638,7 @@ impl HomeView {
         view_mode: HomeViewMode,
         has_groups: bool,
         cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+    ) -> impl gpui_kit::IntoElement {
         let palette = Palette::current(cx);
         div()
             .flex()
@@ -1660,7 +1660,7 @@ impl HomeView {
                                 div()
                                     .text_color(palette.accent_text)
                                     .text_base()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .child(format!("▾ {name}")),
                             )
                             .child(
@@ -1714,7 +1714,7 @@ impl HomeView {
                                     div()
                                         .text_color(palette.text_muted)
                                         .text_base()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .child(t!("home.group.ungrouped")),
                                 )
                                 .child(
@@ -1751,7 +1751,7 @@ impl HomeView {
         &self,
         connections: &[(ConnectionItem, usize)],
         cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+    ) -> impl gpui_kit::IntoElement {
         div().flex().flex_row().flex_wrap().gap(px(12.0)).children(
             connections
                 .iter()
@@ -1763,7 +1763,7 @@ impl HomeView {
         &self,
         connections: &[(ConnectionItem, usize)],
         cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+    ) -> impl gpui_kit::IntoElement {
         div().flex().flex_col().gap(px(4.0)).children(
             connections
                 .iter()
@@ -1776,7 +1776,7 @@ impl HomeView {
         conn: &ConnectionItem,
         index: usize,
         cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+    ) -> impl gpui_kit::IntoElement {
         let palette = Palette::current(cx);
         let profile = conn.profile.clone();
         let profile_id = conn.profile.id;
@@ -1818,7 +1818,7 @@ impl HomeView {
                         div()
                             .text_color(palette.text)
                             .text_base()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(conn.profile.name.clone()),
                     )
                     .child(div().flex_1())
@@ -1874,7 +1874,7 @@ impl HomeView {
         conn: &ConnectionItem,
         index: usize,
         cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+    ) -> impl gpui_kit::IntoElement {
         let palette = Palette::current(cx);
         let profile = conn.profile.clone();
         let profile_id = conn.profile.id;
@@ -2066,7 +2066,7 @@ impl HomeView {
                         div()
                             .text_color(palette.text_strong)
                             .text_lg()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(title),
                     )
                     .children((0..CONNECTION_FORM_FIELDS).map(|idx| {
@@ -2146,7 +2146,7 @@ impl HomeView {
                             .gap(px(4.0))
                             .cursor_pointer()
                             .on_click(cx.listener(
-                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                move |this, event: &gpui_kit::ClickEvent, window, cx| {
                                     this.connection_form.focused = idx;
                                     window.focus(&this.focus_handle, cx);
                                     if let Some(select_id) = select_id {
@@ -2316,7 +2316,7 @@ impl HomeView {
                         div()
                             .text_color(palette.text_strong)
                             .text_lg()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(t!("home.group.move_title")),
                     )
                     .child(
@@ -2422,7 +2422,7 @@ impl HomeView {
                         div()
                             .text_color(palette.text_strong)
                             .text_lg()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(title),
                     )
                     .child(
@@ -2583,7 +2583,7 @@ impl EntityInputHandler for HomeView {
 
     fn character_index_for_point(
         &mut self,
-        _point: gpui::Point<Pixels>,
+        _point: gpui_kit::Point<Pixels>,
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {

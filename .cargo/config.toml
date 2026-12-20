@@ -1,0 +1,4 @@
+[env]
+# Match the macOS 12 minimum used by GPUI's Metal shader build, so local
+# builds and CI produce the same deployment target.
+MACOSX_DEPLOYMENT_TARGET = "12.0"

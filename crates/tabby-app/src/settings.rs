@@ -1,4 +1,4 @@
-use gpui::{
+use gpui_kit::{
     div, px, AnyElement, App, Bounds, Context, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render,
     SharedString, StatefulInteractiveElement, Styled, UTF16Selection, Window,
@@ -267,7 +267,7 @@ impl SettingsView {
     fn toggle_dropdown(
         &mut self,
         id: &'static str,
-        position: gpui::Point<gpui::Pixels>,
+        position: gpui_kit::Point<gpui_kit::Pixels>,
         cx: &mut Context<Self>,
     ) {
         let already_open = self.open_dropdown.is_some_and(|dropdown| dropdown.id == id);
@@ -292,7 +292,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let palette = self.palette;
         let sections = [
             SettingsSection::Appearance,
@@ -362,7 +362,7 @@ impl SettingsView {
             }))
     }
 
-    fn render_appearance(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_appearance(&mut self, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let palette = self.palette;
         let theme = self.manager.settings().appearance.theme.clone();
         let tab_position = self.manager.settings().appearance.tab_position.clone();
@@ -383,7 +383,7 @@ impl SettingsView {
                         self.is_dropdown_open("theme-select"),
                     )
                     .on_click(cx.listener(
-                        |this, event: &gpui::ClickEvent, window, cx| {
+                        |this, event: &gpui_kit::ClickEvent, window, cx| {
                             window.focus(&this.focus_handle, cx);
                             this.toggle_dropdown("theme-select", event.position(), cx);
                         },
@@ -399,7 +399,7 @@ impl SettingsView {
                         self.is_dropdown_open("tab-position-select"),
                     )
                     .on_click(cx.listener(
-                        |this, event: &gpui::ClickEvent, window, cx| {
+                        |this, event: &gpui_kit::ClickEvent, window, cx| {
                             window.focus(&this.focus_handle, cx);
                             this.toggle_dropdown("tab-position-select", event.position(), cx);
                         },
@@ -426,7 +426,7 @@ impl SettingsView {
             )
     }
 
-    fn render_terminal(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_terminal(&mut self, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let palette = self.palette;
         let font_family = self.manager.settings().terminal.font_family.clone();
         let font_size = self.manager.settings().terminal.font_size;
@@ -450,7 +450,7 @@ impl SettingsView {
                         self.is_dropdown_open("font-family-select"),
                     )
                     .on_click(cx.listener(
-                        |this, event: &gpui::ClickEvent, window, cx| {
+                        |this, event: &gpui_kit::ClickEvent, window, cx| {
                             window.focus(&this.focus_handle, cx);
                             this.toggle_dropdown("font-family-select", event.position(), cx);
                         },
@@ -514,7 +514,7 @@ impl SettingsView {
                         self.is_dropdown_open("cursor-shape-select"),
                     )
                     .on_click(cx.listener(
-                        |this, event: &gpui::ClickEvent, window, cx| {
+                        |this, event: &gpui_kit::ClickEvent, window, cx| {
                             window.focus(&this.focus_handle, cx);
                             this.toggle_dropdown("cursor-shape-select", event.position(), cx);
                         },
@@ -539,7 +539,7 @@ impl SettingsView {
                         self.is_dropdown_open("color-scheme-select"),
                     )
                     .on_click(cx.listener(
-                        |this, event: &gpui::ClickEvent, window, cx| {
+                        |this, event: &gpui_kit::ClickEvent, window, cx| {
                             window.focus(&this.focus_handle, cx);
                             this.toggle_dropdown("color-scheme-select", event.position(), cx);
                         },
@@ -554,7 +554,7 @@ impl SettingsView {
             )
     }
 
-    fn render_ssh(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_ssh(&mut self, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let palette = self.palette;
         let default_port = self.manager.settings().ssh.default_port;
         let default_username = self.manager.settings().ssh.default_username.clone();
@@ -615,7 +615,7 @@ impl SettingsView {
             ))
     }
 
-    fn render_general(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_general(&mut self, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let language = self.manager.settings().general.language.clone();
         let auto_update = self.manager.settings().general.auto_update;
         let check_updates = self.manager.settings().general.check_updates_on_start;
@@ -635,7 +635,7 @@ impl SettingsView {
                         self.is_dropdown_open("language-select"),
                     )
                     .on_click(cx.listener(
-                        |this, event: &gpui::ClickEvent, window, cx| {
+                        |this, event: &gpui_kit::ClickEvent, window, cx| {
                             window.focus(&this.focus_handle, cx);
                             this.toggle_dropdown("language-select", event.position(), cx);
                         },
@@ -1084,7 +1084,7 @@ impl SettingsView {
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl gpui::IntoElement {
+    ) -> impl gpui_kit::IntoElement {
         let palette = self.palette;
         let unlocked = self.account_vault.is_unlocked();
         let vault_exists = self.account_vault.file_exists();
@@ -1152,7 +1152,7 @@ impl SettingsView {
                             div()
                                 .text_color(palette.text_strong)
                                 .text_base()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .child(title),
                         )
                         .child(div().text_color(palette.text_muted).text_xs().child(hint))
@@ -1218,7 +1218,7 @@ impl SettingsView {
                 );
         }
 
-        let list_view: gpui::AnyElement = if accounts.is_empty() {
+        let list_view: gpui_kit::AnyElement = if accounts.is_empty() {
             div()
                 .text_color(palette.text_muted)
                 .text_sm()
@@ -1254,7 +1254,7 @@ impl SettingsView {
                                     div()
                                         .text_color(palette.text)
                                         .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .child(account.name.clone()),
                                 )
                                 .child(
@@ -1301,7 +1301,7 @@ impl SettingsView {
         let view_focused = self.focus_handle.is_focused(window);
         let ime_marked_range = self.ime_marked_range.clone();
         let ime_focus_handle = self.focus_handle.clone();
-        let form_view: Option<gpui::AnyElement> = self.account_form.clone().map(|form| {
+        let form_view: Option<gpui_kit::AnyElement> = self.account_form.clone().map(|form| {
             let count = form.field_count();
             let focused = form.focused.min(count - 1);
             let title = if form.editing_id.is_some() {
@@ -1383,7 +1383,7 @@ impl SettingsView {
                                 crate::ui::ime_input_handler(cx.entity(), ime_focus_handle.clone())
                             }))
                             .on_click(cx.listener(
-                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                move |this, event: &gpui_kit::ClickEvent, window, cx| {
                                     if let Some(active) = this.account_form.as_mut() {
                                         active.focused = idx;
                                         active.error = None;
@@ -1416,7 +1416,7 @@ impl SettingsView {
                     div()
                         .text_color(palette.text_strong)
                         .text_base()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(title),
                 )
                 .children(fields)
@@ -1955,7 +1955,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn render_sync(&mut self, window: &Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_sync(&mut self, window: &Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let palette = self.palette;
         let backend = self.manager.settings().sync.backend.clone();
         let enabled = self.manager.settings().sync.enabled;
@@ -2403,15 +2403,15 @@ impl SettingsView {
         }
     }
 
-    fn section_title(&self, title: &str) -> impl gpui::IntoElement {
+    fn section_title(&self, title: &str) -> impl gpui_kit::IntoElement {
         div()
             .text_color(self.palette.text_strong)
             .text_lg()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .child(title.to_string())
     }
 
-    fn row(&self, label: &str, value: impl gpui::IntoElement) -> impl gpui::IntoElement {
+    fn row(&self, label: &str, value: impl gpui_kit::IntoElement) -> impl gpui_kit::IntoElement {
         div()
             .flex()
             .flex_row()
@@ -2430,8 +2430,8 @@ impl SettingsView {
         &self,
         label: &str,
         enabled: bool,
-        listener: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> impl gpui::IntoElement {
+        listener: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl gpui_kit::IntoElement {
         let palette = self.palette;
         div()
             .flex()
@@ -2478,14 +2478,14 @@ impl SettingsView {
         value: String,
         dec_id: &'static str,
         inc_id: &'static str,
-        on_dec: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-        on_inc: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> impl gpui::IntoElement {
+        on_dec: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+        on_inc: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl gpui_kit::IntoElement {
         let palette = self.palette;
         let step_button =
             |id: &'static str,
              glyph: &'static str,
-             listener: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>| {
+             listener: Box<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut App)>| {
                 div()
                     .id(id)
                     .w(px(24.0))
@@ -2528,7 +2528,7 @@ impl SettingsView {
         id: &'static str,
         value: impl Into<SharedString>,
         open: bool,
-    ) -> gpui::Stateful<gpui::Div> {
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let palette = self.palette;
         div()
             .id(id)
@@ -2665,7 +2665,7 @@ impl EntityInputHandler for SettingsView {
 
     fn character_index_for_point(
         &mut self,
-        _point: gpui::Point<Pixels>,
+        _point: gpui_kit::Point<Pixels>,
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
@@ -2683,7 +2683,7 @@ impl Focusable for SettingsView {
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl Render for SettingsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let palette = self.palette;
         div()
             .relative()

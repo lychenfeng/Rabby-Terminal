@@ -2,7 +2,7 @@ use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::tty;
-use gpui::{
+use gpui_kit::{
     div, prelude::*, px, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle,
     Focusable, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, Window,
@@ -198,7 +198,7 @@ struct TabEntry {
 /// Open dropdown menu state for the tab bar "⋯" button.
 struct TabMenuState {
     tab_id: Uuid,
-    position: gpui::Point<gpui::Pixels>,
+    position: gpui_kit::Point<gpui_kit::Pixels>,
 }
 
 /// Which tab is currently shown.
@@ -882,7 +882,7 @@ impl WorkspaceView {
                 div()
                     .text_color(palette.accent)
                     .text_sm()
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_weight(gpui_kit::FontWeight::BOLD)
                     .mx(px(4.0))
                     .when(vertical, |el| el.mb(px(4.0)))
                     .child("⚡ Tabby-Rust"),
@@ -917,7 +917,7 @@ impl WorkspaceView {
     fn toggle_tab_menu(
         &mut self,
         tab_id: Uuid,
-        position: gpui::Point<gpui::Pixels>,
+        position: gpui_kit::Point<gpui_kit::Pixels>,
         cx: &mut Context<Self>,
     ) {
         if self

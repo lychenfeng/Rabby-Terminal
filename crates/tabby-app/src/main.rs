@@ -1,7 +1,7 @@
-use gpui::{
+use gpui_kit::{
     prelude::*, px, App, Bounds, Context, Entity, Subscription, Window, WindowBounds, WindowOptions,
 };
-use gpui_platform::application;
+use gpui_kit::application;
 use std::path::PathBuf;
 use tabby_core::config::{self, AppConfig};
 use tabby_core::i18n;
@@ -534,10 +534,12 @@ fn main() {
     #[cfg(debug_assertions)]
     dev_env::load();
 
-    let app = application();
+    let app = application().with_assets(gpui_kit::assets::Assets);
 
     app.run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, gpui::size(px(1000.0), px(680.0)), cx);
+        gpui_kit::init(cx);
+
+        let bounds = Bounds::centered(None, gpui_kit::size(px(1000.0), px(680.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
