@@ -200,20 +200,25 @@
         "private_key": "Private key path (optional)",
         "password": "Password (optional)",
         "account": "Saved account (optional, click to select)",
-        "group": "Group (optional, click to select)"
+        "group": "Group (optional, click to select)",
+        "icon": "Icon"
       },
       "placeholder": {
         "name": "Same as host by default",
         "host": "e.g. example.com or 192.168.1.10",
         "user": "Current system user by default",
         "password": "If empty, default keys under ~/.ssh are tried",
-        "account": "No saved account"
+        "account": "No saved account",
+        "icon": "Default (by connection type)"
       },
       "form_title_edit": "Edit SSH connection",
       "form_title_new": "New SSH connection",
       "form_hint": "Tab/↑↓ Switch field · Enter Save · Esc Cancel",
       "save_changes": "Save changes",
-      "save": "Save connection"
+      "save": "Save connection",
+      "icon": {
+        "default": "Default"
+      }
     },
     "group": {
       "ungrouped": "Ungrouped",

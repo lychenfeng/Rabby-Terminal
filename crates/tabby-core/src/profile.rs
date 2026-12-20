@@ -72,6 +72,10 @@ pub enum ProfileOptions {
 pub struct Profile {
     pub id: Uuid,
     pub name: String,
+    /// Built-in icon id selected for this profile; `None` falls back to the
+    /// connection type icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(flatten)]
     pub options: ProfileOptions,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -87,6 +91,7 @@ impl Profile {
         Self {
             id: Uuid::new_v4(),
             name,
+            icon: None,
             options: ProfileOptions::Local { command: None },
             group_id: None,
             sort_index: 0,
@@ -100,6 +105,7 @@ impl Profile {
         Self {
             id: Uuid::new_v4(),
             name,
+            icon: None,
             options: ProfileOptions::Ssh(SshOptions {
                 host,
                 ..Default::default()
@@ -151,6 +157,20 @@ mod tests {
         };
         assert_eq!(ssh.account_id, Some(account_id));
         assert!(ssh.private_key_passphrase.is_none());
+    }
+
+    #[test]
+    fn test_profile_icon_round_trips_and_defaults_when_absent() {
+        let mut profile = Profile::new_ssh("Box".to_string(), "example.com".to_string());
+        profile.icon = Some("ubuntu".to_string());
+        let json = serde_json::to_string(&profile).unwrap();
+        let decoded: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.icon.as_deref(), Some("ubuntu"));
+
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value.as_object_mut().unwrap().remove("icon");
+        let legacy: Profile = serde_json::from_value(value).unwrap();
+        assert!(legacy.icon.is_none());
     }
 
     #[test]

@@ -178,6 +178,24 @@ mod tests {
     }
 
     #[test]
+    fn test_encrypt_decrypt_preserves_profile_icon() {
+        let mut payload = test_payload();
+        let mut profile = tabby_core::profile::Profile::new_ssh(
+            "Box".to_string(),
+            "example.com".to_string(),
+        );
+        profile.icon = Some("ubuntu".to_string());
+        payload.profiles.push(profile);
+
+        let kdf = test_kdf();
+        let (manifest, blob) = encrypt_payload(&payload, "master-password", &kdf).unwrap();
+
+        let decrypted = decrypt_payload(&manifest, &blob, "master-password").unwrap();
+        assert_eq!(decrypted.profiles.len(), 1);
+        assert_eq!(decrypted.profiles[0].icon.as_deref(), Some("ubuntu"));
+    }
+
+    #[test]
     fn test_decrypt_wrong_password() {
         let payload = test_payload();
         let kdf = test_kdf();

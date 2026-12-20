@@ -725,6 +725,31 @@ mod tests {
     }
 
     #[test]
+    fn test_merge_payloads_keeps_profile_icon() {
+        use tabby_core::profile::Profile;
+
+        let mut local = SyncPayload::new();
+        let mut local_profile =
+            Profile::new_ssh("Box".to_string(), "example.com".to_string());
+        let profile_id = local_profile.id;
+        local_profile.icon = Some("linux".to_string());
+        local.profiles.push(local_profile);
+
+        let mut remote = SyncPayload::new();
+        let mut remote_profile =
+            Profile::new_ssh("Box renamed".to_string(), "example.com".to_string());
+        remote_profile.id = profile_id;
+        remote_profile.icon = Some("debian".to_string());
+        remote.profiles.push(remote_profile);
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert_eq!(report.profiles_updated, 1);
+        assert_eq!(local.profiles.len(), 1);
+        assert_eq!(local.profiles[0].name, "Box renamed");
+        assert_eq!(local.profiles[0].icon.as_deref(), Some("debian"));
+    }
+
+    #[test]
     fn test_merge_payloads_accounts_idempotent() {
         use crate::models::Account;
 

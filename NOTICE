@@ -10,3 +10,4 @@ This project uses the following third-party components:
 - alacritty_terminal (https://github.com/alacritty/alacritty) - Apache-2.0
 - portable-pty (https://github.com/wezterm/wezterm) - MIT
 - russh (https://github.com/wormi4ok/russh) - Apache-2.0
+- Simple Icons (https://simpleicons.org) - CC0 1.0 (operating system icons in assets/icons/os)

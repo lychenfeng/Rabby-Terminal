@@ -18,6 +18,7 @@ mod account_service;
 #[cfg(debug_assertions)]
 mod dev_env;
 mod home;
+mod icons;
 mod notifications;
 mod portable;
 mod session;

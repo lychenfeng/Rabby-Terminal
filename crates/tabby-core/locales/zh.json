@@ -200,20 +200,25 @@
         "private_key": "私钥路径（可选）",
         "password": "密码（可选）",
         "account": "已保存账号（可选，点击选择）",
-        "group": "分组（可选，点击选择）"
+        "group": "分组（可选，点击选择）",
+        "icon": "图标"
       },
       "placeholder": {
         "name": "默认与主机相同",
         "host": "例如 example.com 或 192.168.1.10",
         "user": "默认当前系统用户",
         "password": "留空时会尝试 ~/.ssh 下的默认私钥",
-        "account": "不使用已保存账号"
+        "account": "不使用已保存账号",
+        "icon": "默认（按连接类型）"
       },
       "form_title_edit": "编辑 SSH 连接",
       "form_title_new": "新建 SSH 连接",
       "form_hint": "Tab/↑↓ 切换字段 · Enter 保存 · Esc 取消",
       "save_changes": "保存修改",
-      "save": "保存连接"
+      "save": "保存连接",
+      "icon": {
+        "default": "默认"
+      }
     },
     "group": {
       "ungrouped": "未分组",

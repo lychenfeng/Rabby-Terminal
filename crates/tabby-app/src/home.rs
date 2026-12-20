@@ -1,8 +1,8 @@
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, Bounds, Context, EntityInputHandler, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
-    Styled, UTF16Selection, Window,
+    anchored, deferred, div, point, prelude::*, px, AnchoredPositionMode, AnyElement, App, Bounds,
+    Context, EntityInputHandler, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Render, Rgba,
+    SharedString, StatefulInteractiveElement, Styled, UTF16Selection, Window,
 };
 use std::collections::HashSet;
 use std::ops::Range;
@@ -170,9 +170,10 @@ impl Default for HomeState {
     }
 }
 
-const CONNECTION_FORM_FIELDS: usize = 8;
+const CONNECTION_FORM_FIELDS: usize = 9;
 const CONNECTION_ACCOUNT_FIELD: usize = 6;
 const CONNECTION_GROUP_FIELD: usize = 7;
+const CONNECTION_ICON_FIELD: usize = 8;
 
 /// Form state for creating or editing an SSH connection.
 #[derive(Debug, Clone)]
@@ -185,6 +186,7 @@ struct ConnectionForm {
     password: String,
     account_id: Option<uuid::Uuid>,
     group_id: Option<uuid::Uuid>,
+    icon: Option<String>,
     focused: usize,
     error: Option<String>,
 }
@@ -200,6 +202,7 @@ impl Default for ConnectionForm {
             password: String::new(),
             account_id: None,
             group_id: None,
+            icon: None,
             focused: 0,
             error: None,
         }
@@ -207,6 +210,13 @@ impl Default for ConnectionForm {
 }
 
 impl ConnectionForm {
+    fn is_select_field(index: usize) -> bool {
+        matches!(
+            index,
+            CONNECTION_ACCOUNT_FIELD | CONNECTION_GROUP_FIELD | CONNECTION_ICON_FIELD
+        )
+    }
+
     fn field_label(index: usize) -> &'static str {
         match index {
             0 => t!("home.connection.field.name"),
@@ -216,7 +226,8 @@ impl ConnectionForm {
             4 => t!("home.connection.field.private_key"),
             5 => t!("home.connection.field.password"),
             CONNECTION_ACCOUNT_FIELD => t!("home.connection.field.account"),
-            _ => t!("home.connection.field.group"),
+            CONNECTION_GROUP_FIELD => t!("home.connection.field.group"),
+            _ => t!("home.connection.field.icon"),
         }
     }
 
@@ -229,7 +240,8 @@ impl ConnectionForm {
             4 => "~/.ssh/id_ed25519",
             5 => t!("home.connection.placeholder.password"),
             CONNECTION_ACCOUNT_FIELD => t!("home.connection.placeholder.account"),
-            _ => t!("home.group.ungrouped"),
+            CONNECTION_GROUP_FIELD => t!("home.group.ungrouped"),
+            _ => t!("home.connection.placeholder.icon"),
         }
     }
 
@@ -255,6 +267,24 @@ impl ConnectionForm {
             5 => Some(&mut self.password),
             _ => None,
         }
+    }
+}
+
+/// Render the profile's selected icon, falling back to the connection type glyph.
+fn connection_icon_element(
+    conn: &ConnectionItem,
+    size: f32,
+    large: bool,
+    color: Rgba,
+) -> AnyElement {
+    if let Some(icon) = crate::icons::render(conn.profile.icon.as_deref(), size, color) {
+        return icon;
+    }
+    let glyph = div().text_color(color).child(conn.type_icon());
+    if large {
+        glyph.text_lg().into_any_element()
+    } else {
+        glyph.into_any_element()
     }
 }
 
@@ -421,6 +451,26 @@ impl HomeView {
             None
         } else {
             Some(self.state.groups[next - 1].id)
+        };
+        self.connection_form.error = None;
+        cx.notify();
+    }
+
+    fn cycle_connection_icon(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let icons = crate::icons::OS_ICONS;
+        let total = icons.len() + 1;
+        let current = self
+            .connection_form
+            .icon
+            .as_deref()
+            .and_then(|id| icons.iter().position(|icon| icon.id == id))
+            .map(|position| position + 1)
+            .unwrap_or(0);
+        let next = (current as isize + delta).rem_euclid(total as isize) as usize;
+        self.connection_form.icon = if next == 0 {
+            None
+        } else {
+            Some(icons[next - 1].id.to_string())
         };
         self.connection_form.error = None;
         cx.notify();
@@ -612,6 +662,10 @@ impl HomeView {
             password: ssh.password.clone().unwrap_or_default(),
             account_id: ssh.account_id,
             group_id,
+            icon: profile
+                .icon
+                .clone()
+                .filter(|id| crate::icons::find(id).is_some()),
             focused: 0,
             error: None,
         };
@@ -748,6 +802,7 @@ impl HomeView {
                 match self.connection_form.focused {
                     CONNECTION_ACCOUNT_FIELD => self.cycle_connection_account(delta, cx),
                     CONNECTION_GROUP_FIELD => self.cycle_connection_group(delta, cx),
+                    CONNECTION_ICON_FIELD => self.cycle_connection_icon(delta, cx),
                     _ => {}
                 }
             }
@@ -762,7 +817,7 @@ impl HomeView {
             }
             _ => {
                 let focused = self.connection_form.focused;
-                if focused == CONNECTION_ACCOUNT_FIELD || focused == CONNECTION_GROUP_FIELD {
+                if ConnectionForm::is_select_field(focused) {
                     return;
                 }
                 if keystroke.modifiers.platform || keystroke.modifiers.control {
@@ -843,6 +898,7 @@ impl HomeView {
             self.connection_form.password.clone()
         };
         let account_id = selected_account.as_ref().map(|account| account.id);
+        let icon = self.connection_form.icon.clone();
         let group_id = match self.connection_form.group_id {
             Some(group_id) => {
                 if self.state.groups.iter().any(|group| group.id == group_id) {
@@ -882,6 +938,7 @@ impl HomeView {
                     ssh.account_id = account_id;
                 }
                 item.profile.group_id = group_id;
+                item.profile.icon = icon;
             }
             self.status_message = Some(t!("home.status.connection_updated").to_string());
         } else {
@@ -900,6 +957,7 @@ impl HomeView {
                 ssh.account_id = account_id;
             }
             profile.group_id = group_id;
+            profile.icon = icon;
             self.state.add_profile(profile);
             self.status_message = Some(t!("home.status.connection_saved").to_string());
         }
@@ -981,7 +1039,7 @@ impl HomeView {
             }
             if self.show_connection_form {
                 let focused = self.connection_form.focused;
-                if focused == CONNECTION_ACCOUNT_FIELD || focused == CONNECTION_GROUP_FIELD {
+                if ConnectionForm::is_select_field(focused) {
                     return None;
                 }
                 return match focused {
@@ -1008,7 +1066,7 @@ impl HomeView {
         }
         if main_focused && self.show_connection_form {
             let focused = self.connection_form.focused;
-            if focused == CONNECTION_ACCOUNT_FIELD || focused == CONNECTION_GROUP_FIELD {
+            if ConnectionForm::is_select_field(focused) {
                 return None;
             }
             return self.connection_form.field_value_mut(focused);
@@ -1199,7 +1257,11 @@ impl Focusable for HomeView {
 }
 
 impl Render for HomeView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
         let palette = Palette::current(cx);
         let connections: Vec<(ConnectionItem, usize)> = self
             .state
@@ -1808,12 +1870,7 @@ impl HomeView {
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_color(palette.accent)
-                            .text_lg()
-                            .child(conn.type_icon()),
-                    )
+                    .child(connection_icon_element(conn, 20.0, true, palette.accent))
                     .child(
                         div()
                             .text_color(palette.text)
@@ -1899,7 +1956,7 @@ impl HomeView {
                     this.open_context_menu(index, event.position, cx);
                 }),
             )
-            .child(div().text_color(palette.accent).child(conn.type_icon()))
+            .child(connection_icon_element(conn, 16.0, false, palette.accent))
             .child(
                 div()
                     .text_color(palette.text)
@@ -2025,8 +2082,335 @@ impl HomeView {
                     },
                 )
             }
+            "connection-icon-select" => self.render_icon_picker(state, cx),
             _ => div().into_any_element(),
         }
+    }
+
+    fn render_icon_picker(
+        &self,
+        state: crate::ui::DropdownState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = Palette::current(cx);
+        let selected = self.connection_form.icon.clone();
+        let backdrop = div()
+            .id(SharedString::new(format!("{}-backdrop", state.id)))
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .occlude()
+            .on_click(cx.listener(|this, _: &gpui_kit::ClickEvent, _window, cx| {
+                this.account_dropdown = None;
+                cx.notify();
+            }));
+
+        let mut tiles: Vec<AnyElement> = Vec::new();
+        tiles.push(self.render_icon_tile(
+            None,
+            t!("home.connection.icon.default").to_string(),
+            selected.is_none(),
+            palette,
+            cx,
+        ));
+        for icon in crate::icons::OS_ICONS {
+            tiles.push(self.render_icon_tile(
+                Some(icon.id),
+                icon.label.to_string(),
+                selected.as_deref() == Some(icon.id),
+                palette,
+                cx,
+            ));
+        }
+
+        let menu = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0))
+            .p(px(10.0))
+            .w(px(326.0))
+            .bg(palette.panel)
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(palette.border)
+            .shadow_lg()
+            .occlude()
+            .children(tiles);
+
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .child(backdrop)
+            .child(deferred(
+                anchored()
+                    .position_mode(AnchoredPositionMode::Window)
+                    .position(state.position + point(px(0.0), px(4.0)))
+                    .child(menu),
+            ))
+            .into_any_element()
+    }
+
+    fn render_icon_tile(
+        &self,
+        id: Option<&'static str>,
+        label: String,
+        is_selected: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let color = if is_selected {
+            palette.accent
+        } else {
+            palette.text
+        };
+        let preview = crate::icons::render(id, 22.0, color).unwrap_or_else(|| {
+            div()
+                .text_lg()
+                .text_color(color)
+                .child("🖥")
+                .into_any_element()
+        });
+        div()
+            .id(SharedString::new(format!(
+                "icon-option-{}",
+                id.unwrap_or("default")
+            )))
+            .w(px(72.0))
+            .h(px(62.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(4.0))
+            .rounded(px(5.0))
+            .border_1()
+            .border_color(if is_selected {
+                palette.accent
+            } else {
+                palette.border
+            })
+            .bg(if is_selected {
+                palette.dropdown_selected
+            } else {
+                palette.panel
+            })
+            .cursor_pointer()
+            .hover(|style| style.bg(palette.hover))
+            .child(
+                div()
+                    .h(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(preview),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(if is_selected {
+                        palette.text_strong
+                    } else {
+                        palette.text_secondary
+                    })
+                    .child(label),
+            )
+            .on_click(
+                cx.listener(move |this, _: &gpui_kit::ClickEvent, _window, cx| {
+                    this.connection_form.icon = id.map(str::to_string);
+                    this.connection_form.error = None;
+                    this.account_dropdown = None;
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn render_connection_fields(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut fields: Vec<AnyElement> = Vec::new();
+        fields.push(
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(8.0))
+                .child(self.render_connection_field(CONNECTION_ICON_FIELD, window, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(self.render_connection_field(0, window, cx)),
+                )
+                .into_any_element(),
+        );
+        for idx in 1..CONNECTION_FORM_FIELDS {
+            if idx == CONNECTION_ICON_FIELD {
+                continue;
+            }
+            fields.push(self.render_connection_field(idx, window, cx));
+        }
+        fields
+    }
+
+    fn render_connection_field(
+        &self,
+        idx: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = Palette::current(cx);
+        let form = &self.connection_form;
+        let is_account_field = idx == CONNECTION_ACCOUNT_FIELD;
+        let is_group_field = idx == CONNECTION_GROUP_FIELD;
+        let is_icon_field = idx == CONNECTION_ICON_FIELD;
+        let is_select_field = ConnectionForm::is_select_field(idx);
+        let is_focused = form.focused == idx;
+        let raw: String = if is_account_field {
+            form.account_id
+                .and_then(|id| self.state.accounts.iter().find(|account| account.id == id))
+                .map(|account| format!("{} (@{})", account.name, account.username))
+                .unwrap_or_default()
+        } else if is_group_field {
+            form.group_id
+                .and_then(|id| self.state.groups.iter().find(|group| group.id == id))
+                .map(|group| group.name.clone())
+                .unwrap_or_default()
+        } else if is_icon_field {
+            form.icon
+                .as_deref()
+                .and_then(crate::icons::find)
+                .map(|icon| icon.label.to_string())
+                .unwrap_or_default()
+        } else {
+            form.field_value(idx).to_string()
+        };
+        let is_empty = raw.is_empty();
+        let display = if is_select_field && is_empty {
+            ConnectionForm::field_placeholder(idx).to_string()
+        } else if idx == 5 && !is_empty {
+            "•".repeat(raw.chars().count())
+        } else if is_empty {
+            ConnectionForm::field_placeholder(idx).to_string()
+        } else {
+            raw.clone()
+        };
+        let text_color = if is_empty {
+            palette.text_dim
+        } else {
+            palette.text_strong
+        };
+        let show_caret = is_focused && !is_select_field && self.focus_handle.is_focused(window);
+        let marked = if show_caret && idx != 5 {
+            self.ime_marked_range.clone()
+        } else {
+            None
+        };
+        let input_content = if is_select_field {
+            let value_row = if is_icon_field {
+                let preview = crate::icons::render(form.icon.as_deref(), 18.0, text_color)
+                    .unwrap_or_else(|| {
+                        div()
+                            .text_color(palette.text_dim)
+                            .child("🖥")
+                            .into_any_element()
+                    });
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .gap(px(4.0))
+                    .child(preview)
+            } else {
+                div().flex().flex_row().items_center().child(display)
+            };
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .child(value_row)
+                .child(div().text_color(palette.text_muted).child("▾"))
+        } else {
+            crate::ui::input_text(
+                display,
+                is_empty,
+                show_caret,
+                marked,
+                ("connection-form-caret", idx),
+                palette.text_strong,
+            )
+        };
+        let select_id = if is_account_field {
+            Some("connection-account-select")
+        } else if is_group_field {
+            Some("connection-group-select")
+        } else if is_icon_field {
+            Some("connection-icon-select")
+        } else {
+            None
+        };
+        div()
+            .id(SharedString::new(format!("form-field-{idx}")))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .when(is_icon_field, |el| el.w(px(72.0)))
+            .cursor_pointer()
+            .on_click(
+                cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                    this.connection_form.focused = idx;
+                    window.focus(&this.focus_handle, cx);
+                    if let Some(select_id) = select_id {
+                        let already_open = this
+                            .account_dropdown
+                            .as_ref()
+                            .is_some_and(|dropdown| dropdown.id == select_id);
+                        this.account_dropdown = if already_open {
+                            None
+                        } else {
+                            Some(crate::ui::DropdownState {
+                                id: select_id,
+                                position: event.position(),
+                            })
+                        };
+                    } else {
+                        this.account_dropdown = None;
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_muted)
+                    .child(ConnectionForm::field_label(idx)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .bg(palette.background)
+                    .border_1()
+                    .border_color(if is_focused {
+                        palette.accent
+                    } else {
+                        palette.border
+                    })
+                    .text_sm()
+                    .text_color(text_color)
+                    .child(input_content)
+                    .children(show_caret.then(|| {
+                        crate::ui::ime_input_handler(cx.entity(), self.focus_handle.clone())
+                    })),
+            )
+            .into_any_element()
     }
 
     fn render_connection_form(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2051,6 +2435,7 @@ impl HomeView {
             .items_center()
             .justify_center()
             .bg(palette.backdrop)
+            .occlude()
             .child(
                 div()
                     .w(px(440.0))
@@ -2069,135 +2454,7 @@ impl HomeView {
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(title),
                     )
-                    .children((0..CONNECTION_FORM_FIELDS).map(|idx| {
-                        let is_account_field = idx == CONNECTION_ACCOUNT_FIELD;
-                        let is_group_field = idx == CONNECTION_GROUP_FIELD;
-                        let is_select_field = is_account_field || is_group_field;
-                        let is_focused = form.focused == idx;
-                        let raw: String = if is_account_field {
-                            form.account_id
-                                .and_then(|id| {
-                                    self.state.accounts.iter().find(|account| account.id == id)
-                                })
-                                .map(|account| format!("{} (@{})", account.name, account.username))
-                                .unwrap_or_default()
-                        } else if is_group_field {
-                            form.group_id
-                                .and_then(|id| {
-                                    self.state.groups.iter().find(|group| group.id == id)
-                                })
-                                .map(|group| group.name.clone())
-                                .unwrap_or_default()
-                        } else {
-                            form.field_value(idx).to_string()
-                        };
-                        let is_empty = raw.is_empty();
-                        let display = if is_select_field && is_empty {
-                            ConnectionForm::field_placeholder(idx).to_string()
-                        } else if idx == 5 && !is_empty {
-                            "•".repeat(raw.chars().count())
-                        } else if is_empty {
-                            ConnectionForm::field_placeholder(idx).to_string()
-                        } else {
-                            raw.clone()
-                        };
-                        let text_color = if is_empty {
-                            palette.text_dim
-                        } else {
-                            palette.text_strong
-                        };
-                        let show_caret =
-                            is_focused && !is_select_field && self.focus_handle.is_focused(window);
-                        let marked = if show_caret && idx != 5 {
-                            self.ime_marked_range.clone()
-                        } else {
-                            None
-                        };
-                        let input_content = if is_select_field {
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .w_full()
-                                .child(display)
-                                .child(div().text_color(palette.text_muted).child("▾"))
-                        } else {
-                            crate::ui::input_text(
-                                display,
-                                is_empty,
-                                show_caret,
-                                marked,
-                                ("connection-form-caret", idx),
-                                palette.text_strong,
-                            )
-                        };
-                        let select_id = if is_account_field {
-                            Some("connection-account-select")
-                        } else if is_group_field {
-                            Some("connection-group-select")
-                        } else {
-                            None
-                        };
-                        div()
-                            .id(SharedString::new(format!("form-field-{idx}")))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .cursor_pointer()
-                            .on_click(cx.listener(
-                                move |this, event: &gpui_kit::ClickEvent, window, cx| {
-                                    this.connection_form.focused = idx;
-                                    window.focus(&this.focus_handle, cx);
-                                    if let Some(select_id) = select_id {
-                                        let already_open = this
-                                            .account_dropdown
-                                            .as_ref()
-                                            .is_some_and(|dropdown| dropdown.id == select_id);
-                                        this.account_dropdown = if already_open {
-                                            None
-                                        } else {
-                                            Some(crate::ui::DropdownState {
-                                                id: select_id,
-                                                position: event.position(),
-                                            })
-                                        };
-                                    } else {
-                                        this.account_dropdown = None;
-                                    }
-                                    cx.notify();
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette.text_muted)
-                                    .child(ConnectionForm::field_label(idx)),
-                            )
-                            .child(
-                                div()
-                                    .relative()
-                                    .px(px(8.0))
-                                    .py(px(6.0))
-                                    .rounded(px(4.0))
-                                    .bg(palette.background)
-                                    .border_1()
-                                    .border_color(if is_focused {
-                                        palette.accent
-                                    } else {
-                                        palette.border
-                                    })
-                                    .text_sm()
-                                    .text_color(text_color)
-                                    .child(input_content)
-                                    .children(show_caret.then(|| {
-                                        crate::ui::ime_input_handler(
-                                            cx.entity(),
-                                            self.focus_handle.clone(),
-                                        )
-                                    })),
-                            )
-                    }))
+                    .children(self.render_connection_fields(window, cx))
                     .child(if let Some(error) = &form.error {
                         div()
                             .text_xs()
@@ -2301,6 +2558,7 @@ impl HomeView {
             .items_center()
             .justify_center()
             .bg(palette.backdrop)
+            .occlude()
             .child(
                 div()
                     .w(px(320.0))
@@ -2407,6 +2665,7 @@ impl HomeView {
             .items_center()
             .justify_center()
             .bg(palette.backdrop)
+            .occlude()
             .child(
                 div()
                     .w(px(340.0))
