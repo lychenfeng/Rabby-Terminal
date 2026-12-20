@@ -8,7 +8,9 @@ use tabby_settings::SettingsManager;
 use workspace::WorkspaceView;
 
 mod home;
+mod notifications;
 mod settings;
+mod tray;
 mod workspace;
 
 /// The top-level views the app can display.
