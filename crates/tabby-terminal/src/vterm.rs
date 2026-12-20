@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::ansi_color::{Color256, ColorValue};
 use crate::color::{ColorScheme, Rgb as SchemeRgb};
 use crate::search::{SearchEngine, SearchMatch, SearchOptions};
-use crate::selection::Selection;
+use crate::selection::{Selection, SelectionMode};
 use crate::terminal::TerminalSize;
 
 pub use alacritty_terminal::event::Event as TermEvent;
@@ -415,11 +415,140 @@ impl TerminalCore {
         self.selection = None;
     }
 
+    /// Select the word under a visible grid position (double-click selection).
+    pub fn word_selection_at(&self, col: usize, row: usize) -> Option<Selection> {
+        let term = self.term.lock_unfair();
+        let grid = term.grid();
+        let cols = self.size.cols;
+        if cols == 0 || row >= self.size.rows {
+            return None;
+        }
+
+        let mut cells: Vec<Option<char>> = vec![None; cols];
+        for indexed in grid.display_iter() {
+            if indexed.point.line.0 as usize != row {
+                continue;
+            }
+            let column = indexed.point.column.0 as usize;
+            if column >= cols {
+                continue;
+            }
+            if indexed.cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            cells[column] = Some(indexed.cell.c);
+        }
+
+        let mut col = col.min(cols - 1);
+        if cells[col].is_none() && col > 0 && cells[col - 1].is_some() {
+            col -= 1;
+        }
+        let ch = cells[col]?;
+        if is_word_separator(ch) {
+            return None;
+        }
+
+        let mut start = col;
+        while start > 0 {
+            match cells[start - 1] {
+                Some(c) if !is_word_separator(c) => start -= 1,
+                None if start >= 2
+                    && cells[start - 2].is_some_and(|c| !is_word_separator(c)) =>
+                {
+                    start -= 2;
+                }
+                _ => break,
+            }
+        }
+
+        let mut end = col;
+        while end + 1 < cols {
+            match cells[end + 1] {
+                Some(c) if !is_word_separator(c) => end += 1,
+                None if end + 2 < cols
+                    && cells[end].is_some()
+                    && cells[end + 2].is_some_and(|c| !is_word_separator(c)) =>
+                {
+                    end += 2;
+                }
+                _ => break,
+            }
+        }
+
+        let mut selection = Selection::new(start, row, end, row);
+        selection.mode = SelectionMode::Word;
+        Some(selection)
+    }
+
     /// Get selected text as a string.
     pub fn selected_text(&self) -> Option<String> {
         let selection = self.selection.as_ref()?;
-        let lines = self.visible_lines();
-        Some(selection.get_selected_text(&lines))
+        if !selection.is_active() {
+            return None;
+        }
+        let term = self.term.lock_unfair();
+        let grid = term.grid();
+        let cols = self.size.cols;
+        let rows = self.size.rows;
+        if cols == 0 || rows == 0 {
+            return None;
+        }
+
+        let (start_y, start_x, end_y, end_x) =
+            if (selection.end_y, selection.end_x) < (selection.start_y, selection.start_x) {
+                (selection.end_y, selection.end_x, selection.start_y, selection.start_x)
+            } else {
+                (selection.start_y, selection.start_x, selection.end_y, selection.end_x)
+            };
+
+        let mut cells: Vec<Vec<Option<char>>> = vec![vec![None; cols]; rows];
+        for indexed in grid.display_iter() {
+            let row = indexed.point.line.0 as usize;
+            let col = indexed.point.column.0 as usize;
+            if row < rows
+                && col < cols
+                && !indexed.cell.flags.contains(Flags::WIDE_CHAR_SPACER)
+            {
+                cells[row][col] = Some(indexed.cell.c);
+            }
+        }
+
+        let take = |row: usize, from: usize, to: Option<usize>| -> String {
+            if row >= rows {
+                return String::new();
+            }
+            let from = from.min(cols - 1);
+            let to = to.map(|t| t.min(cols - 1)).unwrap_or(cols - 1);
+            if to < from {
+                return String::new();
+            }
+            let mut out = String::new();
+            for c in cells[row][from..=to].iter().flatten() {
+                out.push(*c);
+            }
+            out.trim_end().to_string()
+        };
+
+        let mut result = String::new();
+        if selection.mode == SelectionMode::Line {
+            let last_row = end_y.min(rows - 1);
+            for row in start_y..=last_row {
+                result.push_str(&take(row, 0, None));
+                result.push('\n');
+            }
+        } else if start_y == end_y {
+            result.push_str(&take(start_y, start_x, Some(end_x)));
+        } else {
+            result.push_str(&take(start_y, start_x, None));
+            result.push('\n');
+            for row in (start_y + 1)..end_y {
+                result.push_str(&take(row, 0, None));
+                result.push('\n');
+            }
+            result.push_str(&take(end_y, 0, Some(end_x)));
+        }
+
+        Some(result)
     }
 
     /// Search the visible content.
@@ -459,6 +588,18 @@ impl TerminalCore {
     pub fn term_handle(&self) -> Arc<FairMutex<Term<ChannelListener>>> {
         self.term.clone()
     }
+}
+
+
+/// Characters that delimit a word for double-click selection.
+fn is_word_separator(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | ',' | ';' | '|'
+                | '\\' | '，' | '。' | '！' | '？' | '；' | '：' | '、' | '（' | '）' | '【'
+                | '】' | '《' | '》' | '“' | '”' | '‘' | '’'
+        )
 }
 
 /// Dimensions helper for `Term::new` / `Term::resize`.
@@ -610,6 +751,34 @@ mod tests {
         let lines = core.visible_lines();
         assert!(lines.len() >= 3);
         assert!(lines[0].contains("abc"));
+    }
+
+    #[test]
+    fn test_word_selection() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"echo /usr/local/bin/file.txt done");
+        let selection = core.word_selection_at(8, 0).expect("word selection");
+        core.set_selection(Some(selection));
+        assert_eq!(
+            core.selected_text().as_deref(),
+            Some("/usr/local/bin/file.txt")
+        );
+    }
+
+    #[test]
+    fn test_word_selection_unicode() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input("测试中文词语 abc".as_bytes());
+        let selection = core.word_selection_at(4, 0).expect("word selection");
+        core.set_selection(Some(selection));
+        assert_eq!(core.selected_text().as_deref(), Some("测试中文词语"));
+    }
+
+    #[test]
+    fn test_word_selection_on_whitespace() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"abc def");
+        assert!(core.word_selection_at(3, 0).is_none());
     }
 
     #[test]

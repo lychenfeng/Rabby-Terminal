@@ -105,56 +105,61 @@ impl Selection {
             return String::new();
         }
 
+        let (start_y, start_x, end_y, end_x) = if self.end_y < self.start_y
+            || (self.end_y == self.start_y && self.end_x < self.start_x)
+        {
+            (self.end_y, self.end_x, self.start_y, self.start_x)
+        } else {
+            (self.start_y, self.start_x, self.end_y, self.end_x)
+        };
+
         let mut result = String::new();
 
         match self.mode {
             SelectionMode::Line => {
-                // Select entire lines
-                let start = self.start_y.min(grid_lines.len().saturating_sub(1));
-                let end = self.end_y.min(grid_lines.len().saturating_sub(1));
+                let start = start_y.min(grid_lines.len() - 1);
+                let end = end_y.min(grid_lines.len() - 1);
 
-                for y in start..=end {
-                    if let Some(line) = grid_lines.get(y) {
-                        result.push_str(line);
-                        result.push('\n');
-                    }
+                for line in grid_lines.iter().take(end + 1).skip(start) {
+                    result.push_str(line.trim_end());
+                    result.push('\n');
                 }
             }
             _ => {
-                // Normal or word selection
-                if self.start_y == self.end_y {
-                    // Single line
-                    if let Some(line) = grid_lines.get(self.start_y) {
-                        let start = self.start_x.min(line.len());
-                        let end = (self.end_x + 1).min(line.len());
-                        if start < end {
-                            result.push_str(&line[start..end]);
-                        }
+                if start_y == end_y {
+                    if let Some(line) = grid_lines.get(start_y) {
+                        result.push_str(take_chars(line, start_x, Some(end_x)).trim_end());
                     }
                 } else {
-                    // Multi-line
-                    if let Some(first_line) = grid_lines.get(self.start_y) {
-                        let start = self.start_x.min(first_line.len());
-                        result.push_str(&first_line[start..]);
+                    if let Some(first_line) = grid_lines.get(start_y) {
+                        result.push_str(take_chars(first_line, start_x, None).trim_end());
                         result.push('\n');
                     }
 
-                    for y in (self.start_y + 1)..self.end_y {
-                        if let Some(line) = grid_lines.get(y) {
-                            result.push_str(line);
-                            result.push('\n');
-                        }
+                    for line in grid_lines.iter().take(end_y).skip(start_y + 1) {
+                        result.push_str(line.trim_end());
+                        result.push('\n');
                     }
 
-                    if let Some(last_line) = grid_lines.get(self.end_y) {
-                        let end = (self.end_x + 1).min(last_line.len());
-                        result.push_str(&last_line[..end]);
+                    if let Some(last_line) = grid_lines.get(end_y) {
+                        result.push_str(take_chars(last_line, 0, Some(end_x)).trim_end());
                     }
                 }
             }
         }
 
         result
+    }
+}
+
+/// Take cells `[start, end_inclusive]` from a line by character index.
+fn take_chars(line: &str, start: usize, end_inclusive: Option<usize>) -> String {
+    let start = start.min(line.chars().count());
+    let chars = line.chars().skip(start);
+    match end_inclusive {
+        Some(end) if end < start => String::new(),
+        Some(end) => chars.take(end - start + 1).collect(),
+        None => chars.collect(),
     }
 }
 
@@ -240,5 +245,26 @@ mod tests {
         let selection = Selection::new_line(1);
         let text = selection.get_selected_text(&lines);
         assert_eq!(text, "Line 2\n");
+    }
+
+    #[test]
+    fn test_get_selected_text_wide_chars() {
+        let lines = vec!["中文字符abc".to_string()];
+        let selection = Selection::new(0, 0, 4, 0);
+        assert_eq!(selection.get_selected_text(&lines), "中文字符a");
+    }
+
+    #[test]
+    fn test_get_selected_text_multiline_unicode() {
+        let lines = vec!["第一行".to_string(), "second".to_string()];
+        let selection = Selection::new(1, 0, 2, 1);
+        assert_eq!(selection.get_selected_text(&lines), "一行\nsec");
+    }
+
+    #[test]
+    fn test_get_selected_text_reverse_selection() {
+        let lines = vec!["Hello World".to_string()];
+        let selection = Selection::new(4, 0, 0, 0);
+        assert_eq!(selection.get_selected_text(&lines), "Hello");
     }
 }

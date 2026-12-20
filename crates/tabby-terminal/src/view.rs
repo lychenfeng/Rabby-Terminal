@@ -61,10 +61,14 @@ pub struct TerminalView {
     /// Cached cell metrics (width/height in pixels).
     cell_width: Pixels,
     cell_height: Pixels,
+    /// Top-left corner of the terminal canvas in window coordinates.
+    view_origin: Point<Pixels>,
     /// Selection state (in grid coordinates).
     selection_start: Option<(usize, usize)>,
     selection_end: Option<(usize, usize)>,
     is_selecting: bool,
+    /// Whether the pointer moved after mouse-down (distinguishes drag from click).
+    selection_dragged: bool,
     /// Last render snapshot (for hit testing).
     last_snapshot: Option<RenderSnapshot>,
     /// Whether the view has been measured.
@@ -93,9 +97,11 @@ impl TerminalView {
             focus_handle: cx.focus_handle(),
             cell_width: px(8.4),
             cell_height: px(16.8),
+            view_origin: Point::default(),
             selection_start: None,
             selection_end: None,
             is_selecting: false,
+            selection_dragged: false,
             last_snapshot: None,
             measured: false,
             input_writer: None,
@@ -180,9 +186,12 @@ impl TerminalView {
         }
     }
 
+    /// Convert a window-space pointer position into a grid cell.
     fn grid_position(&self, position: Point<Pixels>) -> Option<(usize, usize)> {
-        let x = (position.x.as_f32() - self.config.padding) / self.cell_width.as_f32();
-        let y = (position.y.as_f32() - self.config.padding) / self.cell_height.as_f32();
+        let x = (position.x.as_f32() - self.view_origin.x.as_f32() - self.config.padding)
+            / self.cell_width.as_f32();
+        let y = (position.y.as_f32() - self.view_origin.y.as_f32() - self.config.padding)
+            / self.cell_height.as_f32();
         if x < 0.0 || y < 0.0 {
             return None;
         }
@@ -196,9 +205,25 @@ impl TerminalView {
         }
     }
 
+    fn grid_position_clamped(&self, position: Point<Pixels>) -> Option<(usize, usize)> {
+        let size = self.core.size();
+        if size.cols == 0 || size.rows == 0 {
+            return None;
+        }
+        let x = (position.x.as_f32() - self.view_origin.x.as_f32() - self.config.padding)
+            / self.cell_width.as_f32();
+        let y = (position.y.as_f32() - self.view_origin.y.as_f32() - self.config.padding)
+            / self.cell_height.as_f32();
+        let col = x.floor().clamp(0.0, (size.cols - 1) as f32) as usize;
+        let row = y.floor().clamp(0.0, (size.rows - 1) as f32) as usize;
+        Some((col, row))
+    }
+
     fn copy_selection(&mut self, cx: &mut App) {
         if let Some(text) = self.core.selected_text() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            if !text.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
         }
     }
 
@@ -236,15 +261,28 @@ impl TerminalView {
     }
 
     fn handle_mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        if let Some(pos) = self.grid_position(event.position) {
-            if event.button == MouseButton::Left {
+        let is_secondary = event.button == MouseButton::Right
+            || (cfg!(target_os = "macos")
+                && event.button == MouseButton::Left
+                && event.modifiers.control);
+        // Right click (and macOS Ctrl+click) or middle click: paste.
+        if is_secondary || event.button == MouseButton::Middle {
+            self.paste_from_clipboard(cx);
+            cx.notify();
+            return;
+        }
+        if event.button == MouseButton::Left {
+            if let Some(pos) = self.grid_position(event.position) {
+                if event.click_count == 2 {
+                    self.select_word_at(pos, cx);
+                    cx.notify();
+                    return;
+                }
                 self.selection_start = Some(pos);
                 self.selection_end = Some(pos);
+                self.selection_dragged = false;
                 self.is_selecting = true;
                 self.update_selection(cx);
-            } else if event.button == MouseButton::Middle {
-                // Middle click: paste
-                self.paste_from_clipboard(cx);
             }
         }
         cx.notify();
@@ -252,9 +290,12 @@ impl TerminalView {
 
     fn handle_mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if self.is_selecting {
-            if let Some(pos) = self.grid_position(event.position) {
-                self.selection_end = Some(pos);
-                self.update_selection(cx);
+            if let Some(pos) = self.grid_position_clamped(event.position) {
+                if self.selection_end != Some(pos) {
+                    self.selection_end = Some(pos);
+                    self.selection_dragged = true;
+                    self.update_selection(cx);
+                }
             }
         }
     }
@@ -262,8 +303,14 @@ impl TerminalView {
     fn handle_mouse_up(&mut self, _event: &MouseUpEvent, cx: &mut Context<Self>) {
         if self.is_selecting {
             self.is_selecting = false;
-            // Auto-copy on selection end (copy-on-select).
-            self.copy_selection(cx);
+            if self.selection_dragged {
+                // Auto-copy on selection end (copy-on-select).
+                self.copy_selection(cx);
+            } else {
+                self.selection_start = None;
+                self.selection_end = None;
+                self.core.clear_selection();
+            }
         }
         cx.notify();
     }
@@ -275,13 +322,34 @@ impl TerminalView {
         };
         if delta != 0 {
             self.core.scroll_delta(-delta);
+            if !self.is_selecting && self.core.selection().is_some() {
+                self.selection_start = None;
+                self.selection_end = None;
+                self.core.clear_selection();
+            }
             cx.notify();
         }
     }
 
+    fn select_word_at(&mut self, pos: (usize, usize), cx: &mut Context<Self>) {
+        self.is_selecting = false;
+        self.selection_dragged = false;
+        if let Some(selection) = self.core.word_selection_at(pos.0, pos.1) {
+            self.selection_start = Some((selection.start_x, selection.start_y));
+            self.selection_end = Some((selection.end_x, selection.end_y));
+            self.core.set_selection(Some(selection));
+            self.copy_selection(cx);
+        } else {
+            self.selection_start = None;
+            self.selection_end = None;
+            self.core.clear_selection();
+        }
+        cx.notify();
+    }
+
     fn update_selection(&mut self, cx: &mut Context<Self>) {
         if let (Some(start), Some(end)) = (self.selection_start, self.selection_end) {
-            let selection = if start.0 <= end.0 {
+            let selection = if (start.1, start.0) <= (end.1, end.0) {
                 Selection::new(start.0, start.1, end.0, end.1)
             } else {
                 Selection::new(end.0, end.1, start.0, start.1)
@@ -327,6 +395,9 @@ impl Render for TerminalView {
             .on_mouse_down(MouseButton::Middle, cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 this.handle_mouse_down(event, cx);
             }))
+            .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.handle_mouse_down(event, cx);
+            }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 this.handle_mouse_move(event, cx);
             }))
@@ -366,6 +437,7 @@ impl Render for TerminalView {
                         entity.update(cx, |this, cx| {
                             this.cell_width = cell_width;
                             this.cell_height = cell_height;
+                            this.view_origin = bounds.origin;
                             if cols > 0 && rows > 0 {
                                 let current = this.core.size();
                                 if current.cols != cols || current.rows != rows {
@@ -379,10 +451,14 @@ impl Render for TerminalView {
                         });
 
                         // Take a snapshot for painting.
-                        let snapshot = entity.read(cx).core.snapshot();
+                        let (snapshot, selection) = {
+                            let view = entity.read(cx);
+                            (view.core.snapshot(), view.core.selection().cloned())
+                        };
                         (
                             bounds,
                             snapshot,
+                            selection,
                             cell_width,
                             cell_height,
                             config.clone(),
@@ -390,7 +466,7 @@ impl Render for TerminalView {
                         )
                     },
                     move |_bounds,
-                          (bounds, snapshot, cell_width, cell_height, config, cursor_visible),
+                          (bounds, snapshot, selection, cell_width, cell_height, config, cursor_visible),
                           window,
                           cx| {
                         let cursor_shape = config.cursor_shape;
@@ -418,11 +494,9 @@ impl Render for TerminalView {
                                 let cell_bounds = Bounds::new(point(x, y), size(cell_width, cell_height));
 
                                 // Selection highlight.
-                                let is_selected = is_cell_selected(
-                                    &snapshot,
-                                    col_idx,
-                                    row_idx,
-                                );
+                                let is_selected = selection
+                                    .as_ref()
+                                    .is_some_and(|sel| sel.contains(col_idx, row_idx));
 
                                 // Background.
                                 let cell_bg = if is_selected {
@@ -518,14 +592,6 @@ impl Render for TerminalView {
                 .size_full(),
             )
     }
-}
-
-fn is_cell_selected(snapshot: &RenderSnapshot, col: usize, row: usize) -> bool {
-    // Selection is stored in the core; we approximate by checking if the
-    // selection spans this cell. For now, return false (selection rendering
-    // is handled via the core's selection state in a future iteration).
-    let _ = (snapshot, col, row);
-    false
 }
 
 fn scheme_rgb_to_hsla(rgb: SchemeRgb) -> Hsla {
