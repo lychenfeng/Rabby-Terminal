@@ -10,7 +10,7 @@ struct TabbyApp {
 }
 
 impl TabbyApp {
-    fn new(cx: &mut App) -> Self {
+    fn new() -> Self {
         let config_path = config::get_config_path();
         let config = config::load_config(&config_path).unwrap_or_default();
         Self {
@@ -33,10 +33,8 @@ impl TabbyApp {
     }
 }
 
-impl Entity for TabbyApp {}
-
 impl Render for TabbyApp {
-    fn render(&mut self, _cx: &mut crate::TabbyContext) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
@@ -44,7 +42,7 @@ impl Render for TabbyApp {
             .child(
                 div()
                     .h_8()
-                    .bg(gpui::rgb(0x1e1e1e))
+                    .bg(rgb(0x1e1e1e))
                     .flex()
                     .items_center()
                     .px_2()
@@ -75,11 +73,11 @@ impl Render for TabbyApp {
 fn main() {
     tracing_subscriber::fmt::init();
 
-    let app = Application::new().with_assets(AssetSource:: Bundled(&["../assets"]));
+    let app = gpui_platform::application();
 
     app.run(|cx| {
         cx.add_window(|window, cx| {
-            let tabby = cx.new(|_| TabbyApp::new(cx));
+            let tabby = cx.new(|_| TabbyApp::new());
             window.set_root(tabby.clone());
         });
     });

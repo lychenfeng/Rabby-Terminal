@@ -6,9 +6,8 @@ members = [
     "crates/tabby-local",
     "crates/tabby-ssh",
     "crates/tabby-settings",
+    # "crates/tabby-app",  # 暂时禁用 - 需要完整 Xcode 安装以编译 Metal shaders
 ]
-# Exclude tabby-app until GPUI dependency is resolved
-# "crates/tabby-app",
 
 [workspace.package]
 version = "0.1.0"
@@ -16,8 +15,9 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-# UI & Rendering - temporarily disabled due to network issues
-# gpui = { git = "https://github.com/zed-industries/zed", branch = "main" }
+# UI & Rendering - using local GPUI clone
+gpui = { path = "/tmp/gpui/crates/gpui" }
+gpui_macros = { path = "/tmp/gpui/crates/gpui_macros" }
 
 # Terminal
 alacritty_terminal = "0.26"

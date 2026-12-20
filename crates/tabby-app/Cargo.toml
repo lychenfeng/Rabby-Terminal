@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 tabby-core = { path = "../tabby-core" }
 gpui = { workspace = true }
+gpui_platform = { path = "/tmp/gpui/crates/gpui_platform" }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
