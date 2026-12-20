@@ -50,7 +50,7 @@
 - [x] T-C02 分层配置（平台默认 + 用户覆盖）（FR-CF01）
 - [x] T-C03 设置界面（FR-CF02）— **settings.rs（GPUI 分区设置视图，首页「⚙ 设置」入口 + settings.yaml 持久化）**；外观（主题/标签页位置/显示标签栏）与终端（字体/字号/行间距/回滚/光标/配色）设置均已生效
 - [x] T-C04 快捷键系统 + 命令体系（FR-K01/K03）
-- [x] T-C05 主题/明暗配色（FR-TM01/TM03）— **深色 / 浅色 / 高对比度 UI 调色板（app/theme.rs），切换即时刷新全部界面**
+- [x] T-C05 主题/明暗配色（FR-TM01/TM03）— **深色 / 浅色 / 高对比度映射到 gpui-kit `Theme`（app/theme.rs），组件与界面统一读取 `cx.theme()` token**
 - [x] T-C06 安全存储 vault + OS 钥匙串 + 日志脱敏（FR-SEC01/03/04）— **vault.rs（Argon2id+XChaCha20-Poly1305+zeroize）**
 - [x] T-C07 账号列表与管理 — **tabby-core/account.rs + account_service.rs AccountVault + settings.rs「账号」分区**：新建/编辑/删除账号，密码 / 私钥认证；账号与密码整体使用主密码加密保存在本地 `accounts.vault`（Argon2id + XChaCha20-Poly1305），支持解锁/锁定
 

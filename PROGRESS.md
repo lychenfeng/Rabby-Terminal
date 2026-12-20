@@ -42,9 +42,9 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 
 - `vault.rs` Vault：Argon2id KDF + XChaCha20-Poly1305 AEAD + blake3 校验 + zeroize（T-C06）
 - `settings.rs` SettingsView：外观/终端/SSH/通用分区设置；首页「⚙ 设置」入口 + 「← 返回首页」；设置持久化到 `settings.yaml`
-- 外观设置生效（`theme.rs` Palette + GPUI Global）：
-  - 主题：深色 / 浅色 / 高对比度，切换后全局调色板刷新，覆盖首页、设置页、SFTP、标签栏与下拉菜单
-  - 标签页位置：顶部 / 底部 / 左侧 / 右侧，支持竖向标签栏；「显示标签栏」开关实际控制标签栏显隐
+- 外观设置生效（`theme.rs` 映射到 gpui-kit `Theme`）：
+  - 主题：深色 / 浅色 / 高对比度（深色 + 语义颜色覆写），通过 `Theme::change` / `Theme::update` 切换，组件与自定义布局统一读取 `cx.theme()` token
+  - 标签页位置：顶部 / 底部 / 左侧 / 右侧；水平位置使用 gpui-kit `TabBar`/`Tab`，竖向位置使用 `Sidebar`；「显示标签栏」开关实际控制标签栏显隐
 - 终端设置全部实时应用到已打开与新建的标签页：字体、字号、回滚行数、光标形状、光标闪烁、配色方案
   - 新增「行间距」配置项 `terminal.line_height`（1.0×–2.5×，步长 0.1，默认 1.4；旧配置缺省自动补默认值）
   - 通用字体项 `Monospace` 会按平台映射为 Menlo / Consolas / DejaVu Sans Mono，避免字体缺失告警
@@ -79,6 +79,11 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
   - 设置页「同步」分区：WebDAV / S3 兼容 / 本地目录配置，测试连接、立即同步、从远端还原；后端凭据存钥匙串，主密码仅内存；首页状态栏同步状态联动（T-F18）
   - 账号同步：SyncPayload 新增 accounts + 账号密钥 SecretRecord（随包 AEAD 加密）；合并/还原幂等，还原后写回本地加密账号保险箱（新设备自动以主密码初始化）（T-F19）
   - SSH 连接表单可选择已保存账号（点击或 ←/→ 切换），连接时从钥匙串解析用户名/密码或私钥及口令（T-F19）
+- **UI 组件化迁移**：全部界面改用 `gpui-kit` 组件库（`Button`、`Input`/`InputState`、`Select`/`SelectState`、`Switch`、`Dialog`/`AlertDialog`、`PopupMenu`/`ContextMenu`、`TabBar`、`Sidebar`、`StatusBar`、`Empty`、`Alert`、`GroupBox`、`Label`、图标 `AllAssets`）：
+  - 删除自绘输入框/光标/IME/下拉菜单实现（移除 `ui.rs`），由 `InputState`/`SelectState` 接管文本编辑、IME 与键盘交互
+  - 新建连接、新建/重命名分组、移动到分组、账号表单、SFTP 新建目录/重命名/删除确认均改由窗口 `Root` 托管的对话框
+  - 首页连接卡片/行右键菜单改用 `ContextMenuExt`；同步状态与 SFTP 状态栏改用 `StatusBar`
+  - `main.rs` 使用 `gpui_kit::open_window` 与 `gpui_kit::assets::AllAssets`；新增 `--features driver` 用于真实窗口驱动与截图验证
 - `home.rs` HomeView/HomeState：
   - 默认启动落地页，作为标签栏固定「⌂ 首页」标签，与终端标签共存
   - 首次启动自动导入 `~/.ssh/config`；支持手动导入

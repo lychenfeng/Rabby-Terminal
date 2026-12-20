@@ -1,7 +1,7 @@
+use gpui_kit::application;
 use gpui_kit::{
     prelude::*, px, App, Bounds, Context, Entity, Subscription, Window, WindowBounds, WindowOptions,
 };
-use gpui_kit::application;
 use std::path::PathBuf;
 use tabby_core::config::{self, AppConfig};
 use tabby_core::i18n;
@@ -15,6 +15,7 @@ use settings::{SettingsEvent, SettingsSyncRequest, SettingsView};
 use sync_service::{SyncAction, SyncCredentials};
 
 mod account_service;
+mod choice;
 #[cfg(debug_assertions)]
 mod dev_env;
 mod home;
@@ -28,7 +29,6 @@ mod sftp_view;
 mod sync_service;
 mod theme;
 mod tray;
-mod ui;
 mod updater;
 mod url_handler;
 mod workspace;
@@ -49,7 +49,7 @@ struct TabbyApp {
 }
 
 impl TabbyApp {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let config_path = portable::config_path();
         let first_run = !config_path.exists();
         let mut config = config::load_config(&config_path).unwrap_or_default();
@@ -68,12 +68,12 @@ impl TabbyApp {
 
         let initial_profiles = config.profiles.clone();
         let initial_groups = config.groups.clone();
-        let home = cx.new(move |cx| {
-            let mut view = HomeView::new(cx);
-            for group in initial_groups {
+        let home = cx.new(|cx| {
+            let mut view = HomeView::new(window, cx);
+            for group in initial_groups.clone() {
                 view.state_mut().add_group(group);
             }
-            for profile in initial_profiles {
+            for profile in initial_profiles.clone() {
                 view.state_mut().add_profile(profile);
             }
             view
@@ -85,10 +85,8 @@ impl TabbyApp {
             SettingsManager::new()
         });
         i18n::set_language(&settings_manager.settings().general.language);
-        cx.set_global(theme::Palette::from_theme_name(
-            &settings_manager.settings().appearance.theme,
-        ));
-        let settings_view = cx.new(|cx| SettingsView::new(settings_manager, cx));
+        theme::apply(cx, &settings_manager.settings().appearance.theme);
+        let settings_view = cx.new(|cx| SettingsView::new(window, settings_manager, cx));
 
         let initial_sync_enabled = settings_view.read(cx).settings().sync.enabled;
         home.update(cx, |home, cx| {
@@ -205,7 +203,7 @@ impl TabbyApp {
                         .language
                         .clone();
                     i18n::set_language(&language);
-                    cx.set_global(theme::Palette::from_theme_name(&theme_name));
+                    theme::apply(cx, &theme_name);
                     this.workspace.update(cx, |workspace, cx| {
                         workspace.apply_settings(cx);
                     });
@@ -535,18 +533,19 @@ fn main() {
     #[cfg(debug_assertions)]
     dev_env::load();
 
-    let app = application().with_assets(gpui_kit::assets::Assets);
+    let app = application().with_assets(gpui_kit::assets::AllAssets);
 
     app.run(|cx: &mut App| {
         gpui_kit::init(cx);
 
         let bounds = Bounds::centered(None, gpui_kit::size(px(1000.0), px(680.0)), cx);
-        cx.open_window(
+        gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_window, cx| cx.new(|cx| TabbyApp::new(cx)),
+            cx,
+            |window, cx| cx.new(|cx| TabbyApp::new(window, cx)),
         )
         .detach_and_log_err(cx);
 

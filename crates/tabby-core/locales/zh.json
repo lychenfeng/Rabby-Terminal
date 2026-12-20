@@ -92,7 +92,7 @@
       "empty": "还没有保存的账号。点击「＋ 新建账号」添加，之后可在新建 SSH 连接时选择。",
       "form_title_edit": "编辑账号",
       "form_title_new": "新建账号",
-      "form_hint": "Tab/↑↓ 切换字段 · ←/→ 切换认证方式 · Enter 保存 · Esc 取消",
+      "form_hint": "Enter 保存 · Esc 取消",
       "note_unlocked": "账号与密码使用主密码加密保存在本地保险箱，并随同步包加密后通过 WebDAV / S3 同步；可在新建/编辑 SSH 连接时选择。",
       "new_button": "＋ 新建账号",
       "lock_button": "锁定保险箱"
@@ -137,6 +137,7 @@
       "title": "同步（WebDAV / S3）",
       "hint": "配置在本地加密后上传，远端只保存密文；同一时刻使用选中的后端。",
       "backend": {
+        "label": "同步后端",
         "s3": "S3 兼容",
         "local": "本地目录"
       },
@@ -213,7 +214,7 @@
       },
       "form_title_edit": "编辑 SSH 连接",
       "form_title_new": "新建 SSH 连接",
-      "form_hint": "Tab/↑↓ 切换字段 · Enter 保存 · Esc 取消",
+      "form_hint": "Enter 保存 · Esc 取消",
       "save_changes": "保存修改",
       "save": "保存连接",
       "icon": {

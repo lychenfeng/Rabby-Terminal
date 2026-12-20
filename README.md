@@ -71,7 +71,28 @@ cargo run -p tabby-app
 ```
 
 UI 依赖通过 [GPUI Kit](https://gitlab.chenfengly.com/opensource/gpui-kit)（`gpui-kit` crate，固定提自自建 GitLab 镜像）
-引入，它统一再导出 GPUI、组件库 `gpui::component` 与图标资源。
+引入，它统一再导出 GPUI、组件库 `gpui_kit::component` 与图标资源。
+
+### UI 组件与主题
+
+- 所有交互控件（按钮、输入框、下拉选择、开关、对话框、右键菜单、标签栏、侧边栏、状态栏等）统一使用
+  `gpui_kit::component` 组件，不在应用代码里直接用 GPUI 原语手写控件。
+- 终端网格用 GPUI `canvas` 自绘（无对应组件），其余界面元素均由 GPUI Kit 组件组成。
+- 主题使用 GPUI Kit 的语义化 token（`cx.theme()`），`appearance.theme` 的深色 / 浅色 / 高对比度
+  在 `theme.rs` 中映射到 `gpui_kit::component::Theme`（高对比度在深色主题上覆写语义颜色）。
+- 图标使用 `gpui_kit::assets::IconName`，并以 `gpui_kit::assets::AllAssets` 注册完整图标目录。
+- 弹层（新建/编辑连接、分组、账号、SFTP 对话框、删除确认）通过 `WindowExt::open_dialog` /
+  `open_alert_dialog` 由窗口 `Root` 托管。
+
+### 调试与 UI 驱动
+
+`tabby-app` 提供可选 `driver` feature，可在不移动系统指针的情况下驱动真实窗口并截图：
+
+```bash
+printf 'click label:"⚙ Settings"\nscreenshot /tmp/settings.png\n' | \
+  GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1100x740 \
+  cargo run -p tabby-app --features driver
+```
 
 ## CI / Releases
 
@@ -89,7 +110,7 @@ cargo clippy            # Lint
 
 ## Technology Stack
 
-- **UI**: [GPUI Kit](https://gitlab.chenfengly.com/opensource/gpui-kit)（基于 [GPUI](https://github.com/zed-industries/zed)，GPU 加速）
+- **UI**: [GPUI Kit](https://gitlab.chenfengly.com/opensource/gpui-kit) 组件库（基于 [GPUI](https://github.com/zed-industries/zed)，GPU 加速）
 - **Terminal**: [alacritty_terminal](https://github.com/alacritty/alacritty)
 - **PTY**: [portable-pty](https://github.com/wezterm/wezterm)
 - **SSH**: [russh](https://github.com/wormi4ok/russh)

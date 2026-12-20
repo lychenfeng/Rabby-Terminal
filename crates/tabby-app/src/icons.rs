@@ -4,7 +4,7 @@
 //! painted with the theme color through GPUI's SVG alpha mask.
 
 use gpui_kit::component::Icon;
-use gpui_kit::{px, AnyElement, IntoElement, Rgba, Styled};
+use gpui_kit::{px, AnyElement, Hsla, IntoElement, Styled};
 
 /// A selectable built-in icon with its stable persistence id.
 pub struct IconDef {
@@ -48,7 +48,7 @@ pub fn find(id: &str) -> Option<&'static IconDef> {
 }
 
 /// Render a built-in icon, or `None` when `id` is absent or unknown.
-pub fn render(id: Option<&str>, size: f32, color: Rgba) -> Option<AnyElement> {
+pub fn render(id: Option<&str>, size: f32, color: Hsla) -> Option<AnyElement> {
     let icon = find(id?)?;
     Some(
         Icon::default()
@@ -80,7 +80,8 @@ mod tests {
         for icon in OS_ICONS {
             assert!(icon.svg.starts_with(b"<svg"), "{} is not an SVG", icon.id);
         }
-        assert!(render(None, 16.0, gpui_kit::rgb(0xffffff)).is_none());
-        assert!(render(Some("missing"), 16.0, gpui_kit::rgb(0xffffff)).is_none());
+        let white = Hsla::from(gpui_kit::rgb(0xffffff));
+        assert!(render(None, 16.0, white).is_none());
+        assert!(render(Some("missing"), 16.0, white).is_none());
     }
 }

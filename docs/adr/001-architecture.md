@@ -22,7 +22,7 @@ We need to define the architecture and key design decisions.
   - `tabby-settings`: Settings UI
 
 ### Technology Choices
-- **UI**: GPUI (GPU-accelerated, from Zed)
+- **UI**: GPUI Kit components (`gpui-kit`, re-exporting GPU-accelerated GPUI); terminal grid self-painted with GPUI `canvas`
 - **Terminal**: alacritty_terminal (VT state machine)
 - **PTY**: portable-pty (cross-platform PTY)
 - **SSH**: russh (pure Rust SSH)

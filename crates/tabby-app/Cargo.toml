@@ -30,3 +30,6 @@ self_update = "1.4.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[features]
+driver = ["gpui-kit/driver"]

@@ -92,7 +92,7 @@
       "empty": "No saved accounts yet. Click \"+ New account\" to add one, then select it when creating an SSH connection.",
       "form_title_edit": "Edit account",
       "form_title_new": "New account",
-      "form_hint": "Tab/↑↓ Switch field · ←/→ Switch auth type · Enter Save · Esc Cancel",
+      "form_hint": "Enter Save · Esc Cancel",
       "note_unlocked": "Account credentials are encrypted with the master password in the local vault and synced inside the encrypted sync package via WebDAV / S3. Select them when creating/editing an SSH connection.",
       "new_button": "+ New account",
       "lock_button": "Lock vault"
@@ -137,6 +137,7 @@
       "title": "Sync (WebDAV / S3)",
       "hint": "Configuration is encrypted locally before upload; the remote only stores ciphertext. One backend is active at a time.",
       "backend": {
+        "label": "Backend",
         "s3": "S3-compatible",
         "local": "Local directory"
       },
@@ -213,7 +214,7 @@
       },
       "form_title_edit": "Edit SSH connection",
       "form_title_new": "New SSH connection",
-      "form_hint": "Tab/↑↓ Switch field · Enter Save · Esc Cancel",
+      "form_hint": "Enter Save · Esc Cancel",
       "save_changes": "Save changes",
       "save": "Save connection",
       "icon": {
