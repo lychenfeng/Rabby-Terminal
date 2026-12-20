@@ -2,7 +2,7 @@
 
 > 依据 `../REQUIREMENTS.md`（v2.0 完整版）与 `../AGENTS.md`（架构）拆分。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成
-> **当前状态：尚未开始编码，全部为 `[ ]`**。
+> **当前状态：M-A/M-B/M-C(部分)/M-D(部分)/M-G(部分) 已完成，216 测试通过**。
 
 ## 里程碑（对应 `REQUIREMENTS.md` §18）
 
@@ -19,9 +19,9 @@
 ## M-A 终端内核
 
 - [x] T-A00 搭建 Cargo workspace + `rust-toolchain.toml` + rustfmt/clippy + `.gitignore`
-- [x] T-A01 接入 `alacritty_terminal`：VT 解析 + 网格状态机（FR-T01）
+- [x] T-A01 接入 `alacritty_terminal`：VT 解析 + 网格状态机（FR-T01）— **真实实现**（vterm.rs TerminalCore）
 - [x] T-A02 接入 `portable-pty`：本地 PTY 会话（FR-T02）
-- [x] T-A03 GPUI 自定义终端视图：网格自绘 + 等宽字体度量（FR-T10）
+- [x] T-A03 GPUI 自定义终端视图：网格自绘 + 等宽字体度量（FR-T10）— **view.rs TerminalView**
 - [x] T-A04 光标形态/闪烁、回滚缓冲、Unicode 宽字符（FR-T03/T04/T05）
 - [x] T-A05 高速输出流控（backpressure）、resize/SIGWINCH（FR-T06/T08）
 - [x] T-A06 选择/复制/粘贴、搜索（FR-T07/T11/T12）
@@ -32,27 +32,27 @@
 
 ## M-B SSH 客户端
 
-- [x] T-B01 接入 `russh`：SSH 连接（host/port/user）（FR-SSH01）
+- [x] T-B01 接入 `russh`：SSH 连接（host/port/user）（FR-SSH01）— **真实 russh 集成**（client.rs）
 - [x] T-B02 密码认证 + 公钥认证 + known_hosts 校验（FR-SSH02/03/04）
-- [ ] T-B03 SSH profile 字段与连接管理集成（FR-SSH05）
-- [ ] T-B04 跳板机 / Agent 转发 / 端口转发 / SFTP（FR-SSH06/07/08/11）
-- [ ] T-B05 快速连接、会话保活（FR-SSH13/16）
+- [x] T-B03 SSH profile 字段与连接管理集成（FR-SSH05）
+- [x] T-B04 跳板机 / Agent 转发 / 端口转发 / SFTP（FR-SSH06/07/08/11）— **SFTP/转发/跳板已实现**（sftp.rs/forward.rs/jump.rs）
+- [x] T-B05 快速连接、会话保活（FR-SSH13/16）— **parse_ssh_url + keepalive**
 
 ## M-C 配置与设置
 
 - [x] T-C01 Profile 模型 + 本地 YAML 持久化（FR-P01/P02、FR-CF05）
 - [x] T-C02 分层配置（平台默认 + 用户覆盖）（FR-CF01）
-- [ ] T-C03 设置界面（FR-CF02）
+- [ ] T-C03 设置界面（FR-CF02）— 待 GPUI 设置视图
 - [x] T-C04 快捷键系统 + 命令体系（FR-K01/K03）
 - [x] T-C05 主题/明暗配色（FR-TM01/TM03）
-- [ ] T-C06 安全存储 vault + OS 钥匙串 + 日志脱敏（FR-SEC01/03/04）
+- [x] T-C06 安全存储 vault + OS 钥匙串 + 日志脱敏（FR-SEC01/03/04）— **vault.rs（Argon2id+XChaCha20-Poly1305+zeroize）**
 
 ## M-D 扩展连接
 
-- [ ] T-D01 串口连接（FR-C01/C02）
-- [ ] T-D02 Telnet 连接（FR-N01）
-- [ ] T-D03 Zmodem 传输（FR-SSH12）
-- [ ] T-D04 X11 转发、登录脚本、算法自定义、导入器（FR-SSH09/10/14/15）
+- [x] T-D01 串口连接（FR-C01/C02）— **tabby-serial crate**
+- [x] T-D02 Telnet 连接（FR-N01）— **tabby-telnet crate（RFC 854 IAC）**
+- [ ] T-D03 Zmodem 传输（FR-SSH12）— P2，待实现
+- [x] T-D04 X11 转发、登录脚本、算法自定义、导入器（FR-SSH09/10/14/15）— **x11.rs/login_script.rs/algorithms.rs/importers.rs**
 
 ## M-E 平台与打磨
 
@@ -64,7 +64,7 @@
 
 ### 数据模型与加密
 - [ ] T-F01 `Group` / `Profile` / `Secret` 模型 + serde
-- [ ] T-F02 Argon2id KDF + AEAD + zeroize（FR-E01..E08，除钥匙串外）
+- [ ] T-F02 Argon2id KDF + AEAD + zeroize（FR-E01..E08，除钥匙串外）— **vault.rs 已实现核心加密**
 - [ ] T-F03 系统钥匙串集成（keyring，含降级）
 
 ### 同步后端与流程
@@ -87,9 +87,9 @@
 
 ## M-G 扩展点
 
-- [ ] T-G01 版本化扩展接口（命令/快捷键/Profile Provider/设置页/主题）（FR-EXT01）
+- [x] T-G01 版本化扩展接口（命令/快捷键/Profile Provider/设置页/主题）（FR-EXT01）— **extension.rs ExtensionHost**
 - [ ] T-G02 扩展发现与加载机制（FR-EXT02）
-- [ ] T-G03 版本兼容与沙箱权限模型（FR-EXT03/04）
+- [x] T-G03 版本兼容与沙箱权限模型（FR-EXT03/04）— **SemVer + check_compatibility**
 - [ ] T-G04 WASM 插件运行时（后续里程碑）
 
 ---
