@@ -5,6 +5,10 @@ pub mod client;
 pub mod sftp;
 pub mod forward;
 pub mod jump;
+pub mod algorithms;
+pub mod login_script;
+pub mod importers;
+pub mod x11;
 
 pub use connection::{SshConnection, SshConfig};
 pub use auth::{AuthMethod, PasswordAuth, PublicKeyAuth};
@@ -13,3 +17,7 @@ pub use client::{SshCredentials, SshHandler, SshSession, ShellChannel, parse_ssh
 pub use sftp::{SftpClient, SftpEntry, SftpMetadata};
 pub use forward::{ForwardDirection, ForwardSession, PortForward, parse_forward_spec};
 pub use jump::{JumpHost, connect_via_jumps, connect_through_jump};
+pub use algorithms::{AlgorithmPrefs, kex, cipher, mac, host_key};
+pub use login_script::{LoginScript, LoginScriptStep};
+pub use importers::{OpenSSHHost, parse_openssh_config, parse_openssh_config_str, openssh_hosts_to_profiles};
+pub use x11::{X11Config, request_x11_forwarding, parse_x11_display};
