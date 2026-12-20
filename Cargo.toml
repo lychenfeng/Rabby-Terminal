@@ -16,8 +16,8 @@ license = "MIT"
 
 [workspace.dependencies]
 # UI & Rendering - using local GPUI clone
-gpui = { path = "/tmp/gpui/crates/gpui" }
-gpui_macros = { path = "/tmp/gpui/crates/gpui_macros" }
+gpui = { path = "../gpui/crates/gpui" }
+gpui_macros = { path = "../gpui/crates/gpui_macros" }
 
 # Terminal
 alacritty_terminal = "0.26"
