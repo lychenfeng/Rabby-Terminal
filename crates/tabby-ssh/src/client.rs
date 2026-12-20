@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
 use russh::client::{self, Handler, Config as SshConfig, Handle};
+use russh::keys::known_hosts::learn_known_hosts_path;
 use russh::keys::{self, PrivateKey, PublicKey, check_known_hosts_path};
 use russh::ChannelMsg;
 use std::io::Cursor;
@@ -15,6 +16,7 @@ pub struct SshHandler {
     host: String,
     port: u16,
     accept_keys: bool,
+    accept_new_hosts: bool,
 }
 
 impl SshHandler {
@@ -24,11 +26,19 @@ impl SshHandler {
             host,
             port,
             accept_keys: false,
+            accept_new_hosts: false,
         }
     }
 
     pub fn with_accept_keys(mut self, accept: bool) -> Self {
         self.accept_keys = accept;
+        self
+    }
+
+    /// Trust a host whose key is not yet recorded in known_hosts and remember
+    /// its key in the known_hosts file (like OpenSSH `StrictHostKeyChecking=accept-new`).
+    pub fn with_accept_new_hosts(mut self, accept: bool) -> Self {
+        self.accept_new_hosts = accept;
         self
     }
 }
@@ -53,20 +63,49 @@ impl Handler for SshHandler {
         match check_known_hosts_path(&self.host, self.port, server_public_key, &known_hosts_path) {
             Ok(true) => Ok(true),
             Ok(false) => {
-                tracing::warn!(
-                    "Host key mismatch for {}:{}",
-                    self.host,
-                    self.port
-                );
-                Ok(false)
+                // No matching entry for this host (unknown host).
+                if self.accept_new_hosts {
+                    match learn_known_hosts_path(
+                        &self.host,
+                        self.port,
+                        server_public_key,
+                        &known_hosts_path,
+                    ) {
+                        Ok(()) => {
+                            tracing::info!(
+                                "Trusted new host key for {}:{} and recorded it in known_hosts",
+                                self.host,
+                                self.port
+                            );
+                            Ok(true)
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                "Host {}:{} is not in known_hosts and could not be recorded: {}",
+                                self.host,
+                                self.port,
+                                error
+                            );
+                            Ok(false)
+                        }
+                    }
+                } else {
+                    tracing::warn!(
+                        "Host {}:{} not found in known_hosts",
+                        self.host,
+                        self.port
+                    );
+                    Ok(false)
+                }
             }
-            Err(_) => {
-                // Host not in known_hosts; in a real app we'd prompt the user.
-                // For now, reject unknown hosts.
+            Err(error) => {
+                // A matching host entry exists but the key differs (or the
+                // file could not be parsed). Never trust a changed key.
                 tracing::warn!(
-                    "Host {}:{} not found in known_hosts",
+                    "Host key verification failed for {}:{}: {}",
                     self.host,
-                    self.port
+                    self.port,
+                    error
                 );
                 Ok(false)
             }
@@ -99,11 +138,36 @@ impl SshSession {
         credentials: SshCredentials,
         known_hosts: Arc<Mutex<KnownHosts>>,
     ) -> Result<Self> {
+        Self::connect_with_options(host, port, user, credentials, known_hosts, false).await
+    }
+
+    /// Connect to an SSH server, trusting and recording hosts that are not
+    /// present in known_hosts yet. Hosts whose recorded key has changed are
+    /// still rejected.
+    pub async fn connect_accepting_new_hosts(
+        host: &str,
+        port: u16,
+        user: &str,
+        credentials: SshCredentials,
+        known_hosts: Arc<Mutex<KnownHosts>>,
+    ) -> Result<Self> {
+        Self::connect_with_options(host, port, user, credentials, known_hosts, true).await
+    }
+
+    async fn connect_with_options(
+        host: &str,
+        port: u16,
+        user: &str,
+        credentials: SshCredentials,
+        known_hosts: Arc<Mutex<KnownHosts>>,
+        accept_new_hosts: bool,
+    ) -> Result<Self> {
         let mut config = SshConfig::default();
         config.keepalive_interval = Some(Duration::from_secs(30));
         config.inactivity_timeout = Some(Duration::from_secs(300));
 
-        let handler = SshHandler::new(known_hosts, host.to_string(), port);
+        let handler = SshHandler::new(known_hosts, host.to_string(), port)
+            .with_accept_new_hosts(accept_new_hosts);
 
         let addr = format!("{}:{}", host, port);
         let mut handle = client::connect(Arc::new(config), addr.as_str(), handler)
@@ -114,11 +178,34 @@ impl SshSession {
         match credentials {
             SshCredentials::Password(password) => {
                 let success = handle
-                    .authenticate_password(user, password)
+                    .authenticate_password(user, &password)
                     .await
                     .context("Password authentication failed")?;
                 if !success {
-                    bail!("Password authentication rejected");
+                    // Some servers expose password login via keyboard-interactive.
+                    let mut response = handle
+                        .authenticate_keyboard_interactive_start(user, None::<String>)
+                        .await
+                        .context("Keyboard interactive auth failed")?;
+                    loop {
+                        match response {
+                            client::KeyboardInteractiveAuthResponse::Success => break,
+                            client::KeyboardInteractiveAuthResponse::Failure => {
+                                bail!("Password authentication rejected");
+                            }
+                            client::KeyboardInteractiveAuthResponse::InfoRequest {
+                                prompts,
+                                ..
+                            } => {
+                                let responses =
+                                    prompts.iter().map(|_| password.clone()).collect();
+                                response = handle
+                                    .authenticate_keyboard_interactive_respond(responses)
+                                    .await
+                                    .context("Keyboard interactive response failed")?;
+                            }
+                        }
+                    }
                 }
             }
             SshCredentials::PublicKey {
