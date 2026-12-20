@@ -109,10 +109,12 @@ impl SearchEngine {
 
         for (line_idx, line) in lines.iter().enumerate() {
             for mat in regex.find_iter(line) {
+                let start_col = line[..mat.start()].chars().count();
+                let end_col = line[..mat.end()].chars().count();
                 self.matches.push(SearchMatch {
                     line: line_idx,
-                    start_col: mat.start(),
-                    end_col: mat.end(),
+                    start_col,
+                    end_col,
                     text: mat.as_str().to_string(),
                 });
             }
@@ -154,6 +156,15 @@ impl SearchEngine {
     /// Get all matches
     pub fn matches(&self) -> &[SearchMatch] {
         &self.matches
+    }
+
+    /// Index of the currently selected match, if any.
+    pub fn current_index(&self) -> Option<usize> {
+        if self.matches.is_empty() {
+            None
+        } else {
+            Some(self.current_match)
+        }
     }
 
     /// Get match count
@@ -292,6 +303,17 @@ mod tests {
 
         let back = engine.prev_match().unwrap();
         assert_eq!(back.line, 1);
+    }
+
+    #[test]
+    fn test_unicode_columns_are_char_based() {
+        let mut engine = SearchEngine::new();
+        let lines = vec!["你好world".to_string()];
+        engine.set_query("world");
+        let matches = engine.search(&lines);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].start_col, 2);
+        assert_eq!(matches[0].end_col, 7);
     }
 
     #[test]

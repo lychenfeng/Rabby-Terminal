@@ -132,7 +132,7 @@ impl TelnetSession {
         let stream = std::net::TcpStream::connect(&addr)
             .with_context(|| format!("Failed to connect to telnet server {}", addr))?;
         stream
-            .set_read_timeout(Some(std::time::Duration::from_secs(1)))
+            .set_read_timeout(Some(std::time::Duration::from_millis(100)))
             .ok();
 
         Ok(Self {

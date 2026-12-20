@@ -189,6 +189,10 @@
     },
     "time": {
       "just_now": "Just now"
+    },
+    "update": {
+      "title": "Update available",
+      "available": "Rabby Terminal {latest} is available."
     }
   },
   "home": {
@@ -202,7 +206,15 @@
         "password": "Password (optional)",
         "account": "Saved account (optional, click to select)",
         "group": "Group (optional, click to select)",
-        "icon": "Icon"
+        "icon": "Icon",
+        "type": "Connection type",
+        "serial_port": "Serial port",
+        "baud_rate": "Baud rate",
+        "data_bits": "Data bits",
+        "parity": "Parity",
+        "stop_bits": "Stop bits",
+        "flow_control": "Flow control",
+        "jump_host": "Jump host (optional)"
       },
       "placeholder": {
         "name": "Same as host by default",
@@ -210,15 +222,23 @@
         "user": "Current system user by default",
         "password": "If empty, default keys under ~/.ssh are tried",
         "account": "No saved account",
-        "icon": "Default (by connection type)"
+        "icon": "Default (by connection type)",
+        "serial_port": "/dev/ttyUSB0 or COM3",
+        "baud_rate": "115200",
+        "jump_host": "user@bastion.example.com:22"
       },
       "form_title_edit": "Edit SSH connection",
       "form_title_new": "New SSH connection",
-      "form_hint": "Enter Save · Esc Cancel",
+      "form_hint": "Fields shown depend on the connection type. Serial: port, baud rate, data bits, parity and stop bits; Telnet: host and port.",
       "save_changes": "Save changes",
       "save": "Save connection",
       "icon": {
         "default": "Default"
+      },
+      "type": {
+        "ssh": "SSH",
+        "serial": "Serial",
+        "telnet": "Telnet"
       }
     },
     "group": {
@@ -252,7 +272,13 @@
       "group_name_required": "Group name cannot be empty",
       "group_exists": "A group with that name already exists",
       "home_dir_unavailable": "Unable to locate the user home directory",
-      "ssh_config_unreadable": "Could not find or read ~/.ssh/config: {error}"
+      "ssh_config_unreadable": "Could not find or read ~/.ssh/config: {error}",
+      "serial_port_required": "Serial port is required",
+      "serial_baud_invalid": "Baud rate must be a positive number",
+      "serial_data_bits_invalid": "Data bits must be 5, 6, 7 or 8",
+      "serial_stop_bits_invalid": "Stop bits must be 1 or 2",
+      "serial_parity_invalid": "Parity must be none, odd or even",
+      "serial_flow_invalid": "Flow control must be none, hardware or software"
     },
     "search": {
       "placeholder": "Search connections..."
@@ -322,7 +348,11 @@
       "downloading": "Downloading {name} ...",
       "creating_folder": "Creating folder...",
       "renaming": "Renaming...",
-      "deleting": "Deleting..."
+      "deleting": "Deleting...",
+      "cancelling": "Cancelling...",
+      "cancelled": "Transfer cancelled",
+      "progress": "Transferring {name} · {percent}% ({transferred} / {total})",
+      "progress_unknown": "Transferring {name} · {transferred}"
     },
     "error": {
       "select_upload": "Select a local file or folder on the left first",
@@ -332,11 +362,13 @@
       "read_local_dir": "Cannot read local directory {path}: {error}",
       "name_empty": "Name cannot be empty",
       "name_invalid": "Invalid name",
-      "name_separator": "Name cannot contain path separators"
+      "name_separator": "Name cannot contain path separators",
+      "select_local": "Select a local file or folder on the left first"
     },
     "local": {
       "title": "💻 This computer",
-      "loading": "Loading local directory..."
+      "loading": "Loading local directory...",
+      "new_folder_button": "+ Folder"
     },
     "parent": "↑ Parent",
     "column": {
@@ -376,7 +408,8 @@
         "deleted": "Deleted {path}",
         "renamed": "Renamed to {new}"
       }
-    }
+    },
+    "cancel_button": "Cancel"
   },
   "workspace": {
     "notice": {
@@ -393,10 +426,25 @@
       "invalid_ssh_config": "Invalid SSH configuration",
       "ssh_thread_failed": "[SSH] Failed to start SSH thread: {error}",
       "sftp_needs_ssh": "Only SSH connections support SFTP",
-      "sftp_thread_failed": "Failed to start SFTP thread"
+      "sftp_thread_failed": "Failed to start SFTP thread",
+      "invalid_serial_config": "Invalid serial connection profile.",
+      "invalid_telnet_config": "Invalid Telnet connection profile.",
+      "serial_thread_failed": "Failed to start serial session thread: {error}",
+      "telnet_thread_failed": "Failed to start Telnet session thread: {error}"
     },
     "ssh": {
       "connecting": "Connecting to {user}@{host}:{port} ..."
+    },
+    "serial": {
+      "connecting": "Connecting to serial port {port} ({baud} baud)…"
+    },
+    "telnet": {
+      "connecting": "Connecting to Telnet {host}:{port}…"
+    },
+    "zmodem": {
+      "title": "Zmodem",
+      "receive_detected": "Zmodem transfer request detected (rz). Automatic file transfer is not supported yet.",
+      "send_detected": "Zmodem transfer request detected (sz). Automatic file transfer is not supported yet."
     }
   },
   "session": {
@@ -404,7 +452,12 @@
       "ssh_runtime": "Failed to start SSH runtime: {error}",
       "connect": "Connection failed: {error}",
       "open_shell": "Failed to open remote terminal: {error}",
-      "no_credentials": "No password or private key configured (enter a password or key path in the connection, or place id_ed25519 / id_rsa under ~/.ssh)"
+      "no_credentials": "No password or private key configured (enter a password or key path in the connection, or place id_ed25519 / id_rsa under ~/.ssh)",
+      "serial_open": "Failed to open serial port: {error}",
+      "serial_write": "Failed to write to serial port: {error}",
+      "telnet_connect": "Failed to connect to Telnet server: {error}",
+      "telnet_write": "Failed to write to Telnet server: {error}",
+      "invalid_jump_host": "Invalid jump host: {spec}"
     },
     "status": {
       "ended": "[SSH session ended]"

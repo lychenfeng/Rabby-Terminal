@@ -1,30 +1,67 @@
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants},
+    h_flex, ActiveTheme, Sizable,
+};
 use gpui_kit::{
-    App, Bounds, ClipboardItem, Context, FocusHandle, Focusable, Hsla, InteractiveElement,
+    App, AppContext, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla,
+    InteractiveElement, IntoElement,
     KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
-    StatefulInteractiveElement, Styled, Task, TextAlign, TextRun, UnderlineStyle, Window, canvas,
-    div, fill, font, hsla, point, px, rgb, size,
+    StatefulInteractiveElement, Styled, Subscription, Task, TextAlign, TextRun, UnderlineStyle,
+    Window, canvas, div, fill, font, hsla, point, px, rgb, size,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::ansi_color::ColorValue;
 use crate::color::Rgb as SchemeRgb;
+use crate::search::{SearchMatch, SearchOptions};
 use crate::selection::Selection;
 use crate::terminal::TerminalSize;
 use crate::vterm::{CursorShapeKind, RenderSnapshot, SnapshotCell, TerminalCore};
 
-gpui_kit::actions!(terminal_view, [SendTab, SendBackTab]);
+gpui_kit::actions!(
+    terminal_view,
+    [SendTab, SendBackTab, Find, FindNext, FindPrev, CloseSearch]
+);
 
 const TERMINAL_KEY_CONTEXT: &str = "TerminalView";
 
 /// Register terminal key bindings that must take precedence over the
 /// window root's tab-navigation bindings.
 pub fn install_key_bindings(cx: &mut App) {
-    cx.bind_keys([
+    #[cfg(target_os = "macos")]
+    let bindings = [
         KeyBinding::new("tab", SendTab, Some(TERMINAL_KEY_CONTEXT)),
         KeyBinding::new("shift-tab", SendBackTab, Some(TERMINAL_KEY_CONTEXT)),
-    ]);
+        KeyBinding::new("cmd-f", Find, Some(TERMINAL_KEY_CONTEXT)),
+        KeyBinding::new("cmd-g", FindNext, Some(TERMINAL_KEY_CONTEXT)),
+        KeyBinding::new("cmd-shift-g", FindPrev, Some(TERMINAL_KEY_CONTEXT)),
+    ];
+    #[cfg(not(target_os = "macos"))]
+    let bindings = [
+        KeyBinding::new("tab", SendTab, Some(TERMINAL_KEY_CONTEXT)),
+        KeyBinding::new("shift-tab", SendBackTab, Some(TERMINAL_KEY_CONTEXT)),
+        KeyBinding::new("ctrl-shift-f", Find, Some(TERMINAL_KEY_CONTEXT)),
+        KeyBinding::new("f3", FindNext, Some(TERMINAL_KEY_CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrev, Some(TERMINAL_KEY_CONTEXT)),
+    ];
+    cx.bind_keys(bindings);
+}
+
+/// Wrap pasted text for a bracketed-paste aware application.
+fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
+    if !bracketed || text.is_empty() {
+        return text.as_bytes().to_vec();
+    }
+    // Strip the end marker so pasted content cannot break out of the bracket.
+    let safe = text.replace("\x1b[201~", "");
+    let mut out = Vec::with_capacity(safe.len() + 12);
+    out.extend_from_slice(b"\x1b[200~");
+    out.extend_from_slice(safe.as_bytes());
+    out.extend_from_slice(b"\x1b[201~");
+    out
 }
 
 /// Terminal view configuration.
@@ -78,6 +115,13 @@ pub struct TerminalView {
     /// Cursor blink state.
     cursor_visible: bool,
     blink_task: Option<Task<()>>,
+    /// Incremental search state.
+    search_open: bool,
+    search_query: String,
+    search_input: Option<Entity<InputState>>,
+    search_matches: Vec<SearchMatch>,
+    search_current: Option<usize>,
+    _subscriptions: Vec<Subscription>,
 }
 
 /// Trait for writing input bytes to the underlying session (PTY/SSH).
@@ -107,6 +151,12 @@ impl TerminalView {
             input_writer: None,
             cursor_visible: true,
             blink_task,
+            search_open: false,
+            search_query: String::new(),
+            search_input: None,
+            search_matches: Vec::new(),
+            search_current: None,
+            _subscriptions: Vec::new(),
         }
     }
 
@@ -158,6 +208,10 @@ impl TerminalView {
     /// Feed raw bytes from the session into the terminal and repaint.
     pub fn feed_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         self.core.input(bytes);
+        let _ = self.core.drain_events();
+        if self.search_open {
+            self.refresh_search();
+        }
         cx.notify();
     }
 
@@ -228,13 +282,89 @@ impl TerminalView {
     }
 
     fn paste_from_clipboard(&mut self, cx: &mut App) {
+        let bracketed = self
+            .core
+            .mode(alacritty_terminal::term::TermMode::BRACKETED_PASTE);
         if let Some(item) = cx.read_from_clipboard() {
             for entry in &item.entries {
                 if let gpui_kit::ClipboardEntry::String(s) = entry {
-                    self.send_input(s.text.as_bytes());
+                    self.send_input(&encode_paste(&s.text, bracketed));
                 }
             }
         }
+    }
+
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_input.is_none() {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+            let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
+                match event {
+                    InputEvent::Change => {
+                        this.search_query = input.read(cx).value().to_string();
+                        this.refresh_search();
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { shift, .. } => {
+                        this.search_query = input.read(cx).value().to_string();
+                        if *shift {
+                            this.search_prev();
+                        } else {
+                            this.search_next();
+                        }
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            });
+            self._subscriptions.push(subscription);
+            self.search_input = Some(input);
+        }
+        self.search_open = true;
+        if let Some(input) = &self.search_input {
+            input.update(cx, |state, cx| state.focus(window, cx));
+        }
+        self.refresh_search();
+        cx.notify();
+    }
+
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = false;
+        self.search_query.clear();
+        self.search_matches.clear();
+        self.search_current = None;
+        self.core.clear_search();
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn refresh_search(&mut self) {
+        if self.search_query.is_empty() {
+            self.core.clear_search();
+            self.search_matches.clear();
+            self.search_current = None;
+        } else {
+            let matches = self
+                .core
+                .search(&self.search_query, SearchOptions::default());
+            self.search_matches = matches.to_vec();
+            self.search_current = self.core.search_current_index();
+        }
+    }
+
+    fn search_next(&mut self) {
+        if self.search_matches.is_empty() {
+            return;
+        }
+        self.core.search_next();
+        self.search_current = self.core.search_current_index();
+    }
+
+    fn search_prev(&mut self) {
+        if self.search_matches.is_empty() {
+            return;
+        }
+        self.core.search_prev();
+        self.search_current = self.core.search_current_index();
     }
 
     fn handle_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -372,6 +502,68 @@ impl Render for TerminalView {
         let focus_handle = self.focus_handle.clone();
         let entity = cx.entity();
         let cursor_visible = self.cursor_visible;
+        let search_bar: Option<gpui_kit::AnyElement> = if self.search_open {
+            self.search_input.as_ref().map(|input| {
+                let count = self.search_matches.len();
+                let current = self.search_current.map(|i| i + 1).unwrap_or(0);
+                let count_label = if count == 0 {
+                    "0/0".to_string()
+                } else {
+                    format!("{current}/{count}")
+                };
+                h_flex()
+                    .absolute()
+                    .top(px(8.0))
+                    .right(px(12.0))
+                    .gap_1()
+                    .items_center()
+                    .p_2()
+                    .rounded(cx.theme().radius)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
+                    .shadow_md()
+                    .child(div().w(px(200.0)).child(Input::new(input).cleanable(true)))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(count_label),
+                    )
+                    .child(
+                        Button::new("terminal-search-prev")
+                            .ghost()
+                            .xsmall()
+                            .label("↑")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.search_prev();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("terminal-search-next")
+                            .ghost()
+                            .xsmall()
+                            .label("↓")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.search_next();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("terminal-search-close")
+                            .ghost()
+                            .xsmall()
+                            .label("✕")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close_search(window, cx);
+                            })),
+                    )
+                    .into_any_element()
+            })
+        } else {
+            None
+        };
 
         div()
             .size_full()
@@ -385,6 +577,20 @@ impl Render for TerminalView {
             .on_action(cx.listener(|this, _: &SendBackTab, _, cx| {
                 this.send_input(b"\x1b[Z");
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &Find, window, cx| {
+                this.open_search(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindNext, _, cx| {
+                this.search_next();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &FindPrev, _, cx| {
+                this.search_prev();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &CloseSearch, window, cx| {
+                this.close_search(window, cx);
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 this.handle_key_down(event, cx);
@@ -451,14 +657,21 @@ impl Render for TerminalView {
                         });
 
                         // Take a snapshot for painting.
-                        let (snapshot, selection) = {
+                        let (snapshot, selection, search_matches, search_current) = {
                             let view = entity.read(cx);
-                            (view.core.snapshot(), view.core.selection().cloned())
+                            (
+                                view.core.snapshot(),
+                                view.core.selection().cloned(),
+                                view.search_matches.clone(),
+                                view.search_current,
+                            )
                         };
                         (
                             bounds,
                             snapshot,
                             selection,
+                            search_matches,
+                            search_current,
                             cell_width,
                             cell_height,
                             config.clone(),
@@ -466,7 +679,17 @@ impl Render for TerminalView {
                         )
                     },
                     move |_bounds,
-                          (bounds, snapshot, selection, cell_width, cell_height, config, cursor_visible),
+                          (
+                              bounds,
+                              snapshot,
+                              selection,
+                              search_matches,
+                              search_current,
+                              cell_width,
+                              cell_height,
+                              config,
+                              cursor_visible,
+                          ),
                           window,
                           cx| {
                         let cursor_shape = config.cursor_shape;
@@ -506,6 +729,28 @@ impl Render for TerminalView {
                                 };
                                 if cell_bg.a > 0.0 {
                                     window.paint_quad(fill(cell_bounds, cell_bg));
+                                }
+
+                                // Search match highlight.
+                                let is_match = search_matches.iter().any(|m| {
+                                    m.line == row_idx
+                                        && col_idx >= m.start_col
+                                        && col_idx < m.end_col
+                                });
+                                if is_match {
+                                    let is_current = search_current
+                                        .and_then(|index| search_matches.get(index))
+                                        .is_some_and(|m| {
+                                            m.line == row_idx
+                                                && col_idx >= m.start_col
+                                                && col_idx < m.end_col
+                                        });
+                                    let highlight = if is_current {
+                                        hsla(0.12, 0.9, 0.55, 0.7)
+                                    } else {
+                                        hsla(0.14, 0.8, 0.6, 0.35)
+                                    };
+                                    window.paint_quad(fill(cell_bounds, highlight));
                                 }
 
                                 // Cursor.
@@ -591,6 +836,7 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
+            .children(search_bar)
     }
 }
 
@@ -749,6 +995,25 @@ fn encode_keystroke(keystroke: &gpui_kit::Keystroke) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_encode_paste_plain() {
+        assert_eq!(encode_paste("hello", false), b"hello".to_vec());
+    }
+
+    #[test]
+    fn test_encode_paste_bracketed() {
+        assert_eq!(
+            encode_paste("hello", true),
+            b"\x1b[200~hello\x1b[201~".to_vec()
+        );
+    }
+
+    #[test]
+    fn test_encode_paste_strips_end_marker() {
+        let encoded = encode_paste("a\x1b[201~b", true);
+        assert_eq!(encoded, b"\x1b[200~ab\x1b[201~".to_vec());
+    }
 
     #[test]
     fn test_encode_enter() {

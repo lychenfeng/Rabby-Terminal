@@ -45,11 +45,18 @@ struct TabbyApp {
     last_sync_credentials: Option<SyncCredentials>,
     /// Whether a background sync task is currently running.
     sync_in_flight: bool,
+    /// System tray icon; must be kept alive while the app runs.
+    #[allow(dead_code)]
+    tray: Option<tray::TrayManager>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl TabbyApp {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        window: &mut Window,
+        startup_url: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let config_path = portable::config_path();
         let first_run = !config_path.exists();
         let mut config = config::load_config(&config_path).unwrap_or_default();
@@ -113,6 +120,7 @@ impl TabbyApp {
             let settings_view = settings_view.clone();
             move |cx| WorkspaceView::new(home, settings_view, cx)
         });
+        home.update(cx, |home, cx| home.focus(window, cx));
 
         let home_subscription =
             cx.subscribe(&home, |this, _home, event: &HomeEvent, cx| match event {
@@ -213,6 +221,67 @@ impl TabbyApp {
             },
         );
 
+        // Install the system tray icon and forward menu actions to the UI thread.
+        let (tray_tx, mut tray_rx) = tokio::sync::mpsc::unbounded_channel::<tray::TrayAction>();
+        let tray = match tray::TrayManager::install() {
+            Ok(manager) => {
+                tray::TrayManager::spawn_event_listener(move |action| {
+                    let _ = tray_tx.send(action);
+                });
+                Some(manager)
+            }
+            Err(error) => {
+                tracing::warn!("System tray unavailable: {error}");
+                None
+            }
+        };
+        if let Some(ref _manager) = tray {
+            cx.spawn(async move |this, cx| {
+                while let Some(action) = tray_rx.recv().await {
+                    let _ = this.update(cx, |this, cx| match action {
+                        tray::TrayAction::NewTab => {
+                            this.workspace.update(cx, |workspace, cx| workspace.new_tab(cx));
+                        }
+                        tray::TrayAction::Settings => {
+                            this.workspace
+                                .update(cx, |workspace, cx| workspace.open_settings(cx));
+                        }
+                        tray::TrayAction::Quit => cx.quit(),
+                        tray::TrayAction::NewWindow => {
+                            tracing::info!("New window requested from tray");
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+
+        // Check for updates on startup when enabled.
+        if settings_view.read(cx).settings().general.check_updates_on_start {
+            std::thread::Builder::new()
+                .name("tabby-updater".into())
+                .spawn(|| {
+                    let updater = updater::Updater::new();
+                    match updater.check() {
+                        updater::UpdateCheck::UpdateAvailable { latest } => {
+                            let body = t!("app.update.available", latest = latest);
+                            tracing::info!("{body}");
+                            let _ = notifications::Notifier::notify_info(
+                                t!("app.update.title"),
+                                &body,
+                            );
+                        }
+                        updater::UpdateCheck::UpToDate => {
+                            tracing::info!("Already running the latest version");
+                        }
+                        updater::UpdateCheck::Error(error) => {
+                            tracing::warn!("Update check failed: {error}");
+                        }
+                    }
+                })
+                .ok();
+        }
+
         let mut app = Self {
             config,
             config_path,
@@ -221,12 +290,60 @@ impl TabbyApp {
             settings_view,
             last_sync_credentials: None,
             sync_in_flight: false,
+            tray,
             _subscriptions: vec![home_subscription, settings_subscription],
         };
         if app.settings_view.read(cx).is_accounts_unlocked() {
             app.handle_accounts_changed(cx);
         }
+        if let Some(url) = startup_url {
+            app.open_url(&url, cx);
+        }
         app
+    }
+
+    /// Open a connection or view from a `rabby-terminal://` URL (FR-PL06).
+    pub fn open_url(&mut self, url: &str, cx: &mut Context<Self>) {
+        use url_handler::RabbyUrl;
+        match url_handler::parse_rabby_url(url) {
+            Ok(RabbyUrl::Ssh { user, host, port })
+            | Ok(RabbyUrl::SshQuery { user, host, port }) => {
+                let mut profile = Profile::new_ssh(host.clone(), host);
+                if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
+                    ssh.user = user;
+                    ssh.port = port;
+                }
+                self.workspace
+                    .update(cx, |workspace, cx| workspace.open_profile(&profile, cx));
+            }
+            Ok(RabbyUrl::Local) => {
+                self.workspace.update(cx, |workspace, cx| workspace.new_tab(cx));
+            }
+            Ok(RabbyUrl::Serial { port, baud }) => {
+                let mut profile = Profile::new_serial(port.clone(), port);
+                if let ProfileOptions::Serial(ref mut serial) = profile.options {
+                    if let Some(baud) = baud {
+                        serial.baud_rate = baud;
+                    }
+                }
+                self.workspace
+                    .update(cx, |workspace, cx| workspace.open_profile(&profile, cx));
+            }
+            Ok(RabbyUrl::Telnet { host, port }) => {
+                let mut profile = Profile::new_telnet(host.clone(), host);
+                if let ProfileOptions::Telnet(ref mut telnet) = profile.options {
+                    telnet.port = port;
+                }
+                self.workspace
+                    .update(cx, |workspace, cx| workspace.open_profile(&profile, cx));
+            }
+            Ok(RabbyUrl::Settings) => {
+                self.workspace
+                    .update(cx, |workspace, cx| workspace.open_settings(cx));
+            }
+            Ok(RabbyUrl::Home) | Ok(RabbyUrl::Unknown(_)) => {}
+            Err(error) => tracing::warn!("Invalid rabby-terminal URL: {error:#}"),
+        }
     }
 
     fn handle_sync_request(&mut self, request: SettingsSyncRequest, cx: &mut Context<Self>) {
@@ -535,10 +652,15 @@ fn main() {
 
     let app = application().with_assets(gpui_kit::assets::AllAssets);
 
-    app.run(|cx: &mut App| {
+    let startup_url = std::env::args()
+        .skip(1)
+        .find(|arg| arg.starts_with(&format!("{}://", url_handler::SCHEME)));
+
+    app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         tabby_terminal::install_key_bindings(cx);
 
+        let startup_for_window = startup_url.clone();
         let bounds = Bounds::centered(None, gpui_kit::size(px(1000.0), px(680.0)), cx);
         gpui_kit::open_window(
             WindowOptions {
@@ -546,7 +668,10 @@ fn main() {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| TabbyApp::new(window, cx)),
+            move |window, cx| {
+                let startup_url = startup_for_window.clone();
+                cx.new(|cx| TabbyApp::new(window, startup_url, cx))
+            },
         )
         .detach_and_log_err(cx);
 

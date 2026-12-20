@@ -14,8 +14,9 @@ use gpui_kit::component::{
     v_flex, ActiveTheme, IndexPath, Sizable, WindowExt,
 };
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window,
+    div, prelude::*, px, AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
+    Styled, Subscription, Window,
 };
 use std::collections::HashSet;
 use tabby_core::profile::{Profile, ProfileOptions, ProfileType};
@@ -185,6 +186,7 @@ impl Default for HomeState {
 type AccountSelect = SelectState<Vec<Choice<Option<uuid::Uuid>>>>;
 type GroupSelect = SelectState<Vec<Choice<Option<uuid::Uuid>>>>;
 type IconSelect = SelectState<Vec<Choice<Option<String>>>>;
+type TypeSelect = SelectState<Vec<Choice<ProfileType>>>;
 
 /// Render the profile's selected icon, falling back to the connection type glyph.
 fn connection_icon_element(
@@ -232,6 +234,30 @@ fn profile_key(profile: &Profile) -> String {
     }
 }
 
+/// Payload dragged between connection cards/rows and group headers.
+#[derive(Clone)]
+struct DraggedProfile {
+    id: uuid::Uuid,
+}
+
+/// Small preview rendered while dragging a connection.
+struct DragGhost {
+    name: String,
+}
+
+impl Render for DragGhost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(4.0))
+            .bg(cx.theme().primary)
+            .text_color(cx.theme().primary_foreground)
+            .text_sm()
+            .child(self.name.clone())
+    }
+}
+
 /// The Home page GPUI view (FR-H01..H05, FR-A01..A04, FR-G01..G05).
 pub struct HomeView {
     state: HomeState,
@@ -245,10 +271,19 @@ pub struct HomeView {
     form_user: Entity<InputState>,
     form_key_path: Entity<InputState>,
     form_password: Entity<InputState>,
+    form_jump_host: Entity<InputState>,
+    form_serial_port: Entity<InputState>,
+    form_baud_rate: Entity<InputState>,
+    form_data_bits: Entity<InputState>,
+    form_parity: Entity<InputState>,
+    form_stop_bits: Entity<InputState>,
+    form_flow_control: Entity<InputState>,
     /// Connection form select controls.
+    form_type_select: Entity<TypeSelect>,
     form_account_select: Entity<AccountSelect>,
     form_group_select: Entity<GroupSelect>,
     form_icon_select: Entity<IconSelect>,
+    form_type: ProfileType,
     form_account_id: Option<uuid::Uuid>,
     form_group_id: Option<uuid::Uuid>,
     form_icon: Option<String>,
@@ -266,6 +301,8 @@ pub struct HomeView {
     vault: Option<tabby_core::Vault>,
     /// Transient status/error message shown under the search bar.
     status_message: Option<String>,
+    /// Profile currently selected via keyboard navigation.
+    selected_profile: Option<uuid::Uuid>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -310,6 +347,26 @@ impl HomeView {
                 .placeholder(t!("home.connection.placeholder.password"))
                 .masked(true)
         });
+        let form_jump_host = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("home.connection.placeholder.jump_host"))
+        });
+        let form_serial_port = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("home.connection.placeholder.serial_port"))
+        });
+        let form_baud_rate = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("home.connection.placeholder.baud_rate"))
+        });
+        let form_data_bits = cx.new(|cx| InputState::new(window, cx).placeholder("8"));
+        let form_parity = cx.new(|cx| InputState::new(window, cx).placeholder("none"));
+        let form_stop_bits = cx.new(|cx| InputState::new(window, cx).placeholder("1"));
+        let form_flow_control = cx.new(|cx| InputState::new(window, cx).placeholder("none"));
+        let type_options = vec![
+            Choice::new(t!("home.connection.type.ssh"), ProfileType::Ssh),
+            Choice::new(t!("home.connection.type.serial"), ProfileType::Serial),
+            Choice::new(t!("home.connection.type.telnet"), ProfileType::Telnet),
+        ];
+        let form_type_select = cx
+            .new(|cx| SelectState::new(type_options, Some(IndexPath::default().row(0)), window, cx));
         let form_account_select = cx
             .new(|cx| SelectState::new(Vec::<Choice<Option<uuid::Uuid>>>::new(), None, window, cx));
         let form_group_select = cx
@@ -328,6 +385,15 @@ impl HomeView {
                 }
             }),
         );
+        subscriptions.push(cx.subscribe(
+            &form_type_select,
+            |this, select, _event: &SelectEvent<Vec<Choice<ProfileType>>>, cx| {
+                if let Some(value) = select.read(cx).selected_value() {
+                    this.form_type = *value;
+                }
+                cx.notify();
+            },
+        ));
         subscriptions.push(cx.subscribe(
             &form_account_select,
             |this, select, _event: &SelectEvent<Vec<Choice<Option<uuid::Uuid>>>>, cx| {
@@ -366,9 +432,18 @@ impl HomeView {
             form_user,
             form_key_path,
             form_password,
+            form_jump_host,
+            form_serial_port,
+            form_baud_rate,
+            form_data_bits,
+            form_parity,
+            form_stop_bits,
+            form_flow_control,
+            form_type_select,
             form_account_select,
             form_group_select,
             form_icon_select,
+            form_type: ProfileType::Ssh,
             form_account_id: None,
             form_group_id: None,
             form_icon: None,
@@ -380,6 +455,7 @@ impl HomeView {
             sync_status: None,
             vault: None,
             status_message: None,
+            selected_profile: None,
             _subscriptions: subscriptions,
         }
     }
@@ -454,6 +530,94 @@ impl HomeView {
     pub fn set_sync_status(&mut self, status: SyncStatusInfo, cx: &mut Context<Self>) {
         self.sync_status = Some(status);
         cx.notify();
+    }
+
+    /// Focus the home view so keyboard navigation works.
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn filtered_ids(&self) -> Vec<uuid::Uuid> {
+        self.state
+            .filtered_connections()
+            .iter()
+            .map(|item| item.profile.id)
+            .collect()
+    }
+
+    /// Move the keyboard selection through the filtered connection list.
+    pub fn move_selection(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let ids = self.filtered_ids();
+        if ids.is_empty() {
+            self.selected_profile = None;
+            cx.notify();
+            return;
+        }
+        let current = self
+            .selected_profile
+            .and_then(|id| ids.iter().position(|candidate| *candidate == id));
+        let next = match current {
+            Some(index) => {
+                ((index as i32 + delta).rem_euclid(ids.len() as i32)) as usize
+            }
+            None if delta > 0 => 0,
+            None => ids.len() - 1,
+        };
+        self.selected_profile = Some(ids[next]);
+        cx.notify();
+    }
+
+    /// Connect to the keyboard-selected connection, if any.
+    pub fn activate_selected(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.selected_profile else {
+            return false;
+        };
+        let Some(profile) = self
+            .state
+            .connections
+            .iter()
+            .find(|item| item.profile.id == id)
+            .map(|item| item.profile.clone())
+        else {
+            return false;
+        };
+        self.connect(&profile, cx);
+        true
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.keystroke.key.as_str() {
+            "down" => {
+                self.move_selection(1, cx);
+                cx.stop_propagation();
+            }
+            "up" => {
+                self.move_selection(-1, cx);
+                cx.stop_propagation();
+            }
+            "enter" => {
+                if self.activate_selected(cx) {
+                    cx.stop_propagation();
+                }
+            }
+            "escape" => {
+                if !self.state.search_query.is_empty() {
+                    self.state.search_query.clear();
+                    let input = self.search_input.clone();
+                    input.update(cx, |state, cx| {
+                        state.set_value(String::new(), window, cx);
+                    });
+                    cx.stop_propagation();
+                }
+            }
+            _ => {}
+        }
     }
 
     fn connect(&mut self, profile: &Profile, cx: &mut Context<Self>) {
@@ -543,6 +707,7 @@ impl HomeView {
     fn open_connection_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_profile_id = None;
         self.form_error = None;
+        self.form_type = ProfileType::Ssh;
         self.form_account_id = None;
         self.form_group_id = None;
         self.form_icon = None;
@@ -552,6 +717,16 @@ impl HomeView {
         self.set_form_text(&self.form_user, "", window, cx);
         self.set_form_text(&self.form_key_path, "", window, cx);
         self.set_form_text(&self.form_password, "", window, cx);
+        self.set_form_text(&self.form_jump_host, "", window, cx);
+        self.set_form_text(&self.form_serial_port, "", window, cx);
+        self.set_form_text(&self.form_baud_rate, "115200", window, cx);
+        self.set_form_text(&self.form_data_bits, "8", window, cx);
+        self.set_form_text(&self.form_parity, "none", window, cx);
+        self.set_form_text(&self.form_stop_bits, "1", window, cx);
+        self.set_form_text(&self.form_flow_control, "none", window, cx);
+        self.form_type_select.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::default().row(0)), window, cx);
+        });
         self.refresh_form_selects(None, None, None, window, cx);
         self.show_connection_dialog(window, cx);
         cx.notify();
@@ -572,11 +747,6 @@ impl HomeView {
         else {
             return;
         };
-        let ProfileOptions::Ssh(ssh) = &profile.options else {
-            self.status_message = Some(t!("home.status.only_ssh_editable").to_string());
-            cx.notify();
-            return;
-        };
         let group_id = profile
             .group_id
             .filter(|gid| self.state.groups.iter().any(|group| group.id == *gid));
@@ -585,37 +755,104 @@ impl HomeView {
             .clone()
             .filter(|id| crate::icons::find(id).is_some());
         self.set_form_text(&self.form_name, &profile.name, window, cx);
-        self.set_form_text(&self.form_host, &ssh.host, window, cx);
-        self.set_form_text(
-            &self.form_port,
-            &ssh.port.unwrap_or(22).to_string(),
-            window,
-            cx,
-        );
-        self.set_form_text(
-            &self.form_user,
-            ssh.user.as_deref().unwrap_or(""),
-            window,
-            cx,
-        );
-        self.set_form_text(
-            &self.form_key_path,
-            ssh.private_key_path.as_deref().unwrap_or(""),
-            window,
-            cx,
-        );
-        self.set_form_text(
-            &self.form_password,
-            ssh.password.as_deref().unwrap_or(""),
-            window,
-            cx,
-        );
-        self.form_account_id = ssh.account_id;
+        self.form_account_id = None;
+        self.form_type = profile.profile_type();
+        match &profile.options {
+            ProfileOptions::Local { .. } => {
+                self.status_message = Some(t!("home.status.only_ssh_editable").to_string());
+                cx.notify();
+                return;
+            }
+            ProfileOptions::Ssh(ssh) => {
+                self.set_form_text(&self.form_host, &ssh.host, window, cx);
+                self.set_form_text(
+                    &self.form_port,
+                    &ssh.port.unwrap_or(22).to_string(),
+                    window,
+                    cx,
+                );
+                self.set_form_text(
+                    &self.form_user,
+                    ssh.user.as_deref().unwrap_or(""),
+                    window,
+                    cx,
+                );
+                self.set_form_text(
+                    &self.form_key_path,
+                    ssh.private_key_path.as_deref().unwrap_or(""),
+                    window,
+                    cx,
+                );
+                self.set_form_text(
+                    &self.form_password,
+                    ssh.password.as_deref().unwrap_or(""),
+                    window,
+                    cx,
+                );
+                self.set_form_text(
+                    &self.form_jump_host,
+                    ssh.jump_host.as_deref().unwrap_or(""),
+                    window,
+                    cx,
+                );
+                self.form_account_id = ssh.account_id;
+            }
+            ProfileOptions::Serial(serial) => {
+                self.set_form_text(&self.form_serial_port, &serial.port, window, cx);
+                self.set_form_text(
+                    &self.form_baud_rate,
+                    &serial.baud_rate.to_string(),
+                    window,
+                    cx,
+                );
+                self.set_form_text(
+                    &self.form_data_bits,
+                    &serial.data_bits.unwrap_or(8).to_string(),
+                    window,
+                    cx,
+                );
+                self.set_form_text(
+                    &self.form_parity,
+                    serial.parity.as_deref().unwrap_or("none"),
+                    window,
+                    cx,
+                );
+                self.set_form_text(
+                    &self.form_stop_bits,
+                    &serial.stop_bits.unwrap_or(1).to_string(),
+                    window,
+                    cx,
+                );
+                self.set_form_text(
+                    &self.form_flow_control,
+                    serial.flow_control.as_deref().unwrap_or("none"),
+                    window,
+                    cx,
+                );
+            }
+            ProfileOptions::Telnet(telnet) => {
+                self.set_form_text(&self.form_host, &telnet.host, window, cx);
+                self.set_form_text(
+                    &self.form_port,
+                    &telnet.port.unwrap_or(23).to_string(),
+                    window,
+                    cx,
+                );
+            }
+        }
         self.form_group_id = group_id;
         self.form_icon = icon.clone();
         self.form_error = None;
         self.editing_profile_id = Some(profile_id);
-        self.refresh_form_selects(ssh.account_id, group_id, icon.as_deref(), window, cx);
+        let type_index = match self.form_type {
+            ProfileType::Ssh | ProfileType::Local => 0,
+            ProfileType::Serial => 1,
+            ProfileType::Telnet => 2,
+        };
+        self.form_type_select.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::default().row(type_index)), window, cx);
+        });
+        self.refresh_form_selects(self.form_account_id, group_id, icon.as_deref(), window, cx);
         self.show_connection_dialog(window, cx);
         cx.notify();
     }
@@ -637,6 +874,14 @@ impl HomeView {
         let user = self.form_user.clone();
         let key_path = self.form_key_path.clone();
         let password = self.form_password.clone();
+        let jump_host = self.form_jump_host.clone();
+        let serial_port = self.form_serial_port.clone();
+        let baud_rate = self.form_baud_rate.clone();
+        let data_bits = self.form_data_bits.clone();
+        let parity = self.form_parity.clone();
+        let stop_bits = self.form_stop_bits.clone();
+        let flow_control = self.form_flow_control.clone();
+        let type_select = self.form_type_select.clone();
         let account_select = self.form_account_select.clone();
         let group_select = self.form_group_select.clone();
         let icon_select = self.form_icon_select.clone();
@@ -646,9 +891,13 @@ impl HomeView {
             if initial_focus.replace(false) {
                 host.focus_handle(cx).focus(window, cx);
             }
-            let (error, is_editing) = {
+            let (error, is_editing, connection_type) = {
                 let this = view.read(cx);
-                (this.form_error.clone(), this.editing_profile_id.is_some())
+                (
+                    this.form_error.clone(),
+                    this.editing_profile_id.is_some(),
+                    this.form_type,
+                )
             };
             let title = if is_editing {
                 t!("home.connection.form_title_edit").to_string()
@@ -664,7 +913,7 @@ impl HomeView {
             let ok_view = view.clone();
             let close_view = view.clone();
 
-            let form = Form::new()
+            let mut form = Form::new()
                 .child(
                     Field::new()
                         .label(t!("home.connection.field.name"))
@@ -672,34 +921,96 @@ impl HomeView {
                 )
                 .child(
                     Field::new()
-                        .label(t!("home.connection.field.host"))
-                        .child(Input::new(&host)),
-                )
-                .child(
-                    Field::new()
-                        .label(t!("home.connection.field.port"))
-                        .child(Input::new(&port)),
-                )
-                .child(
-                    Field::new()
-                        .label(t!("home.connection.field.user"))
-                        .child(Input::new(&user)),
-                )
-                .child(
-                    Field::new()
-                        .label(t!("home.connection.field.private_key"))
-                        .child(Input::new(&key_path)),
-                )
-                .child(
-                    Field::new()
-                        .label(t!("home.connection.field.password"))
-                        .child(Input::new(&password).mask_toggle()),
-                )
-                .child(
-                    Field::new()
-                        .label(t!("home.connection.field.account"))
-                        .child(Select::new(&account_select).w_full()),
-                )
+                        .label(t!("home.connection.field.type"))
+                        .child(Select::new(&type_select).w_full()),
+                );
+            match connection_type {
+                ProfileType::Ssh | ProfileType::Local => {
+                    form = form
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.host"))
+                                .child(Input::new(&host)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.port"))
+                                .child(Input::new(&port)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.user"))
+                                .child(Input::new(&user)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.private_key"))
+                                .child(Input::new(&key_path)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.password"))
+                                .child(Input::new(&password).mask_toggle()),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.jump_host"))
+                                .child(Input::new(&jump_host)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.account"))
+                                .child(Select::new(&account_select).w_full()),
+                        );
+                }
+                ProfileType::Serial => {
+                    form = form
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.serial_port"))
+                                .child(Input::new(&serial_port)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.baud_rate"))
+                                .child(Input::new(&baud_rate)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.data_bits"))
+                                .child(Input::new(&data_bits)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.parity"))
+                                .child(Input::new(&parity)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.stop_bits"))
+                                .child(Input::new(&stop_bits)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.flow_control"))
+                                .child(Input::new(&flow_control)),
+                        );
+                }
+                ProfileType::Telnet => {
+                    form = form
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.host"))
+                                .child(Input::new(&host)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.port"))
+                                .child(Input::new(&port)),
+                        );
+                }
+            }
+            form = form
                 .child(
                     Field::new()
                         .label(t!("home.connection.field.group"))
@@ -762,65 +1073,7 @@ impl HomeView {
     }
 
     fn submit_connection_form(&mut self, cx: &mut Context<Self>) -> bool {
-        let host = self.form_host.read(cx).value().trim().to_string();
-        if host.is_empty() {
-            self.form_error = Some(t!("home.error.host_required").to_string());
-            cx.notify();
-            return false;
-        }
-
-        let port_value = self.form_port.read(cx).value().trim().to_string();
-        let port = match port_value.as_str() {
-            "" => None,
-            value => match value.parse::<u16>() {
-                Ok(port) if port > 0 => Some(port),
-                _ => {
-                    self.form_error = Some(t!("home.error.port_invalid").to_string());
-                    cx.notify();
-                    return false;
-                }
-            },
-        };
-
         let name_value = self.form_name.read(cx).value().trim().to_string();
-        let name = if name_value.is_empty() {
-            host.clone()
-        } else {
-            name_value
-        };
-        let selected_account = match self.form_account_id {
-            Some(account_id) => match self
-                .state
-                .accounts
-                .iter()
-                .find(|account| account.id == account_id)
-                .cloned()
-            {
-                Some(account) => Some(account),
-                None => {
-                    self.form_error = Some(t!("home.error.account_missing").to_string());
-                    cx.notify();
-                    return false;
-                }
-            },
-            None => None,
-        };
-        let user = if let Some(ref account) = selected_account {
-            account.username.clone()
-        } else {
-            self.form_user.read(cx).value().trim().to_string()
-        };
-        let key_path = if selected_account.is_some() {
-            String::new()
-        } else {
-            self.form_key_path.read(cx).value().trim().to_string()
-        };
-        let password = if selected_account.is_some() {
-            String::new()
-        } else {
-            self.form_password.read(cx).value().to_string()
-        };
-        let account_id = selected_account.as_ref().map(|account| account.id);
         let icon = self.form_icon.clone();
         let group_id = match self.form_group_id {
             Some(group_id) => {
@@ -835,6 +1088,202 @@ impl HomeView {
             None => None,
         };
 
+        let (name_default, options) = match self.form_type {
+            ProfileType::Local | ProfileType::Ssh => {
+                let host = self.form_host.read(cx).value().trim().to_string();
+                if host.is_empty() {
+                    self.form_error = Some(t!("home.error.host_required").to_string());
+                    cx.notify();
+                    return false;
+                }
+                let port = match self.form_port.read(cx).value().trim() {
+                    "" => None,
+                    value => match value.parse::<u16>() {
+                        Ok(port) if port > 0 => Some(port),
+                        _ => {
+                            self.form_error = Some(t!("home.error.port_invalid").to_string());
+                            cx.notify();
+                            return false;
+                        }
+                    },
+                };
+                let selected_account = match self.form_account_id {
+                    Some(account_id) => {
+                        match self
+                            .state
+                            .accounts
+                            .iter()
+                            .find(|account| account.id == account_id)
+                            .cloned()
+                        {
+                            Some(account) => Some(account),
+                            None => {
+                                self.form_error =
+                                    Some(t!("home.error.account_missing").to_string());
+                                cx.notify();
+                                return false;
+                            }
+                        }
+                    }
+                    None => None,
+                };
+                let user = if let Some(ref account) = selected_account {
+                    account.username.clone()
+                } else {
+                    self.form_user.read(cx).value().trim().to_string()
+                };
+                let key_path = if selected_account.is_some() {
+                    String::new()
+                } else {
+                    self.form_key_path.read(cx).value().trim().to_string()
+                };
+                let password = if selected_account.is_some() {
+                    String::new()
+                } else {
+                    self.form_password.read(cx).value().to_string()
+                };
+                let account_id = selected_account.as_ref().map(|account| account.id);
+                let jump_host_value = self.form_jump_host.read(cx).value().trim().to_string();
+                (
+                    host.clone(),
+                    ProfileOptions::Ssh(tabby_core::profile::SshOptions {
+                        host,
+                        port,
+                        user: if user.is_empty() { None } else { Some(user) },
+                        private_key_path: if key_path.is_empty() {
+                            None
+                        } else {
+                            Some(key_path)
+                        },
+                        password: if password.is_empty() {
+                            None
+                        } else {
+                            Some(password)
+                        },
+                        jump_host: if jump_host_value.is_empty() {
+                            None
+                        } else {
+                            Some(jump_host_value)
+                        },
+                        account_id,
+                        private_key_passphrase: None,
+                    }),
+                )
+            }
+            ProfileType::Serial => {
+                let serial_port = self.form_serial_port.read(cx).value().trim().to_string();
+                if serial_port.is_empty() {
+                    self.form_error = Some(t!("home.error.serial_port_required").to_string());
+                    cx.notify();
+                    return false;
+                }
+                let baud_rate = match self.form_baud_rate.read(cx).value().trim() {
+                    "" => 115200,
+                    value => match value.parse::<u32>() {
+                        Ok(baud) if baud > 0 => baud,
+                        _ => {
+                            self.form_error =
+                                Some(t!("home.error.serial_baud_invalid").to_string());
+                            cx.notify();
+                            return false;
+                        }
+                    },
+                };
+                let data_bits_value = self.form_data_bits.read(cx).value().trim().to_string();
+                let data_bits = match data_bits_value.as_str() {
+                    "" => Some(8),
+                    value => match value.parse::<u8>() {
+                        Ok(bits @ 5..=8) => Some(bits),
+                        _ => {
+                            self.form_error =
+                                Some(t!("home.error.serial_data_bits_invalid").to_string());
+                            cx.notify();
+                            return false;
+                        }
+                    },
+                };
+                let stop_bits_value = self.form_stop_bits.read(cx).value().trim().to_string();
+                let stop_bits = match stop_bits_value.as_str() {
+                    "" => Some(1),
+                    "1" => Some(1),
+                    "2" => Some(2),
+                    _ => {
+                        self.form_error =
+                            Some(t!("home.error.serial_stop_bits_invalid").to_string());
+                        cx.notify();
+                        return false;
+                    }
+                };
+                let parity_value = self.form_parity.read(cx).value().trim().to_ascii_lowercase();
+                let parity = match parity_value.as_str() {
+                    "" | "none" => None,
+                    "odd" => Some("odd".to_string()),
+                    "even" => Some("even".to_string()),
+                    _ => {
+                        self.form_error = Some(t!("home.error.serial_parity_invalid").to_string());
+                        cx.notify();
+                        return false;
+                    }
+                };
+                let flow_value = self
+                    .form_flow_control
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_ascii_lowercase();
+                let flow_control = match flow_value.as_str() {
+                    "" | "none" => None,
+                    "hardware" => Some("hardware".to_string()),
+                    "software" => Some("software".to_string()),
+                    _ => {
+                        self.form_error = Some(t!("home.error.serial_flow_invalid").to_string());
+                        cx.notify();
+                        return false;
+                    }
+                };
+                (
+                    serial_port.clone(),
+                    ProfileOptions::Serial(tabby_core::profile::SerialOptions {
+                        port: serial_port,
+                        baud_rate,
+                        data_bits,
+                        stop_bits,
+                        parity,
+                        flow_control,
+                    }),
+                )
+            }
+            ProfileType::Telnet => {
+                let host = self.form_host.read(cx).value().trim().to_string();
+                if host.is_empty() {
+                    self.form_error = Some(t!("home.error.host_required").to_string());
+                    cx.notify();
+                    return false;
+                }
+                let port = match self.form_port.read(cx).value().trim() {
+                    "" => None,
+                    value => match value.parse::<u16>() {
+                        Ok(port) if port > 0 => Some(port),
+                        _ => {
+                            self.form_error = Some(t!("home.error.port_invalid").to_string());
+                            cx.notify();
+                            return false;
+                        }
+                    },
+                };
+                (
+                    host.clone(),
+                    ProfileOptions::Telnet(tabby_core::profile::TelnetOptions { host, port }),
+                )
+            }
+        };
+
+        let name = if name_value.is_empty() {
+            name_default
+        } else {
+            name_value
+        };
+
         if let Some(editing_id) = self.editing_profile_id {
             if let Some(item) = self
                 .state
@@ -843,43 +1292,15 @@ impl HomeView {
                 .find(|item| item.profile.id == editing_id)
             {
                 item.profile.name = name;
-                if let ProfileOptions::Ssh(ref mut ssh) = item.profile.options {
-                    ssh.host = host;
-                    ssh.port = port;
-                    ssh.user = if user.is_empty() { None } else { Some(user) };
-                    ssh.private_key_path = if key_path.is_empty() {
-                        None
-                    } else {
-                        Some(key_path)
-                    };
-                    ssh.password = if password.is_empty() {
-                        None
-                    } else {
-                        Some(password)
-                    };
-                    ssh.account_id = account_id;
-                }
+                item.profile.options = options;
                 item.profile.group_id = group_id;
                 item.profile.icon = icon;
             }
             self.status_message = Some(t!("home.status.connection_updated").to_string());
         } else {
-            let mut profile = Profile::new_ssh(name, host);
-            if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
-                ssh.port = port;
-                if !user.is_empty() {
-                    ssh.user = Some(user);
-                }
-                if !key_path.is_empty() {
-                    ssh.private_key_path = Some(key_path);
-                }
-                if !password.is_empty() {
-                    ssh.password = Some(password);
-                }
-                ssh.account_id = account_id;
-            }
-            profile.group_id = group_id;
+            let mut profile = Profile::with_options(name, options);
             profile.icon = icon;
+            profile.group_id = group_id;
             self.state.add_profile(profile);
             self.status_message = Some(t!("home.status.connection_saved").to_string());
         }
@@ -1137,6 +1558,44 @@ impl HomeView {
                     ),
                 )
         });
+    }
+
+    /// Reorder a dragged profile to after the drop target and adopt its group.
+    fn drop_profile_on_profile(
+        &mut self,
+        dragged_id: uuid::Uuid,
+        target_id: uuid::Uuid,
+        cx: &mut Context<Self>,
+    ) {
+        if dragged_id == target_id {
+            return;
+        }
+        let Some(from) = self
+            .state
+            .connections
+            .iter()
+            .position(|item| item.profile.id == dragged_id)
+        else {
+            return;
+        };
+        let item = self.state.connections.remove(from);
+        let Some(to) = self
+            .state
+            .connections
+            .iter()
+            .position(|item| item.profile.id == target_id)
+        else {
+            self.state.connections.push(item);
+            cx.emit(HomeEvent::ProfilesChanged);
+            cx.notify();
+            return;
+        };
+        let mut item = item;
+        item.profile.group_id = self.state.connections[to].profile.group_id;
+        item.profile.sort_index = self.state.connections[to].profile.sort_index;
+        self.state.connections.insert((to + 1).min(self.state.connections.len()), item);
+        cx.emit(HomeEvent::ProfilesChanged);
+        cx.notify();
     }
 
     fn assign_profile_to_group(
@@ -1434,6 +1893,9 @@ impl HomeView {
                             .gap_2()
                             .items_center()
                             .mb_2()
+                            .on_drop(cx.listener(move |this, dragged: &DraggedProfile, _, cx| {
+                                this.assign_profile_to_group(dragged.id, Some(group_id), cx);
+                            }))
                             .child(
                                 div()
                                     .text_color(cx.theme().primary)
@@ -1474,6 +1936,9 @@ impl HomeView {
                                 .gap_2()
                                 .items_center()
                                 .mb_2()
+                                .on_drop(cx.listener(|this, dragged: &DraggedProfile, _, cx| {
+                                    this.assign_profile_to_group(dragged.id, None, cx);
+                                }))
                                 .child(
                                     div()
                                         .text_color(cx.theme().muted_foreground)
@@ -1617,8 +2082,10 @@ impl HomeView {
     ) -> impl IntoElement {
         let profile = conn.profile.clone();
         let profile_id = profile.id;
+        let is_selected = self.selected_profile == Some(profile_id);
         let is_ssh = matches!(profile.options, ProfileOptions::Ssh(_));
         let sftp_profile = profile.clone();
+        let drag_name = conn.profile.name.clone();
         let menu = self.connection_context_menu(conn, cx);
 
         v_flex()
@@ -1628,11 +2095,26 @@ impl HomeView {
             .gap_2()
             .rounded(cx.theme().radius)
             .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background)
+            .border_color(if is_selected {
+                cx.theme().primary
+            } else {
+                cx.theme().border
+            })
+            .bg(if is_selected {
+                cx.theme().muted
+            } else {
+                cx.theme().background
+            })
             .hover(|style| style.border_color(cx.theme().primary))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.connect(&profile, cx);
+            }))
+            .on_drag(DraggedProfile { id: profile_id }, move |_, _, _, cx| {
+                let name = drag_name.clone();
+                cx.new(|_| DragGhost { name })
+            })
+            .on_drop(cx.listener(move |this, dragged: &DraggedProfile, _, cx| {
+                this.drop_profile_on_profile(dragged.id, profile_id, cx);
             }))
             .context_menu(menu)
             .child(
@@ -1690,8 +2172,10 @@ impl HomeView {
     ) -> impl IntoElement {
         let profile = conn.profile.clone();
         let profile_id = profile.id;
+        let is_selected = self.selected_profile == Some(profile_id);
         let is_ssh = matches!(profile.options, ProfileOptions::Ssh(_));
         let sftp_profile = profile.clone();
+        let drag_name = conn.profile.name.clone();
         let menu = self.connection_context_menu(conn, cx);
 
         h_flex()
@@ -1701,9 +2185,17 @@ impl HomeView {
             .gap_2()
             .items_center()
             .rounded(cx.theme().radius)
+            .when(is_selected, |el| el.bg(cx.theme().muted))
             .hover(|style| style.bg(cx.theme().muted))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.connect(&profile, cx);
+            }))
+            .on_drag(DraggedProfile { id: profile_id }, move |_, _, _, cx| {
+                let name = drag_name.clone();
+                cx.new(|_| DragGhost { name })
+            })
+            .on_drop(cx.listener(move |this, dragged: &DraggedProfile, _, cx| {
+                this.drop_profile_on_profile(dragged.id, profile_id, cx);
             }))
             .context_menu(menu)
             .child(connection_icon_element(
@@ -1785,6 +2277,10 @@ impl Render for HomeView {
 
         v_flex()
             .size_full()
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.handle_key_down(event, window, cx);
+            }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.render_header(cx))

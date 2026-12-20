@@ -44,6 +44,9 @@ pub struct SerialOptions {
     pub stop_bits: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parity: Option<String>,
+    /// Flow control: "none", "hardware" or "software".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_control: Option<String>,
 }
 
 /// Telnet connection options
@@ -117,6 +120,59 @@ impl Profile {
         }
     }
 
+    /// Create a profile with arbitrary options and a fresh id/timestamp.
+    pub fn with_options(name: String, options: ProfileOptions) -> Self {
+        let now = chrono::Utc::now().to_rfc3339();
+        Self {
+            id: Uuid::new_v4(),
+            name,
+            icon: None,
+            options,
+            group_id: None,
+            sort_index: 0,
+            created_at: now.clone(),
+            updated_at: now,
+        }
+    }
+
+    pub fn new_serial(name: String, port: String) -> Self {
+        let now = chrono::Utc::now().to_rfc3339();
+        Self {
+            id: Uuid::new_v4(),
+            name,
+            icon: None,
+            options: ProfileOptions::Serial(SerialOptions {
+                port,
+                baud_rate: 115200,
+                data_bits: Some(8),
+                stop_bits: Some(1),
+                parity: None,
+                flow_control: None,
+            }),
+            group_id: None,
+            sort_index: 0,
+            created_at: now.clone(),
+            updated_at: now,
+        }
+    }
+
+    pub fn new_telnet(name: String, host: String) -> Self {
+        let now = chrono::Utc::now().to_rfc3339();
+        Self {
+            id: Uuid::new_v4(),
+            name,
+            icon: None,
+            options: ProfileOptions::Telnet(TelnetOptions {
+                host,
+                port: None,
+            }),
+            group_id: None,
+            sort_index: 0,
+            created_at: now.clone(),
+            updated_at: now,
+        }
+    }
+
     pub fn profile_type(&self) -> ProfileType {
         match &self.options {
             ProfileOptions::Local { .. } => ProfileType::Local,
@@ -171,6 +227,30 @@ mod tests {
         value.as_object_mut().unwrap().remove("icon");
         let legacy: Profile = serde_json::from_value(value).unwrap();
         assert!(legacy.icon.is_none());
+    }
+
+    #[test]
+    fn test_serial_and_telnet_profiles() {
+        let serial = Profile::new_serial("Board".to_string(), "/dev/ttyUSB0".to_string());
+        assert_eq!(serial.profile_type(), ProfileType::Serial);
+        let ProfileOptions::Serial(opts) = &serial.options else {
+            panic!("expected serial options");
+        };
+        assert_eq!(opts.port, "/dev/ttyUSB0");
+        assert_eq!(opts.baud_rate, 115200);
+        assert!(opts.flow_control.is_none());
+
+        let telnet = Profile::new_telnet("Switch".to_string(), "10.0.0.1".to_string());
+        assert_eq!(telnet.profile_type(), ProfileType::Telnet);
+        let ProfileOptions::Telnet(opts) = &telnet.options else {
+            panic!("expected telnet options");
+        };
+        assert_eq!(opts.host, "10.0.0.1");
+        assert_eq!(opts.port, None);
+
+        let json = serde_json::to_string(&serial).unwrap();
+        let decoded: Profile = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.profile_type(), ProfileType::Serial);
     }
 
     #[test]

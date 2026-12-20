@@ -27,11 +27,12 @@ use tabby_terminal::color::ColorScheme;
 use tabby_terminal::terminal::TerminalSize;
 use tabby_terminal::view::{InputWriter, TerminalView, TerminalViewConfig};
 use tabby_terminal::vterm::{ChannelListener, CursorShapeKind, TerminalCore};
+use tabby_terminal::zmodem::{ZmodemEvent, ZmodemMonitor};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
 use crate::home::HomeView;
-use crate::session::{self, SshCommand, SshLaunchConfig};
+use crate::session::{self, SessionCommand, SshLaunchConfig};
 use crate::settings::{SettingsEvent, SettingsView};
 use crate::sftp_session::{self, SftpCommand, SftpRefresh, SftpResponse};
 use crate::sftp_view::SftpView;
@@ -140,18 +141,18 @@ impl InputWriter for PtyInputWriter {
     }
 }
 
-/// An InputWriter that forwards bytes to a background SSH session.
-struct SshInputWriter {
-    commands: UnboundedSender<SshCommand>,
+/// An InputWriter that forwards bytes to a background session worker.
+struct ChannelInputWriter {
+    commands: UnboundedSender<SessionCommand>,
 }
 
-impl InputWriter for SshInputWriter {
+impl InputWriter for ChannelInputWriter {
     fn write(&self, bytes: &[u8]) {
-        let _ = self.commands.send(SshCommand::Input(bytes.to_vec()));
+        let _ = self.commands.send(SessionCommand::Input(bytes.to_vec()));
     }
 
     fn resize(&self, cols: u16, rows: u16) {
-        let _ = self.commands.send(SshCommand::Resize { cols, rows });
+        let _ = self.commands.send(SessionCommand::Resize { cols, rows });
     }
 }
 
@@ -161,7 +162,13 @@ enum TabSession {
         session: Arc<Mutex<Option<LocalPtySession>>>,
     },
     Ssh {
-        commands: UnboundedSender<SshCommand>,
+        commands: UnboundedSender<SessionCommand>,
+    },
+    Serial {
+        commands: UnboundedSender<SessionCommand>,
+    },
+    Telnet {
+        commands: UnboundedSender<SessionCommand>,
     },
     Sftp {
         commands: UnboundedSender<SftpCommand>,
@@ -178,8 +185,10 @@ impl TabSession {
                     session.shutdown();
                 }
             }
-            TabSession::Ssh { commands } => {
-                let _ = commands.send(SshCommand::Shutdown);
+            TabSession::Ssh { commands }
+            | TabSession::Serial { commands }
+            | TabSession::Telnet { commands } => {
+                let _ = commands.send(SessionCommand::Shutdown);
             }
             TabSession::Sftp { commands } => {
                 let _ = commands.send(SftpCommand::Shutdown);
@@ -342,24 +351,8 @@ impl WorkspaceView {
         let tab = match &profile.options {
             ProfileOptions::Local { command } => self.build_local_tab(title, command.clone(), cx),
             ProfileOptions::Ssh(_) => self.build_ssh_tab(profile, title, cx),
-            ProfileOptions::Serial(serial) => self.build_message_tab(
-                title,
-                t!(
-                    "workspace.notice.serial_unsupported",
-                    port = serial.port,
-                    baud = serial.baud_rate
-                ),
-                cx,
-            ),
-            ProfileOptions::Telnet(telnet) => self.build_message_tab(
-                title,
-                t!(
-                    "workspace.notice.telnet_unsupported",
-                    host = telnet.host,
-                    port = telnet.port.unwrap_or(23)
-                ),
-                cx,
-            ),
+            ProfileOptions::Serial(_) => self.build_serial_tab(profile, title, cx),
+            ProfileOptions::Telnet(_) => self.build_telnet_tab(profile, title, cx),
         };
         self.push_tab(tab, cx);
     }
@@ -414,6 +407,7 @@ impl WorkspaceView {
             (shell, Vec::new())
         };
 
+        let tab_id = Uuid::new_v4();
         match LocalPtySession::spawn(&shell, args, 80, 24, term_handle) {
             Ok((session, wake_rx)) => {
                 let session = Arc::new(Mutex::new(Some(session)));
@@ -437,20 +431,27 @@ impl WorkspaceView {
                     });
 
                 let terminal_weak = terminal.downgrade();
-                let output_task = cx.spawn(async move |_this, cx| {
+                let output_task = cx.spawn(async move |this, cx| {
                     while notify_rx.recv().await.is_some() {
                         let updated = terminal_weak.update(cx, |view, cx| {
                             let _ = view.core_mut().drain_events();
+                            let title = view.core().title().map(str::to_string);
                             cx.notify();
+                            title
                         });
-                        if updated.is_err() {
-                            break;
+                        match updated {
+                            Ok(Some(title)) => {
+                                let _ = this
+                                    .update(cx, |this, cx| this.set_tab_title(tab_id, title, cx));
+                            }
+                            Ok(None) => {}
+                            Err(_) => break,
                         }
                     }
                 });
 
                 TabEntry {
-                    id: Uuid::new_v4(),
+                    id: tab_id,
                     title: SharedString::new(title),
                     content: TabContent::Terminal(terminal),
                     session: TabSession::Local { session },
@@ -498,9 +499,10 @@ impl WorkspaceView {
         );
         core.input(status.as_bytes());
 
-        let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SshCommand>();
+        let tab_id = Uuid::new_v4();
+        let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SessionCommand>();
         let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
-        let writer: Arc<Mutex<dyn InputWriter>> = Arc::new(Mutex::new(SshInputWriter {
+        let writer: Arc<Mutex<dyn InputWriter>> = Arc::new(Mutex::new(ChannelInputWriter {
             commands: command_tx.clone(),
         }));
 
@@ -521,26 +523,146 @@ impl WorkspaceView {
             );
         }
 
-        let terminal_weak = terminal.downgrade();
-        let output_task = cx.spawn(async move |_this, cx| {
-            while let Some(bytes) = output_rx.recv().await {
-                let updated = terminal_weak.update(cx, |view, cx| {
-                    view.feed_input(&bytes, cx);
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        });
+        let output_task = Self::spawn_output_task(&terminal, output_rx, tab_id, cx);
 
         TabEntry {
-            id: Uuid::new_v4(),
+            id: tab_id,
             title: SharedString::new(title),
             content: TabContent::Terminal(terminal),
             session: TabSession::Ssh {
                 commands: command_tx,
             },
             ssh_profile: Some(profile.clone()),
+            _output_task: Some(output_task),
+        }
+    }
+
+    fn build_serial_tab(
+        &mut self,
+        profile: &Profile,
+        title: String,
+        cx: &mut Context<Self>,
+    ) -> TabEntry {
+        let Some(config) = session::serial_config_from_profile(profile) else {
+            return self.build_message_tab(
+                title,
+                t!("workspace.error.invalid_serial_config").to_string(),
+                cx,
+            );
+        };
+
+        let view_config = self.terminal_view_config(cx);
+        let scheme = self.terminal_color_scheme(cx);
+        let size = TerminalSize { cols: 80, rows: 24 };
+        let mut core = TerminalCore::with_history(size, &scheme, view_config.scrollback_lines);
+        let status = format!(
+            "\x1b[38;5;244m{}\x1b[0m\r\n",
+            t!(
+                "workspace.serial.connecting",
+                port = config.port_name,
+                baud = config.baud_rate
+            )
+        );
+        core.input(status.as_bytes());
+
+        let tab_id = Uuid::new_v4();
+        let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SessionCommand>();
+        let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let writer: Arc<Mutex<dyn InputWriter>> = Arc::new(Mutex::new(ChannelInputWriter {
+            commands: command_tx.clone(),
+        }));
+        let terminal =
+            cx.new(|cx| TerminalView::new(core, view_config, cx).with_input_writer(writer));
+
+        let worker_output = output_tx.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("tabby-serial".into())
+            .spawn(move || session::run_serial_session(config, command_rx, output_tx))
+        {
+            let _ = worker_output.send(
+                format!(
+                    "\r\n\x1b[31m{}\x1b[0m\r\n",
+                    t!("workspace.error.serial_thread_failed", error = error)
+                )
+                .into_bytes(),
+            );
+        }
+
+        let output_task = Self::spawn_output_task(&terminal, output_rx, tab_id, cx);
+
+        TabEntry {
+            id: tab_id,
+            title: SharedString::new(title),
+            content: TabContent::Terminal(terminal),
+            session: TabSession::Serial {
+                commands: command_tx,
+            },
+            ssh_profile: None,
+            _output_task: Some(output_task),
+        }
+    }
+
+    fn build_telnet_tab(
+        &mut self,
+        profile: &Profile,
+        title: String,
+        cx: &mut Context<Self>,
+    ) -> TabEntry {
+        let Some(config) = session::telnet_config_from_profile(profile) else {
+            return self.build_message_tab(
+                title,
+                t!("workspace.error.invalid_telnet_config").to_string(),
+                cx,
+            );
+        };
+
+        let view_config = self.terminal_view_config(cx);
+        let scheme = self.terminal_color_scheme(cx);
+        let size = TerminalSize { cols: 80, rows: 24 };
+        let mut core = TerminalCore::with_history(size, &scheme, view_config.scrollback_lines);
+        let status = format!(
+            "\x1b[38;5;244m{}\x1b[0m\r\n",
+            t!(
+                "workspace.telnet.connecting",
+                host = config.host,
+                port = config.port
+            )
+        );
+        core.input(status.as_bytes());
+
+        let tab_id = Uuid::new_v4();
+        let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SessionCommand>();
+        let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let writer: Arc<Mutex<dyn InputWriter>> = Arc::new(Mutex::new(ChannelInputWriter {
+            commands: command_tx.clone(),
+        }));
+        let terminal =
+            cx.new(|cx| TerminalView::new(core, view_config, cx).with_input_writer(writer));
+
+        let worker_output = output_tx.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("tabby-telnet".into())
+            .spawn(move || session::run_telnet_session(config, command_rx, output_tx))
+        {
+            let _ = worker_output.send(
+                format!(
+                    "\r\n\x1b[31m{}\x1b[0m\r\n",
+                    t!("workspace.error.telnet_thread_failed", error = error)
+                )
+                .into_bytes(),
+            );
+        }
+
+        let output_task = Self::spawn_output_task(&terminal, output_rx, tab_id, cx);
+
+        TabEntry {
+            id: tab_id,
+            title: SharedString::new(title),
+            content: TabContent::Terminal(terminal),
+            session: TabSession::Telnet {
+                commands: command_tx,
+            },
+            ssh_profile: None,
             _output_task: Some(output_task),
         }
     }
@@ -621,9 +743,74 @@ impl WorkspaceView {
         }
     }
 
-    pub fn switch_to_home(&mut self, cx: &mut Context<Self>) {
+    /// Forward a background session's output channel into a terminal view and
+    /// keep the tab title in sync with OSC title updates.
+    fn spawn_output_task(
+        terminal: &Entity<TerminalView>,
+        mut output_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+        tab_id: Uuid,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let terminal_weak = terminal.downgrade();
+        cx.spawn(async move |this, cx| {
+            let mut zmodem = ZmodemMonitor::new();
+            let mut zmodem_notified = false;
+            while let Some(bytes) = output_rx.recv().await {
+                if !zmodem_notified {
+                    let events = zmodem.feed(&bytes);
+                    let message = if events.contains(&ZmodemEvent::ReceiveDetected) {
+                        Some(t!("workspace.zmodem.receive_detected"))
+                    } else if events.contains(&ZmodemEvent::SendDetected) {
+                        Some(t!("workspace.zmodem.send_detected"))
+                    } else {
+                        None
+                    };
+                    if let Some(message) = message {
+                        zmodem_notified = true;
+                        let notice = format!("\r\n\x1b[33m{message}\x1b[0m\r\n");
+                        let _ = terminal_weak.update(cx, |view, cx| {
+                            view.feed_input(notice.as_bytes(), cx);
+                        });
+                        std::thread::spawn(move || {
+                            let _ = crate::notifications::Notifier::notify_info(
+                                t!("workspace.zmodem.title"),
+                                &message,
+                            );
+                        });
+                    }
+                }
+                let updated = terminal_weak.update(cx, |view, cx| {
+                    view.feed_input(&bytes, cx);
+                    view.core().title().map(str::to_string)
+                });
+                match updated {
+                    Ok(Some(title)) => {
+                        let _ = this.update(cx, |this, cx| this.set_tab_title(tab_id, title, cx));
+                    }
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
+            }
+        })
+    }
+
+    fn set_tab_title(&mut self, tab_id: Uuid, title: String, cx: &mut Context<Self>) {
+        let title = title.trim();
+        if title.is_empty() {
+            return;
+        }
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
+            if tab.title.as_ref() != title {
+                tab.title = SharedString::new(title.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn switch_to_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active = ActiveTab::Home;
         self.show_settings = false;
+        self.home.update(cx, |home, cx| home.focus(window, cx));
         cx.notify();
     }
 
@@ -746,8 +933,8 @@ impl WorkspaceView {
                 .active(home_active)
                 .on_click({
                     let view = view.clone();
-                    move |_, _, cx| {
-                        view.update(cx, |this, cx| this.switch_to_home(cx));
+                    move |_, window, cx| {
+                        view.update(cx, |this, cx| this.switch_to_home(window, cx));
                     }
                 });
 
@@ -849,8 +1036,8 @@ impl WorkspaceView {
                 .selected(home_active)
                 .on_click({
                     let view = view.clone();
-                    move |_, _, cx| {
-                        view.update(cx, |this, cx| this.switch_to_home(cx));
+                    move |_, window, cx| {
+                        view.update(cx, |this, cx| this.switch_to_home(window, cx));
                     }
                 }),
         );
@@ -937,7 +1124,7 @@ impl WorkspaceView {
                         }),
                 ),
             )
-            .on_click(move |index: &usize, _, cx| {
+            .on_click(move |index: &usize, window, cx| {
                 let index = *index;
                 let tab_id = if index == 0 {
                     None
@@ -945,7 +1132,7 @@ impl WorkspaceView {
                     tab_ids.get(index - 1).copied()
                 };
                 click_view.update(cx, |this, cx| match tab_id {
-                    None => this.switch_to_home(cx),
+                    None => this.switch_to_home(window, cx),
                     Some(id) => this.switch_tab(id, cx),
                 });
             })
@@ -990,6 +1177,7 @@ impl Render for WorkspaceView {
         let vertical = tab_position == "left" || tab_position == "right";
         let right = tab_position == "right";
         let bottom = tab_position == "bottom";
+        let window_padding = appearance.window_padding as f32;
 
         let content: AnyElement = match self.active {
             ActiveTab::Home => {
@@ -1015,6 +1203,7 @@ impl Render for WorkspaceView {
         let mut root = div()
             .size_full()
             .relative()
+            .p(px(window_padding))
             .bg(cx.theme().background)
             .track_focus(&focus_handle);
         if show_tab_bar {

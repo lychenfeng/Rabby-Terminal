@@ -2,7 +2,7 @@
 
 > 依据 `../REQUIREMENTS.md`（v2.0 完整版）与 `../AGENTS.md`（架构）拆分。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成
-> **当前状态：M-A/M-B/M-C/M-D(大部分)/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分) 已完成，393 测试通过（4 ignored）**。
+> **当前状态：M-A/M-B/M-C/M-D/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分) 已完成，426 测试通过（4 ignored）**。
 
 ## 里程碑（对应 `REQUIREMENTS.md` §18）
 
@@ -41,7 +41,7 @@
   - [x] 文件/文件夹递归上传下载（跳过符号链接），上传 / 下载按钮与目标面板自动刷新
   - [x] 远程新建文件夹 / 重命名 / 删除（删除二次确认）
   - [x] 入口：Home 卡片/行「SFTP」按钮、右键「打开 SFTP」、已连接 SSH 标签页 `⋯` 下拉菜单 → `SFTP`
-  - [ ] 传输进度/取消/断点续传、拖拽传输、本地面板写操作、终端与 SFTP 连接共享
+  - [ ] 断点续传、终端与 SFTP 连接共享（进度/取消、拖拽传输、本地面板新建/重命名/删除已完成）
 - [x] T-B05 快速连接、会话保活（FR-SSH13/16）— **parse_ssh_url + keepalive**
 
 ## M-C 配置与设置
@@ -56,15 +56,15 @@
 
 ## M-D 扩展连接
 
-- [x] T-D01 串口连接（FR-C01/C02）— **tabby-serial crate**
-- [x] T-D02 Telnet 连接（FR-N01）— **tabby-telnet crate（RFC 854 IAC）**
-- [~] T-D03 Zmodem 传输（FR-SSH12）— **zmodem.rs 检测已实现（P2）；完整 rz/sz 传输待补**
-- [x] T-D04 X11 转发、登录脚本、算法自定义、导入器（FR-SSH09/10/14/15）— **x11.rs/login_script.rs/algorithms.rs/importers.rs**
+- [x] T-D01 串口连接（FR-C01/C02）— **tabby-serial crate + 应用内交互式标签页 + Home 串口表单（端口/波特率/数据位/校验/停止位/流控）**；FR-C03..C06（readline/hex/换行转换/自动重连）待补
+- [x] T-D02 Telnet 连接（FR-N01）— **tabby-telnet crate（RFC 854 IAC）+ 应用内交互式标签页 + Home Telnet 表单**；NAWS 等选项协商待补
+- [~] T-D03 Zmodem 传输（FR-SSH12）— **zmodem.rs 检测已接入 SSH/串口/Telnet 输出流并提示+桌面通知（P2）；完整 rz/sz 传输待补**
+- [x] T-D04 X11 转发、登录脚本、算法自定义、导入器（FR-SSH09/10/14/15）— **x11.rs/login_script.rs/algorithms.rs/importers.rs**；跳板机 direct-tcpip 隧道已实现（jump.rs `connect_via_jumps` / `connect_through_jump`，Home 表单含跳板机字段）
 
 ## M-E 平台与打磨
 
-- [x] T-E01 托盘、原生菜单、拖放、通知（FR-PL02/03/05/08）— **tray.rs + notifications.rs（拖放待补）**
-- [x] T-E02 Portable 模式、URL 协议、自动更新（FR-PL04/06/07）— **portable.rs + url_handler.rs + updater.rs**
+- [x] T-E01 托盘、原生菜单、拖放、通知（FR-PL02/03/05/08）— **tray.rs 已接入主程序（新建标签/设置/退出）；notifications.rs 已接入 Zmodem/更新通知（文件拖放待补）**
+- [x] T-E02 Portable 模式、URL 协议、自动更新（FR-PL04/06/07）— **portable.rs + url_handler.rs（启动参数 URL 分发）+ updater.rs（启动检查更新并通知）**
 - [ ] T-E03 NFR 优化：性能/内存/启动/可访问性
 
 ## M-F 配置同步 + Home 首页
@@ -86,8 +86,8 @@
 - [x] T-F10 GPUI 应用壳 + Home 落地页（FR-H01）— **home.rs HomeView，作为固定首页标签页；首次启动自动导入 ~/.ssh/config**
 - [x] T-F11 分组分区布局（网格/列表、未分组、空状态）（FR-H02..H05）— **按分组分区展示，「未分组」区 + 空状态引导**
 - [x] T-F12 连接项渲染与一键连接（FR-A01）— **点击卡片/行新开标签页；SSH 卡片/行含「SFTP」快捷入口；含新建 SSH 连接表单、导入 SSH 配置、本地终端**
-- [~] T-F13 搜索/过滤/键位导航（FR-A03/A04）— 过滤逻辑与搜索框 UI 已有，搜索框编辑与键位导航待补
-- [x] T-F14 分组管理（增删改/拖拽/排序/图标颜色）（FR-G01..G05）— 增删改/分组指派/持久化已实现，拖拽待补
+- [x] T-F13 搜索/过滤/键位导航（FR-A03/A04）— 搜索框实时过滤 + ↑↓ 选择、Enter 连接、Esc 清空
+- [x] T-F14 分组管理（增删改/拖拽/排序/图标颜色）（FR-G01..G05）— 增删改/分组指派/图标选择/持久化 + 卡片/行拖拽排序与拖入分组已实现
 - [x] T-F15 右键上下文菜单（FR-A02）— **home.rs ContextMenuState + 连接/打开 SFTP（仅 SSH）/编辑/克隆/移动到分组/删除动作**
 - [x] T-F16 与凭据集成（FR-HC01/HC02）— **home.rs vault lookup/store；连接表单支持保存密码/私钥**
 - [x] T-F17 同步状态可视化与错误提示 — **home.rs SyncStatusInfo status bar**（设置页同步结果与首页状态栏联动）

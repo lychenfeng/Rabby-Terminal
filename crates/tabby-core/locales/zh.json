@@ -189,6 +189,10 @@
     },
     "time": {
       "just_now": "刚刚"
+    },
+    "update": {
+      "title": "发现新版本",
+      "available": "Rabby Terminal {latest} 已发布。"
     }
   },
   "home": {
@@ -202,7 +206,15 @@
         "password": "密码（可选）",
         "account": "已保存账号（可选，点击选择）",
         "group": "分组（可选，点击选择）",
-        "icon": "图标"
+        "icon": "图标",
+        "type": "连接类型",
+        "serial_port": "串口",
+        "baud_rate": "波特率",
+        "data_bits": "数据位",
+        "parity": "校验位",
+        "stop_bits": "停止位",
+        "flow_control": "流控",
+        "jump_host": "跳板机（可选）"
       },
       "placeholder": {
         "name": "默认与主机相同",
@@ -210,15 +222,23 @@
         "user": "默认当前系统用户",
         "password": "留空时会尝试 ~/.ssh 下的默认私钥",
         "account": "不使用已保存账号",
-        "icon": "默认（按连接类型）"
+        "icon": "默认（按连接类型）",
+        "serial_port": "/dev/ttyUSB0 或 COM3",
+        "baud_rate": "115200",
+        "jump_host": "user@bastion.example.com:22"
       },
       "form_title_edit": "编辑 SSH 连接",
       "form_title_new": "新建 SSH 连接",
-      "form_hint": "Enter 保存 · Esc 取消",
+      "form_hint": "显示的字段取决于连接类型。串口：端口、波特率、数据位、校验位、停止位；Telnet：主机与端口。",
       "save_changes": "保存修改",
       "save": "保存连接",
       "icon": {
         "default": "默认"
+      },
+      "type": {
+        "ssh": "SSH",
+        "serial": "串口",
+        "telnet": "Telnet"
       }
     },
     "group": {
@@ -252,7 +272,13 @@
       "group_name_required": "分组名称不能为空",
       "group_exists": "已存在同名分组",
       "home_dir_unavailable": "无法定位用户主目录",
-      "ssh_config_unreadable": "未找到或无法读取 ~/.ssh/config: {error}"
+      "ssh_config_unreadable": "未找到或无法读取 ~/.ssh/config: {error}",
+      "serial_port_required": "请填写串口",
+      "serial_baud_invalid": "波特率必须为正数",
+      "serial_data_bits_invalid": "数据位必须为 5、6、7 或 8",
+      "serial_stop_bits_invalid": "停止位必须为 1 或 2",
+      "serial_parity_invalid": "校验位必须为 none、odd 或 even",
+      "serial_flow_invalid": "流控必须为 none、hardware 或 software"
     },
     "search": {
       "placeholder": "搜索连接..."
@@ -322,7 +348,11 @@
       "downloading": "正在下载 {name} ...",
       "creating_folder": "正在创建文件夹...",
       "renaming": "正在重命名...",
-      "deleting": "正在删除..."
+      "deleting": "正在删除...",
+      "cancelling": "正在取消…",
+      "cancelled": "传输已取消",
+      "progress": "正在传输 {name} · {percent}%（{transferred} / {total}）",
+      "progress_unknown": "正在传输 {name} · {transferred}"
     },
     "error": {
       "select_upload": "请先在左侧选择要上传的文件或文件夹",
@@ -332,11 +362,13 @@
       "read_local_dir": "无法读取本地目录 {path}: {error}",
       "name_empty": "名称不能为空",
       "name_invalid": "名称无效",
-      "name_separator": "名称不能包含路径分隔符"
+      "name_separator": "名称不能包含路径分隔符",
+      "select_local": "请先在左侧选择本地文件或文件夹"
     },
     "local": {
       "title": "💻 本地计算机",
-      "loading": "正在加载本地目录..."
+      "loading": "正在加载本地目录...",
+      "new_folder_button": "+ 文件夹"
     },
     "parent": "↑ 上级",
     "column": {
@@ -376,7 +408,8 @@
         "deleted": "已删除 {path}",
         "renamed": "已重命名为 {new}"
       }
-    }
+    },
+    "cancel_button": "取消"
   },
   "workspace": {
     "notice": {
@@ -393,10 +426,25 @@
       "invalid_ssh_config": "无效的 SSH 配置",
       "ssh_thread_failed": "[SSH] 无法启动 SSH 线程: {error}",
       "sftp_needs_ssh": "只有 SSH 连接支持 SFTP",
-      "sftp_thread_failed": "无法启动 SFTP 线程"
+      "sftp_thread_failed": "无法启动 SFTP 线程",
+      "invalid_serial_config": "无效的串口连接配置。",
+      "invalid_telnet_config": "无效的 Telnet 连接配置。",
+      "serial_thread_failed": "启动串口会话线程失败：{error}",
+      "telnet_thread_failed": "启动 Telnet 会话线程失败：{error}"
     },
     "ssh": {
       "connecting": "正在连接 {user}@{host}:{port} ..."
+    },
+    "serial": {
+      "connecting": "正在连接串口 {port}（{baud} baud）…"
+    },
+    "telnet": {
+      "connecting": "正在连接 Telnet {host}:{port}…"
+    },
+    "zmodem": {
+      "title": "Zmodem",
+      "receive_detected": "检测到 Zmodem 传输请求（rz）。暂不支持自动传输文件。",
+      "send_detected": "检测到 Zmodem 传输请求（sz）。暂不支持自动传输文件。"
     }
   },
   "session": {
@@ -404,7 +452,12 @@
       "ssh_runtime": "无法启动 SSH 运行时: {error}",
       "connect": "连接失败: {error}",
       "open_shell": "打开远程终端失败: {error}",
-      "no_credentials": "未配置密码或私钥（请在连接中填写密码或私钥路径，或在 ~/.ssh 下放置 id_ed25519 / id_rsa）"
+      "no_credentials": "未配置密码或私钥（请在连接中填写密码或私钥路径，或在 ~/.ssh 下放置 id_ed25519 / id_rsa）",
+      "serial_open": "打开串口失败：{error}",
+      "serial_write": "写入串口失败：{error}",
+      "telnet_connect": "连接 Telnet 服务器失败：{error}",
+      "telnet_write": "写入 Telnet 服务器失败：{error}",
+      "invalid_jump_host": "无效的跳板机：{spec}"
     },
     "status": {
       "ended": "[SSH 会话已结束]"

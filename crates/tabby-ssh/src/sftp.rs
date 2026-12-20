@@ -1,6 +1,14 @@
 use anyhow::{Context, Result};
 use russh_sftp::client::SftpSession;
-use tokio::io::AsyncWriteExt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// Outcome of a streaming transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferOutcome {
+    Completed,
+    Cancelled,
+}
 
 
 /// High-level SFTP client wrapping russh-sftp.
@@ -159,6 +167,24 @@ impl SftpClient {
 
     /// Upload a local file to the remote path, streaming the contents.
     pub async fn upload(&self, local_path: &str, remote_path: &str) -> Result<()> {
+        let cancel = AtomicBool::new(false);
+        let outcome = self
+            .upload_with_progress(local_path, remote_path, &cancel, &mut |_| {})
+            .await?;
+        if outcome == TransferOutcome::Cancelled {
+            anyhow::bail!("Upload cancelled");
+        }
+        Ok(())
+    }
+
+    /// Upload a local file with progress reporting and cancellation support.
+    pub async fn upload_with_progress(
+        &self,
+        local_path: &str,
+        remote_path: &str,
+        cancel: &AtomicBool,
+        on_progress: &mut dyn FnMut(u64),
+    ) -> Result<TransferOutcome> {
         let mut local = tokio::fs::File::open(local_path)
             .await
             .with_context(|| format!("Failed to open local file {}", local_path))?;
@@ -167,18 +193,54 @@ impl SftpClient {
             .create(remote_path)
             .await
             .with_context(|| format!("Failed to create remote file {}", remote_path))?;
-        tokio::io::copy(&mut local, &mut remote)
-            .await
-            .with_context(|| format!("Failed to upload {} to {}", local_path, remote_path))?;
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut transferred = 0u64;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = remote.close().await;
+                return Ok(TransferOutcome::Cancelled);
+            }
+            let read = local
+                .read(&mut buffer)
+                .await
+                .with_context(|| format!("Failed to read local file {}", local_path))?;
+            if read == 0 {
+                break;
+            }
+            remote
+                .write_all(&buffer[..read])
+                .await
+                .with_context(|| format!("Failed to write remote file {}", remote_path))?;
+            transferred += read as u64;
+            on_progress(transferred);
+        }
         remote
             .close()
             .await
             .with_context(|| format!("Failed to close remote file {}", remote_path))?;
-        Ok(())
+        Ok(TransferOutcome::Completed)
     }
 
     /// Download a remote file to a local path, streaming the contents.
     pub async fn download(&self, remote_path: &str, local_path: &str) -> Result<()> {
+        let cancel = AtomicBool::new(false);
+        let outcome = self
+            .download_with_progress(remote_path, local_path, &cancel, &mut |_| {})
+            .await?;
+        if outcome == TransferOutcome::Cancelled {
+            anyhow::bail!("Download cancelled");
+        }
+        Ok(())
+    }
+
+    /// Download a remote file with progress reporting and cancellation support.
+    pub async fn download_with_progress(
+        &self,
+        remote_path: &str,
+        local_path: &str,
+        cancel: &AtomicBool,
+        on_progress: &mut dyn FnMut(u64),
+    ) -> Result<TransferOutcome> {
         let mut remote = self
             .session
             .open(remote_path)
@@ -187,9 +249,28 @@ impl SftpClient {
         let mut local = tokio::fs::File::create(local_path)
             .await
             .with_context(|| format!("Failed to create local file {}", local_path))?;
-        tokio::io::copy(&mut remote, &mut local)
-            .await
-            .with_context(|| format!("Failed to download {} to {}", remote_path, local_path))?;
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut transferred = 0u64;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = local.flush().await;
+                let _ = remote.close().await;
+                return Ok(TransferOutcome::Cancelled);
+            }
+            let read = remote
+                .read(&mut buffer)
+                .await
+                .with_context(|| format!("Failed to read remote file {}", remote_path))?;
+            if read == 0 {
+                break;
+            }
+            local
+                .write_all(&buffer[..read])
+                .await
+                .with_context(|| format!("Failed to write local file {}", local_path))?;
+            transferred += read as u64;
+            on_progress(transferred);
+        }
         local
             .flush()
             .await
@@ -198,7 +279,7 @@ impl SftpClient {
             .close()
             .await
             .with_context(|| format!("Failed to close remote file {}", remote_path))?;
-        Ok(())
+        Ok(TransferOutcome::Completed)
     }
 
     /// Close the SFTP session.

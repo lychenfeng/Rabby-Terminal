@@ -15,8 +15,9 @@ pub struct JumpHost {
 
 /// Establish a multi-hop SSH connection through a chain of jump hosts.
 ///
-/// Each jump host is connected in sequence; the final connection is made
-/// through a direct-tcpip channel on the last jump host.
+/// Each hop opens a `direct-tcpip` channel on the previous session and runs
+/// the next SSH handshake over that stream. The returned session keeps the
+/// whole chain alive.
 pub async fn connect_via_jumps(
     jumps: &[JumpHost],
     target_host: &str,
@@ -25,8 +26,7 @@ pub async fn connect_via_jumps(
     target_credentials: SshCredentials,
     known_hosts: Arc<Mutex<KnownHosts>>,
 ) -> Result<SshSession> {
-    if jumps.is_empty() {
-        // No jump hosts: direct connection.
+    let Some(first) = jumps.first() else {
         return SshSession::connect(
             target_host,
             target_port,
@@ -35,11 +35,9 @@ pub async fn connect_via_jumps(
             known_hosts,
         )
         .await;
-    }
+    };
 
-    // Connect to the first jump host.
-    let first = &jumps[0];
-    let mut session = SshSession::connect(
+    let mut current = SshSession::connect_accepting_new_hosts(
         &first.host,
         first.port,
         &first.user,
@@ -49,29 +47,50 @@ pub async fn connect_via_jumps(
     .await
     .with_context(|| format!("Failed to connect to jump host {}:{}", first.host, first.port))?;
 
-    // For intermediate jump hosts, we would open direct-tcpip channels
-    // and run SSH over them. For now, we connect directly to each jump
-    // in sequence (simplified; full multiplexing is a future enhancement).
-    //
-    // TODO: Implement proper channel-based tunneling for intermediate hops.
-    // For single-jump scenarios, connect to the target through the jump's channel.
-
-    if jumps.len() == 1 {
-        // Single jump: open a direct-tcpip channel to the target and
-        // run SSH over it. This requires access to the underlying Handle,
-        // which SshSession doesn't expose yet. For now, connect directly.
-        // The full implementation will be added when SshSession exposes its Handle.
-        tracing::info!(
-            "Connecting to {}:{} via jump host {}:{}",
-            target_host,
-            target_port,
-            first.host,
-            first.port
-        );
+    for next in &jumps[1..] {
+        let channel = current.open_direct_tcpip(&next.host, next.port).await?;
+        let mut session = SshSession::connect_over_stream(
+            &next.host,
+            next.port,
+            &next.user,
+            next.credentials.clone(),
+            known_hosts.clone(),
+            channel.into_stream(),
+            true,
+        )
+        .await
+        .with_context(|| format!("Failed to connect to jump host {}:{}", next.host, next.port))?;
+        session.set_keepalive(current);
+        current = session;
     }
 
-    // Fallback: direct connection (placeholder until channel tunneling is implemented).
-    SshSession::connect(
+    let channel = current.open_direct_tcpip(target_host, target_port).await?;
+    let mut target = SshSession::connect_over_stream(
+        target_host,
+        target_port,
+        target_user,
+        target_credentials,
+        known_hosts,
+        channel.into_stream(),
+        true,
+    )
+    .await
+    .with_context(|| format!("Failed to connect to {target_host}:{target_port} through jump host"))?;
+    target.set_keepalive(current);
+    Ok(target)
+}
+
+/// Connect to a target through a single jump host using direct-tcpip tunneling.
+pub async fn connect_through_jump(
+    jump: &JumpHost,
+    target_host: &str,
+    target_port: u16,
+    target_user: &str,
+    target_credentials: SshCredentials,
+    known_hosts: Arc<Mutex<KnownHosts>>,
+) -> Result<SshSession> {
+    connect_via_jumps(
+        std::slice::from_ref(jump),
         target_host,
         target_port,
         target_user,
@@ -81,62 +100,34 @@ pub async fn connect_via_jumps(
     .await
 }
 
-/// Connect to a target through a single jump host using direct-tcpip tunneling.
-///
-/// This opens a direct-tcpip channel on the jump host's SSH connection and
-/// runs the SSH protocol over that channel to reach the final target.
-pub async fn connect_through_jump(
-    jump: &JumpHost,
-    target_host: &str,
-    target_port: u16,
-    target_user: &str,
-    target_credentials: SshCredentials,
-    known_hosts: Arc<Mutex<KnownHosts>>,
-) -> Result<SshSession> {
-    // Connect to the jump host.
-    let mut jump_session = SshSession::connect(
-        &jump.host,
-        jump.port,
-        &jump.user,
-        jump.credentials.clone(),
-        known_hosts.clone(),
-    )
-    .await
-    .with_context(|| {
-        format!(
-            "Failed to connect to jump host {}:{}",
-            jump.host, jump.port
-        )
-    })?;
+/// Parse a jump host specification of the form `[user@]host[:port]`.
+pub fn parse_jump_spec(spec: &str) -> Option<JumpHostFields> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return None;
+    }
+    let (user, host_port) = match spec.split_once('@') {
+        Some((user, rest)) => (Some(user.to_string()), rest),
+        None => (None, spec),
+    };
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok() => {
+            (host.to_string(), port.parse::<u16>().ok())
+        }
+        _ => (host_port.to_string(), None),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some(JumpHostFields { user, host, port })
+}
 
-    // Open a direct-tcpip channel to the target through the jump host.
-    // The channel provides a raw stream that we can run SSH over.
-    //
-    // Note: This requires the SshSession to expose its underlying russh Handle
-    // for channel operations. Until then, we document the intended flow:
-    //
-    // 1. jump_session.handle.channel_open_direct_tcpip(target_host, target_port, ...)
-    // 2. Get a Channel<Msg> from the result
-    // 3. Use channel.make_reader() / make_writer() as the stream
-    // 4. client::connect_stream(config, channel_stream, handler) for the target
-    //
-    // For now, fall back to a direct connection.
-    tracing::info!(
-        "Tunneling to {}:{} through jump {}:{}",
-        target_host,
-        target_port,
-        jump.host,
-        jump.port
-    );
-
-    SshSession::connect(
-        target_host,
-        target_port,
-        target_user,
-        target_credentials,
-        known_hosts,
-    )
-    .await
+/// Parsed fields of a jump host specification (before credentials are resolved).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JumpHostFields {
+    pub user: Option<String>,
+    pub host: String,
+    pub port: Option<u16>,
 }
 
 #[cfg(test)]
@@ -154,6 +145,27 @@ mod tests {
         assert_eq!(jump.host, "bastion.example.com");
         assert_eq!(jump.port, 22);
         assert_eq!(jump.user, "admin");
+    }
+
+    #[test]
+    fn test_parse_jump_spec() {
+        assert_eq!(
+            parse_jump_spec("bastion"),
+            Some(JumpHostFields {
+                user: None,
+                host: "bastion".to_string(),
+                port: None,
+            })
+        );
+        assert_eq!(
+            parse_jump_spec("deploy@bastion.example.com:2222"),
+            Some(JumpHostFields {
+                user: Some("deploy".to_string()),
+                host: "bastion.example.com".to_string(),
+                port: Some(2222),
+            })
+        );
+        assert_eq!(parse_jump_spec("   "), None);
     }
 
     #[test]

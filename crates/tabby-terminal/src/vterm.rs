@@ -563,6 +563,10 @@ impl TerminalCore {
         self.search.matches()
     }
 
+    pub fn search_current_index(&self) -> Option<usize> {
+        self.search.current_index()
+    }
+
     pub fn search_next(&mut self) -> Option<&SearchMatch> {
         self.search.next_match()
     }

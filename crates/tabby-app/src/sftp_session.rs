@@ -1,9 +1,10 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use tabby_core::t;
-use tabby_ssh::{KnownHosts, SftpClient, SftpEntry, SshSession};
+use tabby_ssh::{KnownHosts, SftpClient, SftpEntry, SshSession, TransferOutcome};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::session::{resolve_credentials, SshLaunchConfig};
@@ -38,6 +39,7 @@ pub enum SftpCommand {
         old: String,
         new: String,
     },
+    CancelTransfer,
     Shutdown,
 }
 
@@ -55,6 +57,14 @@ pub enum SftpResponse {
         context: String,
         message: String,
         refresh: SftpRefresh,
+    },
+    Progress {
+        name: String,
+        transferred: u64,
+        total: u64,
+    },
+    Status {
+        message: String,
     },
 }
 
@@ -164,45 +174,91 @@ pub fn run_sftp_session(
                     remote,
                     local,
                     is_dir,
-                } => match download_path(&sftp, &remote, &local, is_dir).await {
-                    Ok(()) => {
-                        let _ = output.send(SftpResponse::OperationDone {
-                            message: t!("sftp.session.status.downloaded", local = local),
-                            refresh: SftpRefresh::Local,
-                        });
+                } => {
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    let (result, shutdown) = run_download_command(
+                        &sftp,
+                        remote.clone(),
+                        local.clone(),
+                        is_dir,
+                        &cancel,
+                        &mut commands,
+                        &output,
+                    )
+                    .await;
+                    match result {
+                        Ok(TransferOutcome::Completed) => {
+                            let _ = output.send(SftpResponse::OperationDone {
+                                message: t!("sftp.session.status.downloaded", local = local),
+                                refresh: SftpRefresh::Local,
+                            });
+                        }
+                        Ok(TransferOutcome::Cancelled) => {
+                            let _ = output.send(SftpResponse::OperationDone {
+                                message: t!("sftp.status.cancelled").to_string(),
+                                refresh: SftpRefresh::Local,
+                            });
+                        }
+                        Err(error) => {
+                            send_error(
+                                &output,
+                                t!("sftp.session.error.download"),
+                                &format!("{error:#}"),
+                                SftpRefresh::Local,
+                            );
+                        }
                     }
-                    Err(error) => {
-                        send_error(
-                            &output,
-                            t!("sftp.session.error.download"),
-                            &format!("{error:#}"),
-                            SftpRefresh::Local,
-                        );
+                    if shutdown {
+                        break;
                     }
-                },
+                }
                 SftpCommand::Upload {
                     local,
                     remote,
                     is_dir,
-                } => match upload_path(&sftp, &local, &remote, is_dir).await {
-                    Ok(()) => {
-                        let _ = output.send(SftpResponse::OperationDone {
-                            message: t!("sftp.session.status.uploaded", remote = remote),
-                            refresh: SftpRefresh::Remote,
-                        });
-                        if let Ok(resolved) = list_and_send(&sftp, &current_path, &output).await {
-                            current_path = resolved;
+                } => {
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    let (result, shutdown) = run_upload_command(
+                        &sftp,
+                        local.clone(),
+                        remote.clone(),
+                        is_dir,
+                        &cancel,
+                        &mut commands,
+                        &output,
+                    )
+                    .await;
+                    match result {
+                        Ok(TransferOutcome::Completed) => {
+                            let _ = output.send(SftpResponse::OperationDone {
+                                message: t!("sftp.session.status.uploaded", remote = remote),
+                                refresh: SftpRefresh::Remote,
+                            });
+                            if let Ok(resolved) = list_and_send(&sftp, &current_path, &output).await
+                            {
+                                current_path = resolved;
+                            }
+                        }
+                        Ok(TransferOutcome::Cancelled) => {
+                            let _ = output.send(SftpResponse::OperationDone {
+                                message: t!("sftp.status.cancelled").to_string(),
+                                refresh: SftpRefresh::Remote,
+                            });
+                        }
+                        Err(error) => {
+                            send_error(
+                                &output,
+                                t!("sftp.session.error.upload"),
+                                &format!("{error:#}"),
+                                SftpRefresh::Remote,
+                            );
                         }
                     }
-                    Err(error) => {
-                        send_error(
-                            &output,
-                            t!("sftp.session.error.upload"),
-                            &format!("{error:#}"),
-                            SftpRefresh::Remote,
-                        );
+                    if shutdown {
+                        break;
                     }
-                },
+                }
+                SftpCommand::CancelTransfer => {}
                 SftpCommand::CreateDir(path) => match sftp.create_dir(&path).await {
                     Ok(()) => {
                         let _ = output.send(SftpResponse::OperationDone {
@@ -277,12 +333,134 @@ pub fn run_sftp_session(
     });
 }
 
-async fn upload_path(sftp: &SftpClient, local: &str, remote: &str, is_dir: bool) -> Result<()> {
+type TransferResult = (Result<TransferOutcome>, bool);
+
+async fn run_download_command(
+    sftp: &SftpClient,
+    remote: String,
+    local: String,
+    is_dir: bool,
+    cancel: &AtomicBool,
+    commands: &mut UnboundedReceiver<SftpCommand>,
+    output: &UnboundedSender<SftpResponse>,
+) -> TransferResult {
+    let name = remote
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&remote)
+        .to_string();
+    let total = if is_dir {
+        0
+    } else {
+        sftp.metadata(&remote).await.map(|meta| meta.size).unwrap_or(0)
+    };
+    let output_progress = output.clone();
+    let progress_name = name.clone();
+    let mut progress = move |transferred: u64| {
+        let _ = output_progress.send(SftpResponse::Progress {
+            name: progress_name.clone(),
+            transferred,
+            total,
+        });
+    };
+    let transfer = download_path(sftp, &remote, &local, is_dir, cancel, &mut progress);
+    tokio::pin!(transfer);
+    let mut shutdown = false;
+    let result = loop {
+        tokio::select! {
+            result = &mut transfer => break result,
+            command = commands.recv() => {
+                match command {
+                    Some(SftpCommand::CancelTransfer) => {
+                        cancel.store(true, Ordering::Relaxed);
+                        let _ = output.send(SftpResponse::Status {
+                            message: t!("sftp.status.cancelling").to_string(),
+                        });
+                    }
+                    Some(SftpCommand::Shutdown) | None => {
+                        cancel.store(true, Ordering::Relaxed);
+                        shutdown = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+    (result, shutdown)
+}
+
+async fn run_upload_command(
+    sftp: &SftpClient,
+    local: String,
+    remote: String,
+    is_dir: bool,
+    cancel: &AtomicBool,
+    commands: &mut UnboundedReceiver<SftpCommand>,
+    output: &UnboundedSender<SftpResponse>,
+) -> TransferResult {
+    let name = PathBuf::from(&local)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| local.clone());
+    let total = if is_dir {
+        0
+    } else {
+        std::fs::metadata(&local).map(|meta| meta.len()).unwrap_or(0)
+    };
+    let output_progress = output.clone();
+    let progress_name = name.clone();
+    let mut progress = move |transferred: u64| {
+        let _ = output_progress.send(SftpResponse::Progress {
+            name: progress_name.clone(),
+            transferred,
+            total,
+        });
+    };
+    let transfer = upload_path(sftp, &local, &remote, is_dir, cancel, &mut progress);
+    tokio::pin!(transfer);
+    let mut shutdown = false;
+    let result = loop {
+        tokio::select! {
+            result = &mut transfer => break result,
+            command = commands.recv() => {
+                match command {
+                    Some(SftpCommand::CancelTransfer) => {
+                        cancel.store(true, Ordering::Relaxed);
+                        let _ = output.send(SftpResponse::Status {
+                            message: t!("sftp.status.cancelling").to_string(),
+                        });
+                    }
+                    Some(SftpCommand::Shutdown) | None => {
+                        cancel.store(true, Ordering::Relaxed);
+                        shutdown = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+    (result, shutdown)
+}
+
+async fn upload_path(
+    sftp: &SftpClient,
+    local: &str,
+    remote: &str,
+    is_dir: bool,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<TransferOutcome> {
     if !is_dir {
-        return sftp.upload(local, remote).await;
+        return sftp
+            .upload_with_progress(local, remote, cancel, progress)
+            .await;
     }
     let mut stack = vec![(PathBuf::from(local), remote.to_string())];
     while let Some((local_dir, remote_dir)) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(TransferOutcome::Cancelled);
+        }
         let _ = sftp.create_dir(&remote_dir).await;
         let read_dir = std::fs::read_dir(&local_dir)
             .with_context(|| format!("Failed to read local directory {}", local_dir.display()))?;
@@ -300,19 +478,36 @@ async fn upload_path(sftp: &SftpClient, local: &str, remote: &str, is_dir: bool)
                 stack.push((entry.path(), remote_child));
             } else if file_type.is_file() {
                 let local_child = entry.path().to_string_lossy().into_owned();
-                sftp.upload(&local_child, &remote_child).await?;
+                let outcome = sftp
+                    .upload_with_progress(&local_child, &remote_child, cancel, progress)
+                    .await?;
+                if outcome == TransferOutcome::Cancelled {
+                    return Ok(TransferOutcome::Cancelled);
+                }
             }
         }
     }
-    Ok(())
+    Ok(TransferOutcome::Completed)
 }
 
-async fn download_path(sftp: &SftpClient, remote: &str, local: &str, is_dir: bool) -> Result<()> {
+async fn download_path(
+    sftp: &SftpClient,
+    remote: &str,
+    local: &str,
+    is_dir: bool,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<TransferOutcome> {
     if !is_dir {
-        return sftp.download(remote, local).await;
+        return sftp
+            .download_with_progress(remote, local, cancel, progress)
+            .await;
     }
     let mut stack = vec![(remote.to_string(), PathBuf::from(local))];
     while let Some((remote_dir, local_dir)) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(TransferOutcome::Cancelled);
+        }
         tokio::fs::create_dir_all(&local_dir)
             .await
             .with_context(|| format!("Failed to create local directory {}", local_dir.display()))?;
@@ -327,11 +522,16 @@ async fn download_path(sftp: &SftpClient, remote: &str, local: &str, is_dir: boo
                 stack.push((remote_child, local_child));
             } else {
                 let local_child = local_child.to_string_lossy().into_owned();
-                sftp.download(&remote_child, &local_child).await?;
+                let outcome = sftp
+                    .download_with_progress(&remote_child, &local_child, cancel, progress)
+                    .await?;
+                if outcome == TransferOutcome::Cancelled {
+                    return Ok(TransferOutcome::Cancelled);
+                }
             }
         }
     }
-    Ok(())
+    Ok(TransferOutcome::Completed)
 }
 
 fn join_remote(base: &str, name: &str) -> String {

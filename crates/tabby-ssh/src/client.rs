@@ -128,6 +128,9 @@ pub enum SshCredentials {
 /// An active SSH session wrapping a russh Handle.
 pub struct SshSession {
     handle: Handle<SshHandler>,
+    /// Upstream sessions that this session is tunneled through (jump hosts).
+    /// Kept alive for the lifetime of this session.
+    keepalive: Option<Box<SshSession>>,
 }
 
 impl SshSession {
@@ -171,10 +174,64 @@ impl SshSession {
             .with_accept_new_hosts(accept_new_hosts);
 
         let addr = format!("{}:{}", host, port);
-        let mut handle = client::connect(Arc::new(config), addr.as_str(), handler)
+        let handle = client::connect(Arc::new(config), addr.as_str(), handler)
             .await
             .context("Failed to connect to SSH server")?;
 
+        Self::authenticate(handle, host, port, user, credentials).await
+    }
+
+    /// Connect to an SSH server over an existing byte stream (for example a
+    /// `direct-tcpip` channel opened on a jump host).
+    pub async fn connect_over_stream<R>(
+        host: &str,
+        port: u16,
+        user: &str,
+        credentials: SshCredentials,
+        known_hosts: Arc<Mutex<KnownHosts>>,
+        stream: R,
+        accept_new_hosts: bool,
+    ) -> Result<Self>
+    where
+        R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let mut config = SshConfig::default();
+        config.keepalive_interval = Some(Duration::from_secs(30));
+        config.inactivity_timeout = Some(Duration::from_secs(300));
+
+        let handler = SshHandler::new(known_hosts, host.to_string(), port)
+            .with_accept_new_hosts(accept_new_hosts);
+        let handle = client::connect_stream(Arc::new(config), stream, handler)
+            .await
+            .context("Failed to connect to SSH server over tunnel")?;
+        Self::authenticate(handle, host, port, user, credentials).await
+    }
+
+    /// Keep another session alive as the upstream transport for this one.
+    pub fn set_keepalive(&mut self, upstream: SshSession) {
+        self.keepalive = Some(Box::new(upstream));
+    }
+
+    /// Open a `direct-tcpip` channel forwarding to `host:port` through this
+    /// session (used for jump host tunneling and port forwarding).
+    pub async fn open_direct_tcpip(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<russh::Channel<russh::client::Msg>> {
+        self.handle
+            .channel_open_direct_tcpip(host.to_string(), port as u32, "127.0.0.1".to_string(), 0)
+            .await
+            .with_context(|| format!("Failed to open direct-tcpip channel to {host}:{port}"))
+    }
+
+    pub(crate) async fn authenticate(
+        mut handle: Handle<SshHandler>,
+        host: &str,
+        port: u16,
+        user: &str,
+        credentials: SshCredentials,
+    ) -> Result<Self> {
         // Authenticate.
         match credentials {
             SshCredentials::Password(password) => {
@@ -248,7 +305,10 @@ impl SshSession {
 
         tracing::info!("SSH connection established to {}:{}", host, port);
 
-        Ok(Self { handle })
+        Ok(Self {
+            handle,
+            keepalive: None,
+        })
     }
 
     /// Open an interactive shell session.

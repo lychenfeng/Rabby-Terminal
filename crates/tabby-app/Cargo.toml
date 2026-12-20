@@ -16,6 +16,8 @@ tabby-terminal = { path = "../tabby-terminal" }
 tabby-local = { path = "../tabby-local" }
 tabby-ssh = { path = "../tabby-ssh" }
 tabby-sync = { path = "../tabby-sync" }
+tabby-serial = { path = "../tabby-serial" }
+tabby-telnet = { path = "../tabby-telnet" }
 russh = { workspace = true }
 gpui-kit = { workspace = true }
 alacritty_terminal = { workspace = true }

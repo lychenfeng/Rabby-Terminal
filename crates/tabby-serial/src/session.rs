@@ -136,6 +136,7 @@ impl SerialSession {
             .parity(config.parity.into())
             .stop_bits(config.stop_bits.into())
             .flow_control(config.flow_control.into())
+            .timeout(Duration::from_millis(50))
             .open()
             .with_context(|| format!("Failed to open serial port {}", config.port_name))?;
 

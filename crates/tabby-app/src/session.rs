@@ -6,11 +6,15 @@ use russh::ChannelMsg;
 use tabby_core::profile::{Profile, ProfileOptions};
 use tabby_core::t;
 use tabby_ssh::sudo_password::{clear_paste_hint, paste_hint, SudoPasswordMiddleware};
+use tabby_serial::{
+    DataBitsConfig, FlowControlConfig, ParityConfig, SerialConfig, SerialSession, StopBitsConfig,
+};
 use tabby_ssh::{KnownHosts, SshCredentials, SshSession};
+use tabby_telnet::{TelnetConfig, TelnetSession};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 /// Commands sent from the UI thread to an SSH session worker.
-pub enum SshCommand {
+pub enum SessionCommand {
     Input(Vec<u8>),
     Resize { cols: u16, rows: u16 },
     Shutdown,
@@ -24,6 +28,7 @@ pub struct SshLaunchConfig {
     pub password: Option<String>,
     pub private_key_path: Option<String>,
     pub passphrase: Option<String>,
+    pub jump_host: Option<String>,
 }
 
 impl SshLaunchConfig {
@@ -50,6 +55,10 @@ impl SshLaunchConfig {
                 .private_key_passphrase
                 .clone()
                 .filter(|passphrase| !passphrase.is_empty()),
+            jump_host: ssh
+                .jump_host
+                .clone()
+                .filter(|jump| !jump.trim().is_empty()),
         })
     }
 }
@@ -59,7 +68,7 @@ impl SshLaunchConfig {
 /// `commands`.
 pub fn run_ssh_session(
     config: SshLaunchConfig,
-    mut commands: UnboundedReceiver<SshCommand>,
+    mut commands: UnboundedReceiver<SessionCommand>,
     output: UnboundedSender<Vec<u8>>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -83,14 +92,48 @@ pub fn run_ssh_session(
         };
 
         let known_hosts = Arc::new(Mutex::new(KnownHosts::new()));
-        let connect = SshSession::connect_accepting_new_hosts(
-            &config.host,
-            config.port,
-            &config.user,
-            credentials,
-            known_hosts,
-        )
-        .await;
+        let connect = match config.jump_host.as_deref() {
+            Some(spec) => match tabby_ssh::parse_jump_spec(spec) {
+                Some(fields) => {
+                    let jump = tabby_ssh::JumpHost {
+                        host: fields.host,
+                        port: fields.port.unwrap_or(22),
+                        user: fields
+                            .user
+                            .clone()
+                            .or_else(default_username)
+                            .unwrap_or_else(|| config.user.clone()),
+                        credentials: credentials.clone(),
+                    };
+                    tabby_ssh::connect_via_jumps(
+                        &[jump],
+                        &config.host,
+                        config.port,
+                        &config.user,
+                        credentials,
+                        known_hosts,
+                    )
+                    .await
+                }
+                None => {
+                    send_error(
+                        &output,
+                        &t!("session.error.invalid_jump_host", spec = spec),
+                    );
+                    return;
+                }
+            },
+            None => {
+                SshSession::connect_accepting_new_hosts(
+                    &config.host,
+                    config.port,
+                    &config.user,
+                    credentials,
+                    known_hosts,
+                )
+                .await
+            }
+        };
 
         let mut session = match connect {
             Ok(session) => session,
@@ -123,7 +166,7 @@ pub fn run_ssh_session(
 
         enum Event {
             Remote(Option<ChannelMsg>),
-            Command(Option<SshCommand>),
+            Command(Option<SessionCommand>),
         }
 
         loop {
@@ -155,17 +198,17 @@ pub fn run_ssh_session(
                     break;
                 }
                 Event::Remote(_) => {}
-                Event::Command(Some(SshCommand::Input(bytes))) => {
+                Event::Command(Some(SessionCommand::Input(bytes))) => {
                     let (to_terminal, to_session) = sudo_password.feed_from_terminal(&bytes);
                     if let Some(bytes) = to_terminal {
                         let _ = output.send(bytes);
                     }
                     let _ = shell.send_input(to_session).await;
                 }
-                Event::Command(Some(SshCommand::Resize { cols, rows })) => {
+                Event::Command(Some(SessionCommand::Resize { cols, rows })) => {
                     let _ = shell.resize(cols as u32, rows as u32).await;
                 }
-                Event::Command(Some(SshCommand::Shutdown)) | Event::Command(None) => {
+                Event::Command(Some(SessionCommand::Shutdown)) | Event::Command(None) => {
                     sudo_password.reset();
                     let _ = shell.close().await;
                     let _ = session.disconnect().await;
@@ -174,6 +217,136 @@ pub fn run_ssh_session(
             }
         }
     });
+}
+
+/// Build a serial session config from a profile's serial options.
+pub fn serial_config_from_profile(profile: &Profile) -> Option<SerialConfig> {
+    let ProfileOptions::Serial(serial) = &profile.options else {
+        return None;
+    };
+    let data_bits = match serial.data_bits.unwrap_or(8) {
+        5 => DataBitsConfig::Five,
+        6 => DataBitsConfig::Six,
+        7 => DataBitsConfig::Seven,
+        _ => DataBitsConfig::Eight,
+    };
+    let stop_bits = match serial.stop_bits.unwrap_or(1) {
+        2 => StopBitsConfig::Two,
+        _ => StopBitsConfig::One,
+    };
+    let parity = match serial.parity.as_deref().map(str::to_ascii_lowercase).as_deref() {
+        Some("odd") => ParityConfig::Odd,
+        Some("even") => ParityConfig::Even,
+        _ => ParityConfig::None,
+    };
+    let flow_control = match serial
+        .flow_control
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("hardware") => FlowControlConfig::Hardware,
+        Some("software") => FlowControlConfig::Software,
+        _ => FlowControlConfig::None,
+    };
+    Some(SerialConfig {
+        port_name: serial.port.clone(),
+        baud_rate: serial.baud_rate,
+        data_bits,
+        parity,
+        stop_bits,
+        flow_control,
+    })
+}
+
+/// Build a telnet session config from a profile's telnet options.
+pub fn telnet_config_from_profile(profile: &Profile) -> Option<TelnetConfig> {
+    let ProfileOptions::Telnet(telnet) = &profile.options else {
+        return None;
+    };
+    Some(TelnetConfig {
+        host: telnet.host.clone(),
+        port: telnet.port.unwrap_or(23),
+    })
+}
+
+/// Run an interactive serial session on a dedicated thread.
+pub fn run_serial_session(
+    config: SerialConfig,
+    mut commands: UnboundedReceiver<SessionCommand>,
+    output: UnboundedSender<Vec<u8>>,
+) {
+    let mut session = match SerialSession::open(config.clone()) {
+        Ok(session) => session,
+        Err(error) => {
+            send_error(&output, &t!("session.error.serial_open", error = format!("{error:#}")));
+            return;
+        }
+    };
+    let reader_output = output.clone();
+    if let Err(error) = session.start_reader(move |bytes| {
+        let _ = reader_output.send(bytes);
+    }) {
+        send_error(&output, &format!("{error:#}"));
+        return;
+    }
+
+    while let Some(command) = commands.blocking_recv() {
+        match command {
+            SessionCommand::Input(bytes) => {
+                if let Err(error) = session.write(&bytes) {
+                    send_error(
+                        &output,
+                        &t!("session.error.serial_write", error = format!("{error:#}")),
+                    );
+                }
+            }
+            SessionCommand::Resize { .. } => {}
+            SessionCommand::Shutdown => break,
+        }
+    }
+    session.stop_reader();
+}
+
+/// Run an interactive telnet session on a dedicated thread.
+pub fn run_telnet_session(
+    config: TelnetConfig,
+    mut commands: UnboundedReceiver<SessionCommand>,
+    output: UnboundedSender<Vec<u8>>,
+) {
+    let mut session = match TelnetSession::connect(config) {
+        Ok(session) => session,
+        Err(error) => {
+            send_error(&output, &t!("session.error.telnet_connect", error = format!("{error:#}")));
+            return;
+        }
+    };
+    let reader_output = output.clone();
+    if let Err(error) = session.start_reader(move |bytes| {
+        let _ = reader_output.send(bytes);
+    }) {
+        send_error(&output, &format!("{error:#}"));
+        return;
+    }
+
+    while let Some(command) = commands.blocking_recv() {
+        match command {
+            SessionCommand::Input(bytes) => {
+                if let Err(error) = session.write(&bytes) {
+                    send_error(
+                        &output,
+                        &t!("session.error.telnet_write", error = format!("{error:#}")),
+                    );
+                }
+            }
+            SessionCommand::Resize { cols, rows } => {
+                // Telnet NAWS negotiation is not implemented; resize is a no-op.
+                let _ = (cols, rows);
+            }
+            SessionCommand::Shutdown => break,
+        }
+    }
+    session.stop_reader();
 }
 
 fn forward_remote_output(

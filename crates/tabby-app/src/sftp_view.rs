@@ -13,7 +13,7 @@ use gpui_kit::component::{
     v_flex, ActiveTheme, Disableable, Icon, Sizable, WindowExt,
 };
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, Focusable,
+    div, prelude::*, px, AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, Styled, Window,
 };
 use tabby_core::t;
@@ -27,6 +27,31 @@ use crate::sftp_session::{SftpCommand, SftpRefresh, SftpResponse};
 enum ActivePane {
     Local,
     Remote,
+}
+
+/// Payload dragged between the local and remote panes to start a transfer.
+#[derive(Clone)]
+struct DraggedFile {
+    pane: ActivePane,
+    name: String,
+}
+
+/// Preview shown while dragging a file between panes.
+struct SftpDragGhost {
+    label: String,
+}
+
+impl Render for SftpDragGhost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(4.0))
+            .bg(cx.theme().primary)
+            .text_color(cx.theme().primary_foreground)
+            .text_xs()
+            .child(self.label.clone())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +88,7 @@ impl SftpDialogKind {
 
 struct SftpDialog {
     kind: SftpDialogKind,
+    pane: ActivePane,
     error: Option<String>,
 }
 
@@ -84,6 +110,8 @@ pub struct SftpView {
     remote_connected: bool,
     active_pane: ActivePane,
     status: Option<(String, bool)>,
+    /// Whether an upload/download is currently running (enables Cancel).
+    transfer_in_progress: bool,
     dialog: Option<SftpDialog>,
     dialog_input: Option<Entity<InputState>>,
 }
@@ -112,6 +140,7 @@ impl SftpView {
             remote_connected: false,
             active_pane: ActivePane::Remote,
             status: None,
+            transfer_in_progress: false,
             dialog: None,
             dialog_input: None,
         }
@@ -147,6 +176,7 @@ impl SftpView {
                 }
             }
             SftpResponse::OperationDone { message, refresh } => {
+                self.transfer_in_progress = false;
                 self.status = Some((message, false));
                 self.apply_refresh(refresh, cx);
             }
@@ -156,8 +186,36 @@ impl SftpView {
                 refresh,
             } => {
                 self.remote_loading = false;
+                self.transfer_in_progress = false;
                 self.status = Some((format!("{context}: {message}"), true));
                 self.apply_refresh(refresh, cx);
+            }
+            SftpResponse::Progress {
+                name,
+                transferred,
+                total,
+            } => {
+                self.transfer_in_progress = true;
+                let message = if total > 0 {
+                    let percent = (transferred.min(total) as f64 / total as f64 * 100.0) as u32;
+                    t!(
+                        "sftp.status.progress",
+                        name = name,
+                        percent = percent,
+                        transferred = format_size(transferred),
+                        total = format_size(total)
+                    )
+                } else {
+                    t!(
+                        "sftp.status.progress_unknown",
+                        name = name,
+                        transferred = format_size(transferred)
+                    )
+                };
+                self.status = Some((message, false));
+            }
+            SftpResponse::Status { message } => {
+                self.status = Some((message, false));
             }
         }
         cx.notify();
@@ -271,6 +329,7 @@ impl SftpView {
         {
             self.status = Some((t!("sftp.status.disconnected").to_string(), true));
         } else {
+            self.transfer_in_progress = true;
             self.status = Some((t!("sftp.status.uploading", name = entry.name), false));
         }
         cx.notify();
@@ -304,6 +363,7 @@ impl SftpView {
         {
             self.status = Some((t!("sftp.status.disconnected").to_string(), true));
         } else {
+            self.transfer_in_progress = true;
             self.status = Some((t!("sftp.status.downloading", name = entry.name), false));
         }
         cx.notify();
@@ -312,15 +372,20 @@ impl SftpView {
     fn open_dialog(
         &mut self,
         kind: SftpDialogKind,
+        pane: ActivePane,
         prefill: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.remote_connected {
+        if pane == ActivePane::Remote && !self.remote_connected {
             return;
         }
-        self.active_pane = ActivePane::Remote;
-        self.dialog = Some(SftpDialog { kind, error: None });
+        self.active_pane = pane;
+        self.dialog = Some(SftpDialog {
+            kind,
+            pane,
+            error: None,
+        });
 
         let input = match &self.dialog_input {
             Some(input) => input.clone(),
@@ -337,7 +402,10 @@ impl SftpView {
 
         let view = cx.entity();
         if kind == SftpDialogKind::Delete {
-            let selected_name = self.remote_selected.clone().unwrap_or_default();
+            let selected_name = match pane {
+                ActivePane::Local => self.local_selected.clone().unwrap_or_default(),
+                ActivePane::Remote => self.remote_selected.clone().unwrap_or_default(),
+            };
             window.open_alert_dialog(cx, move |alert, _, _| {
                 let confirm_view = view.clone();
                 let close_view = view.clone();
@@ -436,6 +504,10 @@ impl SftpView {
             .map(|input| input.read(cx).value().trim().to_string())
             .unwrap_or_default();
 
+        if dialog.pane == ActivePane::Local {
+            return self.submit_local_dialog(dialog, &input, cx);
+        }
+
         let validation_error = match dialog.kind {
             SftpDialogKind::NewFolder => match validate_remote_name(&input) {
                 Err(message) => Some(message.to_string()),
@@ -506,6 +578,105 @@ impl SftpView {
             }
             self.dialog = Some(SftpDialog {
                 kind: dialog.kind,
+                pane: dialog.pane,
+                error: Some(message),
+            });
+            cx.notify();
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    fn submit_local_dialog(
+        &mut self,
+        dialog: SftpDialog,
+        input: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let error = match dialog.kind {
+            SftpDialogKind::NewFolder => match validate_remote_name(input) {
+                Err(message) => Some(message.to_string()),
+                Ok(()) => {
+                    let path = self.local_path.join(input);
+                    match std::fs::create_dir(&path) {
+                        Ok(()) => {
+                            self.status = Some((
+                                t!("sftp.session.status.folder_created", path = path.display()),
+                                false,
+                            ));
+                            self.refresh_local(cx);
+                            None
+                        }
+                        Err(err) => Some(format!("{err}")),
+                    }
+                }
+            },
+            SftpDialogKind::Rename => {
+                let selected = self.local_selected_entry().cloned();
+                match (selected, validate_remote_name(input)) {
+                    (None, _) => Some(t!("sftp.error.select_local").to_string()),
+                    (Some(_), Err(message)) => Some(message.to_string()),
+                    (Some(entry), Ok(())) => {
+                        if entry.name == input {
+                            None
+                        } else {
+                            let old = self.local_path.join(&entry.name);
+                            let new = self.local_path.join(input);
+                            match std::fs::rename(&old, &new) {
+                                Ok(()) => {
+                                    self.status = Some((
+                                        t!("sftp.session.status.renamed", new = input),
+                                        false,
+                                    ));
+                                    self.refresh_local(cx);
+                                    None
+                                }
+                                Err(err) => Some(format!("{err}")),
+                            }
+                        }
+                    }
+                }
+            }
+            SftpDialogKind::Delete => {
+                let selected = self.local_selected_entry().cloned();
+                match selected {
+                    None => Some(t!("sftp.error.select_local").to_string()),
+                    Some(entry) => {
+                        let path = self.local_path.join(&entry.name);
+                        let result = if entry.is_dir {
+                            std::fs::remove_dir(&path)
+                        } else {
+                            std::fs::remove_file(&path)
+                        };
+                        match result {
+                            Ok(()) => {
+                                self.status = Some((
+                                    t!("sftp.session.status.deleted", path = path.display()),
+                                    false,
+                                ));
+                                if self.local_selected.as_deref() == Some(entry.name.as_str()) {
+                                    self.local_selected = None;
+                                }
+                                self.refresh_local(cx);
+                                None
+                            }
+                            Err(err) => Some(format!("{err}")),
+                        }
+                    }
+                }
+            }
+        };
+
+        if let Some(message) = error {
+            if dialog.kind == SftpDialogKind::Delete {
+                self.status = Some((message, true));
+                cx.notify();
+                return true;
+            }
+            self.dialog = Some(SftpDialog {
+                kind: dialog.kind,
+                pane: ActivePane::Local,
                 error: Some(message),
             });
             cx.notify();
@@ -668,6 +839,56 @@ impl SftpView {
                 },
             ))
             .child(self.render_action_button(
+                "local-new-folder",
+                t!("sftp.local.new_folder_button"),
+                Some(IconName::FolderPlus),
+                true,
+                cx,
+                |this, window, cx| {
+                    this.open_dialog(
+                        SftpDialogKind::NewFolder,
+                        ActivePane::Local,
+                        String::new(),
+                        window,
+                        cx,
+                    );
+                },
+            ))
+            .child(self.render_action_button(
+                "local-rename",
+                "",
+                Some(IconName::Pencil),
+                self.local_selected_entry().is_some(),
+                cx,
+                |this, window, cx| {
+                    if let Some(entry) = this.local_selected_entry().cloned() {
+                        this.open_dialog(
+                            SftpDialogKind::Rename,
+                            ActivePane::Local,
+                            entry.name,
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            ))
+            .child(self.render_action_button(
+                "local-delete",
+                "",
+                Some(IconName::Trash),
+                self.local_selected_entry().is_some(),
+                cx,
+                |this, window, cx| {
+                    this.open_dialog(
+                        SftpDialogKind::Delete,
+                        ActivePane::Local,
+                        String::new(),
+                        window,
+                        cx,
+                    );
+                },
+            ))
+            .child(self.render_action_button(
                 "local-refresh",
                 "",
                 Some(IconName::RefreshCw),
@@ -799,6 +1020,16 @@ impl SftpView {
                                     }
                                 },
                             ))
+                            .on_drag(
+                                DraggedFile {
+                                    pane: ActivePane::Local,
+                                    name: name.clone(),
+                                },
+                                |dragged, _, _, cx| {
+                                    let label = dragged.name.clone();
+                                    cx.new(|_| SftpDragGhost { label })
+                                },
+                            )
                             .child(div().w(px(18.0)).child(icon))
                             .child(Label::new(name.clone()).flex_1().text_sm().text_color(
                                 if is_dir {
@@ -828,6 +1059,12 @@ impl SftpView {
                 .flex_1()
                 .min_h(px(0.0))
                 .overflow_y_scroll()
+                .on_drop(cx.listener(|this, dragged: &DraggedFile, _, cx| {
+                    if dragged.pane == ActivePane::Remote && this.remote_connected {
+                        this.remote_selected = Some(dragged.name.clone());
+                        this.download_selection(cx);
+                    }
+                }))
                 .children(rows)
                 .into_any_element()
         };
@@ -920,7 +1157,7 @@ impl SftpView {
                 self.remote_connected,
                 cx,
                 |this, window, cx| {
-                    this.open_dialog(SftpDialogKind::NewFolder, String::new(), window, cx);
+                    this.open_dialog(SftpDialogKind::NewFolder, ActivePane::Remote, String::new(), window, cx);
                 },
             ))
             .child(self.render_action_button(
@@ -931,7 +1168,7 @@ impl SftpView {
                 cx,
                 |this, window, cx| {
                     if let Some(entry) = this.remote_selected_entry().cloned() {
-                        this.open_dialog(SftpDialogKind::Rename, entry.name, window, cx);
+                        this.open_dialog(SftpDialogKind::Rename, ActivePane::Remote, entry.name, window, cx);
                     }
                 },
             ))
@@ -942,7 +1179,7 @@ impl SftpView {
                 can_act,
                 cx,
                 |this, window, cx| {
-                    this.open_dialog(SftpDialogKind::Delete, String::new(), window, cx);
+                    this.open_dialog(SftpDialogKind::Delete, ActivePane::Remote, String::new(), window, cx);
                 },
             ));
 
@@ -1086,6 +1323,16 @@ impl SftpView {
                                     }
                                 },
                             ))
+                            .on_drag(
+                                DraggedFile {
+                                    pane: ActivePane::Remote,
+                                    name: name.clone(),
+                                },
+                                |dragged, _, _, cx| {
+                                    let label = dragged.name.clone();
+                                    cx.new(|_| SftpDragGhost { label })
+                                },
+                            )
                             .child(div().w(px(18.0)).child(icon))
                             .child(Label::new(name.clone()).flex_1().text_sm().text_color(
                                 if is_dir {
@@ -1115,6 +1362,12 @@ impl SftpView {
                 .flex_1()
                 .min_h(px(0.0))
                 .overflow_y_scroll()
+                .on_drop(cx.listener(|this, dragged: &DraggedFile, _, cx| {
+                    if dragged.pane == ActivePane::Local && this.remote_connected {
+                        this.local_selected = Some(dragged.name.clone());
+                        this.upload_selection(cx);
+                    }
+                }))
                 .children(rows)
                 .into_any_element()
         };
@@ -1187,6 +1440,19 @@ impl Render for SftpView {
                     .label(t!("sftp.download_button"))
                     .disabled(!can_download)
                     .on_click(cx.listener(|this, _, _, cx| this.download_selection(cx))),
+            )
+            .child(
+                Button::new("sftp-cancel-transfer")
+                    .outline()
+                    .small()
+                    .label(t!("sftp.cancel_button"))
+                    .disabled(!self.transfer_in_progress)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.commands.send(SftpCommand::CancelTransfer).is_ok() {
+                            this.status = Some((t!("sftp.status.cancelling").to_string(), false));
+                        }
+                        cx.notify();
+                    })),
             );
 
         let local_pane = self.render_local_pane(cx);

@@ -13,7 +13,7 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 
 **真实实现**（非占位）：
 - `vterm.rs` TerminalCore：alacritty_terminal 0.25.1 包装，VT 解析、回滚、选中、搜索、颜色解析
-- `view.rs` TerminalView：GPUI canvas 渲染器，单元格网格、键盘输入编码、鼠标选中、滚轮、剪贴板；修复了绘制坐标未基于 canvas bounds origin 的问题
+- `view.rs` TerminalView：GPUI canvas 渲染器，单元格网格、键盘输入编码、鼠标选中、滚轮、剪贴板；修复了绘制坐标未基于 canvas bounds origin 的问题；新增增量搜索（Cmd/Ctrl+F，高亮匹配、上下跳转）、括号粘贴（bracketed paste）、OSC 动态标题同步到标签页
 - `workspace.rs` WorkspaceView：多标签页 + 固定「首页」标签页 + 终端区域 + LocalPtySession（alacritty EventLoop），PTY Wakeup 事件驱动实时重绘
 - 91 个 tabby-terminal 测试（含 14 个 vterm、5 个 view、8 个 zmodem）
 
@@ -29,7 +29,8 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
   - `sftp_view.rs`：GPUI 双栏视图——左侧「💻 本地计算机」（默认主目录，后台线程池读取 `read_dir`，显示名称/大小/权限），右侧「🌐 SSH · 连接名」（目录浏览、新建文件夹、重命名、删除确认）；顶部 `上传 →` / `← 下载` 操作本地/远程选中项；激活面板蓝色边框、`Tab` 切换、`↑↓` 选择、`Enter` 进入、`Backspace` 上级、双击目录进入；底部状态栏显示成功/错误信息
   - 入口：Home 的 SSH 卡片/列表行 `SFTP` 按钮、右键菜单「打开 SFTP」、已打开 SSH 终端标签页的 `⋯` 下拉菜单 → `SFTP`（复用已解析的凭据）
   - `workspace.rs`：`TabContent` 支持 Terminal / Sftp 两类标签页；`TabSession::Sftp` 关闭时发送 `Shutdown`；`TabMenuState` 与 `render_tab_menu` 实现可扩展的标签页下拉菜单（当前仅 SFTP 项）
-  - 已知限制：无传输进度/取消/断点续传、文件夹传输跳过符号链接、本地面板无写操作、无拖拽传输/过滤/隐藏文件切换、权限只读、终端与 SFTP 标签页未共享连接
+  - 传输进度与取消（`SftpClient::upload_with_progress` / `download_with_progress` + `TransferOutcome`，SFTP 状态栏百分比 + 取消按钮）、本地/远程拖拽传输、本地面板新建文件夹/重命名/删除已实现
+  - 已知限制：无断点续传、文件夹传输跳过符号链接、无过滤/隐藏文件切换、权限只读、终端与 SFTP 标签页未共享连接
 - `forward.rs` PortForward/ForwardSession：本地端口转发（direct-tcpip 通道 + 双向 TCP 复制）
 - `jump.rs` JumpHost：跳板机脚手架（完整通道隧道文档为 TODO）
 - `algorithms.rs` AlgorithmPrefs：KEX/cipher/MAC/host-key 常量 + russh::Preferred 转换
@@ -60,11 +61,13 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 - `zmodem.rs` ZmodemMonitor：rz/sz/流头检测（T-D03，P2 best-effort）
 - 算法/登录脚本/导入器/X11（T-D04，见 M-B）
 - 15 个 serial/telnet 测试 + 8 个 zmodem 测试
-- **待完成**：串口/Telnet 在应用中打开交互式标签页（当前 Home 打开时显示提示标签）
+- **应用集成**：串口/Telnet 已接入交互式终端标签页（`workspace.rs` `build_serial_tab`/`build_telnet_tab` + `session.rs` `run_serial_session`/`run_telnet_session`）；Home 新建/编辑连接表单支持 SSH/串口/Telnet 类型切换（串口端口/波特率/数据位/校验/停止位/流控）；窗口内边距设置生效
+- **跳板机**：`jump.rs` 实现 `direct-tcpip` 隧道（`connect_via_jumps` 多跳 + `connect_through_jump` 单跳），`SshSession::connect_over_stream` 经隧道握手，上游会话由 `keepalive` 保持；Home SSH 表单新增跳板机字段（`[user@]host[:port]`）
+- **Zmodem 检测**：输出流接入 `ZmodemMonitor`，检测到 rz/sz 时终端内提示并发送桌面通知（完整 rz/sz 传输仍待补）
 
 ### 🔄 M-E: 平台与打磨 (部分完成)
-- `tray.rs` + `notifications.rs` 已有（拖放待补）
-- `portable.rs` + `url_handler.rs` + `updater.rs` 已有
+- `tray.rs` 已接入主程序（托盘菜单：新建标签/设置/退出），`notifications.rs` 已用于 Zmodem 与更新通知（文件拖放待补）
+- `portable.rs` + `url_handler.rs`（启动参数 `rabby-terminal://` URL 分发）+ `updater.rs`（启动时检查更新并通知）
 - **待完成**：T-E03 NFR 优化（性能/内存/启动/可访问性）
 
 ### ✅ M-F: 配置同步 + Home (核心完成)
@@ -126,16 +129,16 @@ Tabby-Rust/
 
 | Crate | 测试数 | 状态 |
 |-------|--------|------|
-| tabby-core | 69 | ✅ 通过 |
-| tabby-terminal | 91 | ✅ 通过 |
+| tabby-core | 74 | ✅ 通过 |
+| tabby-terminal | 103 | ✅ 通过 |
 | tabby-local | 3 | ✅ 通过 (2 ignored) |
-| tabby-ssh | 54 | ✅ 通过 |
+| tabby-ssh | 66 | ✅ 通过 |
 | tabby-settings | 21 | ✅ 通过 |
 | tabby-serial | 7 | ✅ 通过 |
 | tabby-telnet | 8 | ✅ 通过 |
-| tabby-sync | 68 | ✅ 通过 |
-| tabby-app | 72 | ✅ 通过 (2 ignored) |
-| **总计** | **393** | **✅ 全部通过 (4 ignored)** |
+| tabby-sync | 70 | ✅ 通过 |
+| tabby-app | 74 | ✅ 通过 (2 ignored) |
+| **总计** | **426** | **✅ 全部通过 (4 ignored)** |
 
 ## 技术栈
 
@@ -149,6 +152,14 @@ Tabby-Rust/
 - **异步运行时**: tokio
 - **序列化**: serde + serde_yaml/serde_json
 
+### 本轮新增实现
+- 串口/Telnet 应用内交互式标签页与 Home 表单
+- 终端搜索、括号粘贴、OSC 动态标题、窗口内边距
+- Home 搜索键盘导航（↑↓/Enter/Esc）、连接卡片/行拖拽排序、拖入分组/未分组
+- 跳板机 direct-tcpip 隧道与表单字段
+- SFTP 传输进度/取消、拖拽传输、本地新建/重命名/删除
+- 托盘菜单接入、启动 URL 分发、启动检查更新通知、Zmodem 检测提示
+
 ## 待完成任务
 
 ### M-A / M-F 体验打磨
@@ -156,11 +167,9 @@ Tabby-Rust/
 - T-F14: 分组/连接拖拽排序与拖拽移动、分组图标颜色
 - 本地终端新标签标题可自动编号；Tab 级动态标题（OSC）
 
-### M-D 应用集成
-- 串口 / Telnet 连接接入交互式终端标签页
 
 ### M-E: 平台与打磨
-- T-E01 剩余: 拖放（drag & drop）
+- T-E01 剩余: 文件拖放（drag & drop）
 - T-E03: NFR 优化（性能/内存/启动/可访问性）
 
 ### M-G 剩余
@@ -170,18 +179,18 @@ Tabby-Rust/
 
 1. **GPUI pre-1.0**: API 可能变动；已锁定 path dep
 2. **GPUI font-kit**: `gpui_platform` 未启用 `font-kit` 时文字不会渲染，已在 `tabby-app/Cargo.toml` 启用
-3. **Jump host 完整隧道**: 脚手架已就位，完整通道隧道待 SshSession 暴露 Handle
-5. **串口/Telnet UI**: 核心会话已实现，但应用内打开暂以提示标签页代替
+3. **Jump host**: 已实现多跳 direct-tcpip 隧道；跳板机复用目标连接凭据（暂不支持为每一跳单独配置凭据）
+5. **串口/Telnet UI**: 已接入交互式标签页与 Home 表单；Telnet NAWS 选项协商、串口 P2 功能（readline/hex/换行转换/自动重连）未实现
 6. **PTY 测试**: 部分标记 ignored，需真实 shell 环境
 7. **拖拽排序/分组拖放**: 模型已就位，GPUI 拖放交互待补
 8. **SSH 密码保存**: 当前连接表单保存的密码明文存储于 `config.yaml`，后续应接入 vault/钥匙串
 9. **同步范围**: 当前同步包包含 Profiles、Groups、加密账号保险箱中的账号（accounts）与账号密钥；独立旧 Vault 文件中的凭据尚未接入
 10. **同步后端凭据降级**: 系统钥匙串不可用时，WebDAV/S3 后端凭据降级为 0600 权限本地文件，后续应做本地加密
-11. **窗口内边距**: 外观设置中的 `window_padding` 目前仅展示，尚未应用到窗口布局
-12. **SFTP 传输能力**: 暂无传输进度条、速度统计、取消与断点续传；命令在单标签页内串行执行，大文件传输期间其他操作需等待
+11. **窗口内边距**: 已应用到工作区根布局
+12. **SFTP 传输能力**: 支持进度显示与取消；暂无速度统计与断点续传；命令在单标签页内串行执行，传输期间其他命令被忽略
 13. **SFTP 文件夹传输**: 递归传输会跳过符号链接，不保留权限/时间戳
-14. **SFTP 本地面板**: 当前仅支持导航与刷新（主目录/上级/刷新），不支持本地新建/重命名/删除等写操作
-15. **SFTP 交互**: 暂不支持拖拽上传/下载、文件名过滤搜索、隐藏文件显隐切换；远程权限位只读展示，不展示 owner/group/mtime
+14. **SFTP 本地面板**: 已支持新建文件夹/重命名/删除（仅空目录删除）
+15. **SFTP 交互**: 已支持本地↔远程拖拽传输；暂无文件名过滤搜索、隐藏文件显隐切换；远程权限位只读展示，不展示 owner/group/mtime
 16. **SFTP 连接复用**: 每个 SFTP 标签页独立建立 SSH 连接，未与终端标签页共享连接
 
 ## 许可证
@@ -193,4 +202,4 @@ MIT License - 详见 [LICENSE](LICENSE) 文件。
 **项目状态**: 🟢 积极开发中
 **当前版本**: v0.1.0
 **最后更新**: 2026-12-20
-**测试**: 393 通过 / 0 失败 / 4 ignored
+**测试**: 426 通过 / 0 失败 / 4 ignored
