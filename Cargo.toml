@@ -6,7 +6,7 @@ members = [
     "crates/tabby-local",
     "crates/tabby-ssh",
     "crates/tabby-settings",
-    # "crates/tabby-app",  # 暂时禁用 - 需要完整 Xcode 安装以编译 Metal shaders
+    "crates/tabby-app",
 ]
 
 [workspace.package]
