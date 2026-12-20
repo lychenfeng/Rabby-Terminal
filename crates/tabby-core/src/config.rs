@@ -62,11 +62,57 @@ pub fn save_config(path: &Path, config: &AppConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// User-facing application display name.
+pub const APP_DISPLAY_NAME: &str = "Rabby Terminal";
+/// Directory name used for user data (config, secrets, extensions).
+pub const APP_DIR_NAME: &str = "rabby-terminal";
+/// Legacy data directory name from before the rename to Rabby Terminal.
+pub const LEGACY_APP_DIR_NAME: &str = "tabby-rust";
+
+/// Resolve `<base>/<APP_DIR_NAME>`, migrating a legacy `tabby-rust` directory
+/// into it on first run. The legacy directory is copied (not removed) so an
+/// older build can still read its data.
+pub fn app_data_dir_in(base: &Path) -> PathBuf {
+    let new_dir = base.join(APP_DIR_NAME);
+    let legacy_dir = base.join(LEGACY_APP_DIR_NAME);
+    if !new_dir.exists() && legacy_dir.is_dir() {
+        match copy_dir_recursive(&legacy_dir, &new_dir) {
+            Ok(()) => tracing::info!(
+                "Migrated legacy data directory {:?} -> {:?}",
+                legacy_dir,
+                new_dir
+            ),
+            Err(e) => tracing::warn!(
+                "Failed to migrate legacy data directory {:?} -> {:?}: {}",
+                legacy_dir,
+                new_dir,
+                e
+            ),
+        }
+    }
+    new_dir
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&entry.path(), &target)?;
+        } else if file_type.is_file() {
+            std::fs::copy(entry.path(), &target)?;
+        }
+        // Symlinks and special files are intentionally skipped.
+    }
+    Ok(())
+}
+
 /// Get default config directory
 pub fn get_config_dir() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("tabby-rust")
+    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+    app_data_dir_in(&base)
 }
 
 /// Get default config file path
@@ -92,6 +138,27 @@ mod tests {
 
         assert_eq!(loaded.profile_count(), 1);
         assert_eq!(loaded.profiles[0].name, "Test");
+    }
+
+    #[test]
+    fn test_app_data_dir_migrates_legacy_dir() {
+        let temp = TempDir::new().unwrap();
+        let legacy = temp.path().join(LEGACY_APP_DIR_NAME);
+        std::fs::create_dir_all(legacy.join("nested")).unwrap();
+        std::fs::write(legacy.join("settings.yaml"), "a: 1").unwrap();
+        std::fs::write(legacy.join("nested").join("file.txt"), "hello").unwrap();
+
+        let dir = app_data_dir_in(temp.path());
+        assert_eq!(dir, temp.path().join(APP_DIR_NAME));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.yaml")).unwrap(),
+            "a: 1"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("nested").join("file.txt")).unwrap(),
+            "hello"
+        );
+        assert!(legacy.is_dir(), "legacy directory should be kept");
     }
 
     #[test]

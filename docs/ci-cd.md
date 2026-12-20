@@ -1,5 +1,7 @@
 # CI/CD 与发布说明
 
+> 应用名称：**Rabby Terminal**（二进制 `rabby-terminal`）。
+
 本项目的 `.gitlab-ci.yml` 会在推送 `v*` 标签时自动构建各平台安装包，并创建 GitLab Release 页面。
 
 ## 流水线结构
@@ -7,14 +9,14 @@
 | 阶段 | 作业 | 触发条件 | 产物 |
 | --- | --- | --- | --- |
 | `check` | `check:linux` | MR / 分支 / 手动 Web 触发 | `cargo fmt --check`、`clippy`、`cargo test`（当前 `allow_failure: true`） |
-| `package` | `package:linux:x86_64` | `v*` 标签 / 手动 Web 触发 | `tabby-rust-linux-x86_64.tar.gz`、`tabby-rust-linux-amd64.deb` |
-| `package` | `package:linux:arm64` | `v*` 标签 / 手动 Web 触发 | `tabby-rust-linux-aarch64.tar.gz`、`tabby-rust-linux-arm64.deb` |
-| `package` | `package:macos` | `v*` 标签 / 手动 Web 触发 | `tabby-rust-macos-universal.dmg`、`tabby-rust-macos-universal.zip`（arm64 + x86_64 通用二进制） |
-| `package` | `package:windows:x64` | `v*` 标签 / 手动 Web 触发 | `tabby-rust-windows-x64.zip`，Runner 装有 NSIS 时另出 `tabby-rust-windows-x64-setup.exe` |
-| `package` | `package:windows:arm64` | `v*` 标签 / 手动 Web 触发 | `tabby-rust-windows-arm64.zip`，Runner 装有 NSIS 时另出 `tabby-rust-windows-arm64-setup.exe` |
+| `package` | `package:linux:x86_64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-linux-x86_64.tar.gz`、`rabby-terminal-linux-amd64.deb` |
+| `package` | `package:linux:arm64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-linux-aarch64.tar.gz`、`rabby-terminal-linux-arm64.deb` |
+| `package` | `package:macos` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-macos-universal.dmg`、`rabby-terminal-macos-universal.zip`（arm64 + x86_64 通用二进制） |
+| `package` | `package:windows:x64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-windows-x64.zip`，Runner 装有 NSIS 时另出 `rabby-terminal-windows-x64-setup.exe` |
+| `package` | `package:windows:arm64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-windows-arm64.zip`，Runner 装有 NSIS 时另出 `rabby-terminal-windows-arm64-setup.exe` |
 | `release` | `release` | `v*` 标签 | 创建 GitLab Release，链接指向 Package Registry 中的安装包 |
 
-各 `package` 作业完成后会把 `dist/` 下的文件上传到 **Generic Package Registry**（`tabby-rust/<标签名>/<文件名>`），
+各 `package` 作业完成后会把 `dist/` 下的文件上传到 **Generic Package Registry**（`rabby-terminal/<标签名>/<文件名>`），
 因此 Release 里的下载链接在作业 artifacts 过期（30 天）后依然有效。
 
 ## 前置条件：注册 Runner
@@ -81,7 +83,7 @@ gitlab-runner register \
 ```
 
 默认使用 ad-hoc 签名（`codesign --sign -`），安装后首次打开需在 Finder 右键“打开”，或执行
-`xattr -dr com.apple.quarantine /Applications/Tabby-Rust.app` 去除隔离标记。
+`xattr -dr com.apple.quarantine /Applications/Rabby Terminal.app` 去除隔离标记。
 
 如需正式签名与公证，在 Runner 环境变量中提供：
 

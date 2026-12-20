@@ -1,9 +1,14 @@
 [package]
 name = "tabby-app"
-description = "Tabby-Rust desktop application"
+description = "Rabby Terminal desktop application"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+
+[[bin]]
+name = "rabby-terminal"
+path = "src/main.rs"
 
 [dependencies]
 tabby-core = { path = "../tabby-core" }

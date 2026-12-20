@@ -2,7 +2,9 @@ use anyhow::{Context, Result};
 use zeroize::{Zeroize, Zeroizing};
 
 /// The service name used for keyring entries.
-const KEYRING_SERVICE: &str = "tabby-rust";
+const KEYRING_SERVICE: &str = "rabby-terminal";
+/// Legacy keyring service name from before the rename to Rabby Terminal.
+const LEGACY_KEYRING_SERVICE: &str = "tabby-rust";
 
 /// Store a secret in the OS keyring (FR-E05, FR-E06).
 ///
@@ -61,7 +63,19 @@ fn load_from_keyring(account: &str) -> Result<Option<String>> {
         keyring::Entry::new(KEYRING_SERVICE, account).context("Failed to create keyring entry")?;
     match entry.get_password() {
         Ok(password) => Ok(Some(password)),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(keyring::Error::NoEntry) => {
+            // Fall back to the legacy service and migrate the secret forward.
+            let legacy = keyring::Entry::new(LEGACY_KEYRING_SERVICE, account)
+                .context("Failed to create legacy keyring entry")?;
+            match legacy.get_password() {
+                Ok(password) => {
+                    let _ = entry.set_password(&password);
+                    Ok(Some(password))
+                }
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(e) => Err(anyhow::anyhow!("Keyring error: {:?}", e)),
+            }
+        }
         Err(e) => Err(anyhow::anyhow!("Keyring error: {:?}", e)),
     }
 }
@@ -72,6 +86,9 @@ fn delete_from_keyring(account: &str) -> Result<()> {
     entry
         .delete_credential()
         .context("Failed to delete keyring entry")?;
+    if let Ok(legacy) = keyring::Entry::new(LEGACY_KEYRING_SERVICE, account) {
+        let _ = legacy.delete_credential();
+    }
     Ok(())
 }
 
@@ -81,13 +98,10 @@ fn file_path(account: &str) -> std::path::PathBuf {
 }
 
 fn dirs_config_dir() -> std::path::PathBuf {
-    std::env::var("HOME")
-        .map(|h| {
-            std::path::PathBuf::from(h)
-                .join(".config")
-                .join("tabby-rust")
-        })
-        .unwrap_or_else(|_| std::path::PathBuf::from(".config/tabby-rust"))
+    let base = std::env::var("HOME")
+        .map(|h| std::path::PathBuf::from(h).join(".config"))
+        .unwrap_or_else(|_| std::path::PathBuf::from(".config"));
+    tabby_core::config::app_data_dir_in(&base)
 }
 
 fn store_in_file(account: &str, secret: &str) -> Result<()> {

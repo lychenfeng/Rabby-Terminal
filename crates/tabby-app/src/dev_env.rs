@@ -7,8 +7,11 @@
 
 use std::path::PathBuf;
 
-const ENV_FILE_VAR: &str = "TABBY_DEV_ENV_FILE";
-const MASTER_PASSWORD_VAR: &str = "TABBY_DEV_MASTER_PASSWORD";
+const ENV_FILE_VAR: &str = "RABBY_TERMINAL_DEV_ENV_FILE";
+const MASTER_PASSWORD_VAR: &str = "RABBY_TERMINAL_DEV_MASTER_PASSWORD";
+/// Legacy variable names still honored for compatibility.
+const LEGACY_ENV_FILE_VAR: &str = "TABBY_DEV_ENV_FILE";
+const LEGACY_MASTER_PASSWORD_VAR: &str = "TABBY_DEV_MASTER_PASSWORD";
 
 /// Load variables from `.env` without overriding variables already present in the
 /// process environment.
@@ -31,13 +34,16 @@ pub fn load() {
 /// The development master password, if configured in `.env` or the environment.
 pub fn master_password() -> Option<String> {
     std::env::var(MASTER_PASSWORD_VAR)
+        .or_else(|_| std::env::var(LEGACY_MASTER_PASSWORD_VAR))
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
 }
 
 fn env_file_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os(ENV_FILE_VAR) {
+    if let Some(path) = std::env::var_os(ENV_FILE_VAR)
+        .or_else(|| std::env::var_os(LEGACY_ENV_FILE_VAR))
+    {
         return Some(PathBuf::from(path));
     }
     if let Ok(cwd) = std::env::current_dir() {
@@ -98,14 +104,17 @@ mod tests {
     fn test_parse_env_handles_quotes_and_comments() {
         let parsed = parse_env(
             "# comment\n\
-             TABBY_DEV_MASTER_PASSWORD='!secret'\n\
+             RABBY_TERMINAL_DEV_MASTER_PASSWORD='!secret'\n\
              export OTHER=\"quoted value\"\n\
              PLAIN=value # trailing comment\n",
         );
         assert_eq!(
             parsed,
             vec![
-                ("TABBY_DEV_MASTER_PASSWORD".to_string(), "!secret".to_string()),
+                (
+                    "RABBY_TERMINAL_DEV_MASTER_PASSWORD".to_string(),
+                    "!secret".to_string()
+                ),
                 ("OTHER".to_string(), "quoted value".to_string()),
                 ("PLAIN".to_string(), "value".to_string()),
             ]

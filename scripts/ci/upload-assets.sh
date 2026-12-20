@@ -18,7 +18,7 @@ fi
 : "${CI_PROJECT_ID:?CI_PROJECT_ID is required}"
 : "${CI_JOB_TOKEN:?CI_JOB_TOKEN is required}"
 
-UPLOAD_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/tabby-rust/${CI_COMMIT_TAG}"
+UPLOAD_URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/rabby-terminal/${CI_COMMIT_TAG}"
 
 shopt -s nullglob
 files=("$DIST_DIR"/*)

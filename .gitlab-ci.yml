@@ -1,4 +1,4 @@
-# GitLab CI/CD for Tabby-Rust
+# GitLab CI/CD for Rabby Terminal
 #
 # Stages:
 #   check   - fmt / clippy / tests on Linux (merge requests and branches)
@@ -100,7 +100,7 @@ package:linux:x86_64:
     - bash scripts/ci/package-linux.sh "$PACKAGE_ARCH"
     - bash scripts/ci/upload-assets.sh dist
   artifacts:
-    name: "tabby-rust-linux-x86_64"
+    name: "rabby-terminal-linux-x86_64"
     paths:
       - dist/
     expire_in: 30 days
@@ -128,7 +128,7 @@ package:linux:arm64:
     - bash scripts/ci/package-linux.sh "$PACKAGE_ARCH"
     - bash scripts/ci/upload-assets.sh dist
   artifacts:
-    name: "tabby-rust-linux-aarch64"
+    name: "rabby-terminal-linux-aarch64"
     paths:
       - dist/
     expire_in: 30 days
@@ -147,7 +147,7 @@ package:macos:
     - bash scripts/ci/package-macos.sh
     - bash scripts/ci/upload-assets.sh dist
   artifacts:
-    name: "tabby-rust-macos-universal"
+    name: "rabby-terminal-macos-universal"
     paths:
       - dist/
     expire_in: 30 days
@@ -168,7 +168,7 @@ package:windows:x64:
     - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/package-windows.ps1 -Arch x64
     - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/upload-assets.ps1 -Dir dist
   artifacts:
-    name: "tabby-rust-windows-x64"
+    name: "rabby-terminal-windows-x64"
     paths:
       - dist/
     expire_in: 30 days
@@ -186,7 +186,7 @@ package:windows:arm64:
     - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/package-windows.ps1 -Arch arm64
     - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/upload-assets.ps1 -Dir dist
   artifacts:
-    name: "tabby-rust-windows-arm64"
+    name: "rabby-terminal-windows-arm64"
     paths:
       - dist/
     expire_in: 30 days
@@ -206,10 +206,10 @@ release:
   script:
     - echo "Creating GitLab Release for $CI_COMMIT_TAG"
   release:
-    name: "Tabby-Rust $CI_COMMIT_TAG"
+    name: "Rabby Terminal $CI_COMMIT_TAG"
     tag_name: "$CI_COMMIT_TAG"
     description: |
-      Tabby-Rust $CI_COMMIT_TAG
+      Rabby Terminal $CI_COMMIT_TAG
 
       ### Downloads
 
@@ -226,32 +226,32 @@ release:
     assets:
       links:
         - name: "Linux x86_64 (.deb)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-linux-amd64.deb"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-linux-amd64.deb"
           link_type: package
         - name: "Linux x86_64 (.tar.gz)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-linux-x86_64.tar.gz"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-linux-x86_64.tar.gz"
           link_type: package
         - name: "Linux arm64 (.deb)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-linux-arm64.deb"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-linux-arm64.deb"
           link_type: package
         - name: "Linux arm64 (.tar.gz)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-linux-aarch64.tar.gz"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-linux-aarch64.tar.gz"
           link_type: package
         - name: "macOS universal (.dmg)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-macos-universal.dmg"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-macos-universal.dmg"
           link_type: package
         - name: "macOS universal (.zip)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-macos-universal.zip"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-macos-universal.zip"
           link_type: package
         - name: "Windows x64 (setup .exe)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-windows-x64-setup.exe"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-windows-x64-setup.exe"
           link_type: package
         - name: "Windows x64 (.zip)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-windows-x64.zip"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-windows-x64.zip"
           link_type: package
         - name: "Windows arm64 (setup .exe)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-windows-arm64-setup.exe"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-windows-arm64-setup.exe"
           link_type: package
         - name: "Windows arm64 (.zip)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-windows-arm64.zip"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-windows-arm64.zip"
           link_type: package

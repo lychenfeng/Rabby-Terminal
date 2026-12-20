@@ -1,48 +1,48 @@
 use anyhow::{Context, Result};
 
-/// URL protocol handler for `tabby://` links (FR-PL06 / T-E02).
+/// URL protocol handler for `rabby-terminal://` links (FR-PL06 / T-E02).
 ///
-/// Parses incoming `tabby://` URLs into connection actions. The protocol
+/// Parses incoming `rabby-terminal://` URLs into connection actions. The protocol
 /// registration (Info.plist / .desktop / registry) is platform-specific and
 /// handled at packaging time; this module handles the parsing/dispatch side.
 
-/// A parsed tabby:// URL action.
+/// A parsed rabby-terminal:// URL action.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TabbyUrl {
-    /// `tabby://ssh/user@host:port` — open an SSH connection.
+pub enum RabbyUrl {
+    /// `rabby-terminal://ssh/user@host:port` — open an SSH connection.
     Ssh { user: Option<String>, host: String, port: Option<u16> },
-    /// `tabby://ssh?host=...&user=...&port=...` — query-param form.
+    /// `rabby-terminal://ssh?host=...&user=...&port=...` — query-param form.
     SshQuery {
         host: String,
         user: Option<String>,
         port: Option<u16>,
     },
-    /// `tabby://local` — open a local shell.
+    /// `rabby-terminal://local` — open a local shell.
     Local,
-    /// `tabby://serial/port?baud=...` — open a serial connection.
+    /// `rabby-terminal://serial/port?baud=...` — open a serial connection.
     Serial { port: String, baud: Option<u32> },
-    /// `tabby://telnet/host:port` — open a telnet connection.
+    /// `rabby-terminal://telnet/host:port` — open a telnet connection.
     Telnet { host: String, port: Option<u16> },
-    /// `tabby://settings` — open the settings view.
+    /// `rabby-terminal://settings` — open the settings view.
     Settings,
-    /// `tabby://home` — open the home page.
+    /// `rabby-terminal://home` — open the home page.
     Home,
-    /// Unrecognized but well-formed tabby URL.
+    /// Unrecognized but well-formed Rabby Terminal URL.
     Unknown(String),
 }
 
-/// The tabby URL scheme.
-pub const SCHEME: &str = "tabby";
+/// The rabby-terminal URL scheme.
+pub const SCHEME: &str = "rabby-terminal";
 
-/// Parse a `tabby://` URL into a [`TabbyUrl`].
-pub fn parse_tabby_url(url: &str) -> Result<TabbyUrl> {
+/// Parse a `rabby-terminal://` URL into a [`RabbyUrl`].
+pub fn parse_rabby_url(url: &str) -> Result<RabbyUrl> {
     let url = url.trim();
 
     // Strip the scheme.
     let rest = url
         .strip_prefix(&format!("{}://", SCHEME))
         .or_else(|| url.strip_prefix(&format!("{}:", SCHEME)))
-        .with_context(|| format!("Not a tabby:// URL: {}", url))?;
+        .with_context(|| format!("Not a rabby-terminal:// URL: {}", url))?;
 
     // Split host part from query string.
     let (authority, query) = match rest.find('?') {
@@ -58,25 +58,25 @@ pub fn parse_tabby_url(url: &str) -> Result<TabbyUrl> {
 
     match kind {
         "ssh" => {
-            // tabby://ssh/user@host:port or tabby://ssh/host
+            // rabby-terminal://ssh/user@host:port or rabby-terminal://ssh/host
             let target = target.unwrap_or("");
             if target.is_empty() {
-                // Query-param form: tabby://ssh?host=...
+                // Query-param form: rabby-terminal://ssh?host=...
                 if let Some(q) = query {
                     return parse_ssh_query(q);
                 }
-                anyhow::bail!("Missing host in tabby://ssh URL");
+                anyhow::bail!("Missing host in rabby-terminal://ssh URL");
             }
             parse_ssh_authority(target)
         }
-        "local" => Ok(TabbyUrl::Local),
+        "local" => Ok(RabbyUrl::Local),
         "serial" => {
             let target = target.unwrap_or("");
             let baud = query_and_baud(query);
             if target.is_empty() {
-                anyhow::bail!("Missing port in tabby://serial URL");
+                anyhow::bail!("Missing port in rabby-terminal://serial URL");
             }
-            Ok(TabbyUrl::Serial {
+            Ok(RabbyUrl::Serial {
                 port: target.to_string(),
                 baud,
             })
@@ -84,17 +84,17 @@ pub fn parse_tabby_url(url: &str) -> Result<TabbyUrl> {
         "telnet" => {
             let target = target.unwrap_or("");
             if target.is_empty() {
-                anyhow::bail!("Missing host in tabby://telnet URL");
+                anyhow::bail!("Missing host in rabby-terminal://telnet URL");
             }
             parse_telnet_authority(target)
         }
-        "settings" => Ok(TabbyUrl::Settings),
-        "home" => Ok(TabbyUrl::Home),
-        other => Ok(TabbyUrl::Unknown(other.to_string())),
+        "settings" => Ok(RabbyUrl::Settings),
+        "home" => Ok(RabbyUrl::Home),
+        other => Ok(RabbyUrl::Unknown(other.to_string())),
     }
 }
 
-fn parse_ssh_authority(target: &str) -> Result<TabbyUrl> {
+fn parse_ssh_authority(target: &str) -> Result<RabbyUrl> {
     // user@host:port or host:port or host
     let (user, host_port) = match target.find('@') {
         Some(pos) => (Some(target[..pos].to_string()), &target[pos + 1..]),
@@ -113,13 +113,13 @@ fn parse_ssh_authority(target: &str) -> Result<TabbyUrl> {
     };
 
     if host.is_empty() {
-        anyhow::bail!("Empty host in tabby://ssh URL");
+        anyhow::bail!("Empty host in rabby-terminal://ssh URL");
     }
 
-    Ok(TabbyUrl::Ssh { user, host, port })
+    Ok(RabbyUrl::Ssh { user, host, port })
 }
 
-fn parse_ssh_query(query: &str) -> Result<TabbyUrl> {
+fn parse_ssh_query(query: &str) -> Result<RabbyUrl> {
     let mut host = None;
     let mut user = None;
     let mut port = None;
@@ -142,11 +142,11 @@ fn parse_ssh_query(query: &str) -> Result<TabbyUrl> {
         }
     }
 
-    let host = host.context("Missing host parameter in tabby://ssh query")?;
-    Ok(TabbyUrl::SshQuery { host, user, port })
+    let host = host.context("Missing host parameter in rabby-terminal://ssh query")?;
+    Ok(RabbyUrl::SshQuery { host, user, port })
 }
 
-fn parse_telnet_authority(target: &str) -> Result<TabbyUrl> {
+fn parse_telnet_authority(target: &str) -> Result<RabbyUrl> {
     let (host, port) = match target.rfind(':') {
         Some(pos) => {
             let host = &target[..pos];
@@ -158,9 +158,9 @@ fn parse_telnet_authority(target: &str) -> Result<TabbyUrl> {
         None => (target.to_string(), None),
     };
     if host.is_empty() {
-        anyhow::bail!("Empty host in tabby://telnet URL");
+        anyhow::bail!("Empty host in rabby-terminal://telnet URL");
     }
-    Ok(TabbyUrl::Telnet { host, port })
+    Ok(RabbyUrl::Telnet { host, port })
 }
 
 fn query_and_baud(query: Option<&str>) -> Option<u32> {
@@ -174,7 +174,7 @@ fn query_and_baud(query: Option<&str>) -> Option<u32> {
     None
 }
 
-/// Build a `tabby://ssh/...` URL from connection parameters.
+/// Build a `rabby-terminal://ssh/...` URL from connection parameters.
 pub fn build_ssh_url(host: &str, user: Option<&str>, port: Option<u16>) -> String {
     let mut url = format!("{}://ssh/", SCHEME);
     if let Some(user) = user {
@@ -195,10 +195,10 @@ mod tests {
 
     #[test]
     fn test_parse_ssh_simple() {
-        let url = parse_tabby_url("tabby://ssh/example.com").unwrap();
+        let url = parse_rabby_url("rabby-terminal://ssh/example.com").unwrap();
         assert_eq!(
             url,
-            TabbyUrl::Ssh {
+            RabbyUrl::Ssh {
                 user: None,
                 host: "example.com".to_string(),
                 port: None
@@ -208,10 +208,10 @@ mod tests {
 
     #[test]
     fn test_parse_ssh_with_user_and_port() {
-        let url = parse_tabby_url("tabby://ssh/admin@example.com:2222").unwrap();
+        let url = parse_rabby_url("rabby-terminal://ssh/admin@example.com:2222").unwrap();
         assert_eq!(
             url,
-            TabbyUrl::Ssh {
+            RabbyUrl::Ssh {
                 user: Some("admin".to_string()),
                 host: "example.com".to_string(),
                 port: Some(2222)
@@ -221,10 +221,10 @@ mod tests {
 
     #[test]
     fn test_parse_ssh_query() {
-        let url = parse_tabby_url("tabby://ssh?host=example.com&user=root&port=22").unwrap();
+        let url = parse_rabby_url("rabby-terminal://ssh?host=example.com&user=root&port=22").unwrap();
         assert_eq!(
             url,
-            TabbyUrl::SshQuery {
+            RabbyUrl::SshQuery {
                 host: "example.com".to_string(),
                 user: Some("root".to_string()),
                 port: Some(22)
@@ -234,15 +234,15 @@ mod tests {
 
     #[test]
     fn test_parse_local() {
-        assert_eq!(parse_tabby_url("tabby://local").unwrap(), TabbyUrl::Local);
+        assert_eq!(parse_rabby_url("rabby-terminal://local").unwrap(), RabbyUrl::Local);
     }
 
     #[test]
     fn test_parse_serial() {
-        let url = parse_tabby_url("tabby://serial/ttyUSB0?baud=115200").unwrap();
+        let url = parse_rabby_url("rabby-terminal://serial/ttyUSB0?baud=115200").unwrap();
         assert_eq!(
             url,
-            TabbyUrl::Serial {
+            RabbyUrl::Serial {
                 port: "ttyUSB0".to_string(),
                 baud: Some(115200)
             }
@@ -251,10 +251,10 @@ mod tests {
 
     #[test]
     fn test_parse_telnet() {
-        let url = parse_tabby_url("tabby://telnet/example.com:23").unwrap();
+        let url = parse_rabby_url("rabby-terminal://telnet/example.com:23").unwrap();
         assert_eq!(
             url,
-            TabbyUrl::Telnet {
+            RabbyUrl::Telnet {
                 host: "example.com".to_string(),
                 port: Some(23)
             }
@@ -263,46 +263,46 @@ mod tests {
 
     #[test]
     fn test_parse_settings() {
-        assert_eq!(parse_tabby_url("tabby://settings").unwrap(), TabbyUrl::Settings);
+        assert_eq!(parse_rabby_url("rabby-terminal://settings").unwrap(), RabbyUrl::Settings);
     }
 
     #[test]
     fn test_parse_home() {
-        assert_eq!(parse_tabby_url("tabby://home").unwrap(), TabbyUrl::Home);
+        assert_eq!(parse_rabby_url("rabby-terminal://home").unwrap(), RabbyUrl::Home);
     }
 
     #[test]
     fn test_parse_unknown() {
-        let url = parse_tabby_url("tabby://foo/bar").unwrap();
-        assert_eq!(url, TabbyUrl::Unknown("foo".to_string()));
+        let url = parse_rabby_url("rabby-terminal://foo/bar").unwrap();
+        assert_eq!(url, RabbyUrl::Unknown("foo".to_string()));
     }
 
     #[test]
     fn test_parse_invalid() {
-        assert!(parse_tabby_url("http://example.com").is_err());
-        assert!(parse_tabby_url("tabby://ssh").is_err());
-        assert!(parse_tabby_url("tabby://ssh/").is_err());
+        assert!(parse_rabby_url("http://example.com").is_err());
+        assert!(parse_rabby_url("rabby-terminal://ssh").is_err());
+        assert!(parse_rabby_url("rabby-terminal://ssh/").is_err());
     }
 
     #[test]
     fn test_build_ssh_url() {
         assert_eq!(
             build_ssh_url("example.com", None, None),
-            "tabby://ssh/example.com"
+            "rabby-terminal://ssh/example.com"
         );
         assert_eq!(
             build_ssh_url("example.com", Some("admin"), Some(2222)),
-            "tabby://ssh/admin@example.com:2222"
+            "rabby-terminal://ssh/admin@example.com:2222"
         );
     }
 
     #[test]
     fn test_roundtrip() {
         let url = build_ssh_url("example.com", Some("root"), Some(22));
-        let parsed = parse_tabby_url(&url).unwrap();
+        let parsed = parse_rabby_url(&url).unwrap();
         assert_eq!(
             parsed,
-            TabbyUrl::Ssh {
+            RabbyUrl::Ssh {
                 user: Some("root".to_string()),
                 host: "example.com".to_string(),
                 port: Some(22)

@@ -19,7 +19,7 @@ VERSION="${CI_COMMIT_TAG:-v${CARGO_VERSION}}"
 VERSION="${VERSION#v}"
 BUILD_NUMBER="${CI_PIPELINE_IID:-1}"
 
-APP_NAME="Tabby-Rust"
+APP_NAME="Rabby Terminal"
 DIST="$ROOT_DIR/dist"
 STAGE="$DIST/stage"
 APP="$STAGE/$APP_NAME.app"
@@ -29,18 +29,19 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
 
 rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
 
-cargo build --release --locked -p tabby-app --bin tabby-app --target aarch64-apple-darwin
-cargo build --release --locked -p tabby-app --bin tabby-app --target x86_64-apple-darwin
+cargo build --release --locked -p tabby-app --bin rabby-terminal --target aarch64-apple-darwin
+cargo build --release --locked -p tabby-app --bin rabby-terminal --target x86_64-apple-darwin
 
 rm -rf "$STAGE" "$DMG_STAGE"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$DIST"
 
 lipo -create \
-  "target/aarch64-apple-darwin/release/tabby-app" \
-  "target/x86_64-apple-darwin/release/tabby-app" \
-  -output "$APP/Contents/MacOS/tabby-app"
-chmod 755 "$APP/Contents/MacOS/tabby-app"
+  "target/aarch64-apple-darwin/release/rabby-terminal" \
+  "target/x86_64-apple-darwin/release/rabby-terminal" \
+  -output "$APP/Contents/MacOS/rabby-terminal"
+chmod 755 "$APP/Contents/MacOS/rabby-terminal"
 cp LICENSE NOTICE "$APP/Contents/Resources/"
+cp "$ROOT_DIR/assets/icons/app/icon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -52,9 +53,11 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleDisplayName</key>
   <string>${APP_NAME}</string>
   <key>CFBundleExecutable</key>
-  <string>tabby-app</string>
+  <string>rabby-terminal</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.chenfengly.tabby-rust</string>
+  <string>com.chenfengly.rabby-terminal</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -86,18 +89,18 @@ else
 fi
 
 ditto -c -k --sequesterRsrc --keepParent "$APP" \
-  "$DIST/tabby-rust-macos-universal.zip"
+  "$DIST/rabby-terminal-macos-universal.zip"
 
 mkdir -p "$DMG_STAGE"
 cp -R "$APP" "$DMG_STAGE/"
 ln -s /Applications "$DMG_STAGE/Applications"
-hdiutil create -volname "Tabby-Rust $VERSION" -srcfolder "$DMG_STAGE" \
-  -ov -format UDZO "$DIST/tabby-rust-macos-universal.dmg"
+hdiutil create -volname "Rabby Terminal $VERSION" -srcfolder "$DMG_STAGE" \
+  -ov -format UDZO "$DIST/rabby-terminal-macos-universal.dmg"
 
 if [ -n "${MACOS_NOTARY_PROFILE:-}" ]; then
-  xcrun notarytool submit "$DIST/tabby-rust-macos-universal.dmg" \
+  xcrun notarytool submit "$DIST/rabby-terminal-macos-universal.dmg" \
     --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
-  xcrun stapler staple "$DIST/tabby-rust-macos-universal.dmg"
+  xcrun stapler staple "$DIST/rabby-terminal-macos-universal.dmg"
 fi
 
 rm -rf "$STAGE" "$DMG_STAGE"

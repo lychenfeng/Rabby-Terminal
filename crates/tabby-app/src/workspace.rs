@@ -807,11 +807,16 @@ impl WorkspaceView {
                 .h_full()
                 .header(
                     SidebarHeader::new().child(
-                        div()
-                            .text_color(cx.theme().primary)
-                            .text_sm()
-                            .font_weight(gpui_kit::FontWeight::BOLD)
-                            .child("⚡ Tabby-Rust"),
+                        h_flex()
+                            .gap_1()
+                            .child(crate::icons::app_logo(18.0))
+                            .child(
+                                div()
+                                    .text_color(cx.theme().primary)
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::BOLD)
+                                    .child("Rabby Terminal"),
+                            ),
                     ),
                 )
                 .child(SidebarMenu::new().children(items))
@@ -909,13 +914,17 @@ impl WorkspaceView {
         let bar = TabBar::new("workspace-tab-list")
             .selected_index(selected_index)
             .prefix(
-                h_flex().px_2().child(
-                    div()
-                        .text_color(cx.theme().primary)
-                        .text_sm()
-                        .font_weight(gpui_kit::FontWeight::BOLD)
-                        .child("⚡ Tabby-Rust"),
-                ),
+                h_flex()
+                    .px_2()
+                    .gap_1()
+                    .child(crate::icons::app_logo(18.0))
+                    .child(
+                        div()
+                            .text_color(cx.theme().primary)
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .child("Rabby Terminal"),
+                    ),
             )
             .suffix(
                 h_flex().px_1().gap_1().child(

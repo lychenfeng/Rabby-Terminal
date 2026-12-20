@@ -1,10 +1,10 @@
-# Tabby-Rust
+# Rabby Terminal
 
 A high-performance terminal emulator and SSH client written in Rust with GPUI.
 
 ## Overview
 
-Tabby-Rust is a native rewrite of [Tabby](https://github.com/Eugeny/tabby) (formerly Terminus), aiming to provide:
+Rabby Terminal is a native rewrite of [Tabby](https://github.com/Eugeny/tabby) (formerly Terminus), aiming to provide:
 
 - **Native performance**: GPU-accelerated rendering with GPUI
 - **Low memory footprint**: No Electron/Node.js runtime
@@ -48,7 +48,7 @@ See [docs/sftp.md](docs/sftp.md) for the detailed design, architecture and known
 ## Project Structure
 
 ```
-Tabby-Rust/
+rabby-terminal/
 ├── crates/
 │   ├── tabby-app/          # Main application binary
 │   ├── tabby-core/         # Core models and configuration
@@ -67,7 +67,7 @@ Tabby-Rust/
 
 ```bash
 cargo build
-cargo run -p tabby-app
+cargo run -p tabby-app        # 构建产物为 rabby-terminal
 ```
 
 UI 依赖通过 [GPUI Kit](https://gitlab.chenfengly.com/opensource/gpui-kit)（`gpui-kit` crate，固定提自自建 GitLab 镜像）
@@ -86,7 +86,7 @@ UI 依赖通过 [GPUI Kit](https://gitlab.chenfengly.com/opensource/gpui-kit)（
 
 ### 调试与 UI 驱动
 
-`tabby-app` 提供可选 `driver` feature，可在不移动系统指针的情况下驱动真实窗口并截图：
+`tabby-app` crate 提供可选 `driver` feature（二进制名 `rabby-terminal`），可在不移动系统指针的情况下驱动真实窗口并截图：
 
 ```bash
 printf 'click label:"⚙ Settings"\nscreenshot /tmp/settings.png\n' | \

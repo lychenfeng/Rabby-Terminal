@@ -17,7 +17,7 @@ if (-not $env:CI_API_V4_URL -or -not $env:CI_PROJECT_ID -or -not $env:CI_JOB_TOK
     throw "CI_API_V4_URL, CI_PROJECT_ID and CI_JOB_TOKEN are required"
 }
 
-$UploadUrl = "$env:CI_API_V4_URL/projects/$env:CI_PROJECT_ID/packages/generic/tabby-rust/$env:CI_COMMIT_TAG"
+$UploadUrl = "$env:CI_API_V4_URL/projects/$env:CI_PROJECT_ID/packages/generic/rabby-terminal/$env:CI_COMMIT_TAG"
 $Files = Get-ChildItem -Path $Dir -File
 if (-not $Files) {
     throw "No files found in $Dir"

@@ -31,12 +31,12 @@ switch ($Arch) {
 
 rustup target add $Target | Write-Host
 
-cargo build --release --locked -p tabby-app --bin tabby-app --target $Target
+cargo build --release --locked -p tabby-app --bin rabby-terminal --target $Target
 if ($LASTEXITCODE -ne 0) {
     throw "cargo build failed"
 }
 
-$Binary = Join-Path $RootDir "target\$Target\release\tabby-app.exe"
+$Binary = Join-Path $RootDir "target\$Target\release\rabby-terminal.exe"
 if (-not (Test-Path $Binary)) {
     throw "Expected binary not found: $Binary"
 }
@@ -44,7 +44,7 @@ if (-not (Test-Path $Binary)) {
 $Dist = Join-Path $RootDir "dist"
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 
-$Zip = Join-Path $Dist "tabby-rust-windows-$Arch.zip"
+$Zip = Join-Path $Dist "rabby-terminal-windows-$Arch.zip"
 if (Test-Path $Zip) {
     Remove-Item $Zip -Force
 }
@@ -52,12 +52,13 @@ Compress-Archive -Path $Binary -DestinationPath $Zip -Force
 
 $Nsis = Get-Command makensis -ErrorAction SilentlyContinue
 if ($Nsis) {
-    $Setup = Join-Path $Dist "tabby-rust-windows-$Arch-setup.exe"
+    $Setup = Join-Path $Dist "rabby-terminal-windows-$Arch-setup.exe"
     if (Test-Path $Setup) {
         Remove-Item $Setup -Force
     }
     $NsiScript = Join-Path $RootDir "scripts\ci\windows-installer.nsi"
-    & makensis "/DVERSION=$NumericVersion" "/DARCH=$Arch" "/DBINARY=$Binary" "/DOUTFILE=$Setup" "$NsiScript"
+    $Icon = Join-Path $RootDir "assets\icons\app\icon.ico"
+    & makensis "/DVERSION=$NumericVersion" "/DARCH=$Arch" "/DBINARY=$Binary" "/DICON=$Icon" "/DOUTFILE=$Setup" "$NsiScript"
     if ($LASTEXITCODE -ne 0) {
         throw "makensis failed"
     }

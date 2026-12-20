@@ -8,18 +8,23 @@ use std::path::{Path, PathBuf};
 /// removable media (primarily Windows, but works everywhere).
 
 /// Environment variable that forces portable mode on/off.
-pub const PORTABLE_ENV_VAR: &str = "TABBY_PORTABLE";
+pub const PORTABLE_ENV_VAR: &str = "RABBY_TERMINAL_PORTABLE";
+/// Legacy environment variable still honored for compatibility.
+const LEGACY_PORTABLE_ENV_VAR: &str = "TABBY_PORTABLE";
 
 /// Determine whether portable mode is active.
 ///
 /// Checks (in order):
-/// 1. The `TABBY_PORTABLE` environment variable (explicit override).
+/// 1. The `RABBY_TERMINAL_PORTABLE` environment variable (explicit override;
+///    the legacy `TABBY_PORTABLE` variable is also accepted).
 /// 2. A `portable.txt` marker file next to the executable.
 /// 3. A `data/` directory next to the executable (implicit).
 pub fn is_portable() -> bool {
     // Explicit env override.
-    if let Ok(val) = std::env::var(PORTABLE_ENV_VAR) {
-        return val == "1" || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("yes");
+    for var in [PORTABLE_ENV_VAR, LEGACY_PORTABLE_ENV_VAR] {
+        if let Ok(val) = std::env::var(var) {
+            return val == "1" || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("yes");
+        }
     }
 
     let exe_dir = match executable_dir() {
@@ -39,7 +44,7 @@ pub fn is_portable() -> bool {
 /// Get the data directory for the current mode.
 ///
 /// - Portable: `<exe_dir>/data`
-/// - Normal: platform config dir (`~/.config/tabby-rust` etc.)
+/// - Normal: platform config dir (`~/.config/rabby-terminal` etc.)
 pub fn data_dir() -> PathBuf {
     if is_portable() {
         if let Some(dir) = executable_dir() {
@@ -63,21 +68,20 @@ pub fn ensure_data_dir() -> std::io::Result<PathBuf> {
 
 /// Get the platform default config directory.
 fn default_config_dir() -> PathBuf {
-    dirs_config_dir().unwrap_or_else(|| PathBuf::from(".config/tabby-rust"))
+    let base = platform_config_base().unwrap_or_else(|| PathBuf::from(".config"));
+    tabby_core::config::app_data_dir_in(&base)
 }
 
-fn dirs_config_dir() -> Option<PathBuf> {
+fn platform_config_base() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        std::env::var("APPDATA")
-            .ok()
-            .map(|p| PathBuf::from(p).join("tabby-rust"))
+        std::env::var("APPDATA").ok().map(PathBuf::from)
     }
     #[cfg(target_os = "macos")]
     {
         std::env::var("HOME")
             .ok()
-            .map(|h| PathBuf::from(h).join("Library").join("Application Support").join("tabby-rust"))
+            .map(|h| PathBuf::from(h).join("Library").join("Application Support"))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -89,13 +93,12 @@ fn dirs_config_dir() -> Option<PathBuf> {
                     .ok()
                     .map(|h| PathBuf::from(h).join(".config"))
             })
-            .map(|p| p.join("tabby-rust"))
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", unix)))]
     {
         std::env::var("HOME")
             .ok()
-            .map(|h| PathBuf::from(h).join(".config").join("tabby-rust"))
+            .map(|h| PathBuf::from(h).join(".config"))
     }
 }
 
@@ -112,7 +115,7 @@ pub fn enable_portable() -> std::io::Result<PathBuf> {
         std::io::Error::new(std::io::ErrorKind::NotFound, "Cannot locate executable directory")
     })?;
     std::fs::create_dir_all(exe_dir.join("data"))?;
-    std::fs::write(exe_dir.join("portable.txt"), "tabby-rust portable mode\n")?;
+    std::fs::write(exe_dir.join("portable.txt"), "rabby-terminal portable mode\n")?;
     Ok(exe_dir.join("data"))
 }
 
@@ -143,7 +146,7 @@ mod tests {
     fn test_default_config_dir() {
         let dir = default_config_dir();
         assert!(!dir.as_os_str().is_empty());
-        assert!(dir.to_string_lossy().contains("tabby-rust"));
+        assert!(dir.to_string_lossy().contains("rabby-terminal"));
     }
 
     #[test]
@@ -155,6 +158,6 @@ mod tests {
 
     #[test]
     fn test_portable_env_var_name() {
-        assert_eq!(PORTABLE_ENV_VAR, "TABBY_PORTABLE");
+        assert_eq!(PORTABLE_ENV_VAR, "RABBY_TERMINAL_PORTABLE");
     }
 }

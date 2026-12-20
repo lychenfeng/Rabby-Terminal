@@ -50,13 +50,12 @@ impl TrayManager {
             .context("Failed to append menu item")?;
         menu.append(&quit).context("Failed to append menu item")?;
 
-        // A simple 16x16 icon (solid blue square) as a placeholder.
-        let icon = Self::placeholder_icon()?;
+        let icon = Self::app_icon()?;
 
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_icon(icon)
-            .with_tooltip("Tabby-Rust")
+            .with_tooltip("Rabby Terminal")
             .build()
             .context("Failed to build tray icon")?;
 
@@ -94,15 +93,14 @@ impl TrayManager {
         })
     }
 
-    /// Create a simple placeholder icon (solid color square).
-    fn placeholder_icon() -> Result<Icon> {
-        let size = 16u32;
-        // Simple blue-ish square with the Tabby accent color (#007acc).
-        let mut rgba = Vec::with_capacity((size * size * 4) as usize);
-        for _ in 0..(size * size) {
-            rgba.extend_from_slice(&[0x00, 0x7a, 0xcc, 0xff]);
-        }
-        Icon::from_rgba(rgba, size, size).context("Failed to create tray icon")
+    /// Create the tray icon from the pre-rendered 32x32 RGBA asset.
+    ///
+    /// Regenerate `icon-tray-32.rgba` with `scripts/render-icon.sh` after
+    /// changing `assets/icons/app/icon.svg`.
+    fn app_icon() -> Result<Icon> {
+        const SIZE: u32 = 32;
+        const RGBA: &[u8] = include_bytes!("../../../assets/icons/app/icon-tray-32.rgba");
+        Icon::from_rgba(RGBA.to_vec(), SIZE, SIZE).context("Failed to create tray icon")
     }
 }
 
@@ -123,8 +121,8 @@ mod tests {
     }
 
     #[test]
-    fn test_placeholder_icon() {
-        let icon = TrayManager::placeholder_icon();
+    fn test_app_icon() {
+        let icon = TrayManager::app_icon();
         assert!(icon.is_ok());
     }
 

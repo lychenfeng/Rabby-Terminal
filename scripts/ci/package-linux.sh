@@ -41,56 +41,63 @@ VERSION="${VERSION#v}"
 
 DIST="$ROOT_DIR/dist"
 STAGE="$DIST/stage"
-TAR_DIR="$STAGE/tabby-rust-linux-$ARCH"
-DEB_ROOT="$STAGE/deb/tabby-rust"
+TAR_DIR="$STAGE/rabby-terminal-linux-$ARCH"
+DEB_ROOT="$STAGE/deb/rabby-terminal"
 
 rm -rf "$STAGE"
 mkdir -p "$TAR_DIR" "$DIST"
 
-cargo build --release --locked -p tabby-app --bin tabby-app
+cargo build --release --locked -p tabby-app --bin rabby-terminal
 
-BIN="$ROOT_DIR/target/release/tabby-app"
+BIN="$ROOT_DIR/target/release/rabby-terminal"
 strip "$BIN" 2>/dev/null || true
 
-cp "$BIN" "$TAR_DIR/tabby-app"
+cp "$BIN" "$TAR_DIR/rabby-terminal"
 cp README.md LICENSE NOTICE "$TAR_DIR/"
-tar -czf "$DIST/tabby-rust-linux-$ARCH.tar.gz" -C "$STAGE" "tabby-rust-linux-$ARCH"
+tar -czf "$DIST/rabby-terminal-linux-$ARCH.tar.gz" -C "$STAGE" "rabby-terminal-linux-$ARCH"
 
 mkdir -p \
   "$DEB_ROOT/DEBIAN" \
   "$DEB_ROOT/usr/bin" \
   "$DEB_ROOT/usr/share/applications" \
-  "$DEB_ROOT/usr/share/doc/tabby-rust"
-cp "$BIN" "$DEB_ROOT/usr/bin/tabby-app"
-chmod 755 "$DEB_ROOT/usr/bin/tabby-app"
-cp LICENSE "$DEB_ROOT/usr/share/doc/tabby-rust/copyright"
-cp README.md NOTICE "$DEB_ROOT/usr/share/doc/tabby-rust/"
+  "$DEB_ROOT/usr/share/doc/rabby-terminal"
+cp "$BIN" "$DEB_ROOT/usr/bin/rabby-terminal"
+chmod 755 "$DEB_ROOT/usr/bin/rabby-terminal"
+cp LICENSE "$DEB_ROOT/usr/share/doc/rabby-terminal/copyright"
+cp README.md NOTICE "$DEB_ROOT/usr/share/doc/rabby-terminal/"
 
-cat > "$DEB_ROOT/usr/share/applications/tabby-rust.desktop" <<'EOF'
+for size in 16 32 48 64 128 256 512; do
+  icon_dir="$DEB_ROOT/usr/share/icons/hicolor/${size}x${size}/apps"
+  mkdir -p "$icon_dir"
+  cp "$ROOT_DIR/assets/icons/app/icon-$size.png" "$icon_dir/rabby-terminal.png"
+done
+
+cat > "$DEB_ROOT/usr/share/applications/rabby-terminal.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Tabby-Rust
+Name=Rabby Terminal
 Comment=GPU-accelerated terminal emulator and SSH client
-Exec=tabby-app
+Exec=rabby-terminal
+Icon=rabby-terminal
 Terminal=false
 Categories=System;TerminalEmulator;Development;
 EOF
 
 INSTALLED_SIZE="$(du -sk "$DEB_ROOT" | cut -f1)"
 cat > "$DEB_ROOT/DEBIAN/control" <<EOF
-Package: tabby-rust
+Package: rabby-terminal
 Version: $VERSION
 Section: utils
 Priority: optional
 Architecture: $DEB_ARCH
-Maintainer: Tabby-Rust Maintainers <maintainers@chenfengly.com>
+Maintainer: Rabby Terminal Maintainers <maintainers@chenfengly.com>
 Installed-Size: $INSTALLED_SIZE
 Depends: libgtk-3-0, libayatana-appindicator3-1, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-xcb1, libvulkan1, libudev1
-Description: Tabby-Rust terminal emulator and SSH client
+Description: Rabby Terminal emulator and SSH client
  A native, GPU-accelerated terminal emulator and SSH client built with Rust and GPUI.
 EOF
 
-dpkg-deb --root-owner-group --build "$DEB_ROOT" "$DIST/tabby-rust-linux-$DEB_ARCH.deb"
+dpkg-deb --root-owner-group --build "$DEB_ROOT" "$DIST/rabby-terminal-linux-$DEB_ARCH.deb"
 
 rm -rf "$STAGE"
 ls -lh "$DIST"

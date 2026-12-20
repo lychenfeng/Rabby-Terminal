@@ -1,11 +1,12 @@
 use anyhow::{Context, Result};
 
-/// The GitHub repository that publishes Tabby-Rust releases.
+/// The GitHub repository that publishes Rabby Terminal releases.
 ///
-/// Override at compile time with `TABBY_UPDATE_OWNER` / `TABBY_UPDATE_REPO`
-/// env vars during CI, or edit the defaults here.
-pub const DEFAULT_REPO_OWNER: &str = "tabby-rust";
-pub const DEFAULT_REPO_NAME: &str = "tabby-rust";
+/// Override at compile time with `RABBY_TERMINAL_UPDATE_OWNER` /
+/// `RABBY_TERMINAL_UPDATE_REPO` env vars during CI (the legacy `TABBY_UPDATE_*`
+/// vars are also honored), or edit the defaults here.
+pub const DEFAULT_REPO_OWNER: &str = "rabby-terminal";
+pub const DEFAULT_REPO_NAME: &str = "rabby-terminal";
 
 /// The result of checking for updates.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,11 +34,13 @@ impl Updater {
     /// Create an updater for the current application.
     pub fn new() -> Self {
         Self {
-            owner: std::env::var("TABBY_UPDATE_OWNER")
+            owner: std::env::var("RABBY_TERMINAL_UPDATE_OWNER")
+                .or_else(|_| std::env::var("TABBY_UPDATE_OWNER"))
                 .unwrap_or_else(|_| DEFAULT_REPO_OWNER.to_string()),
-            repo: std::env::var("TABBY_UPDATE_REPO")
+            repo: std::env::var("RABBY_TERMINAL_UPDATE_REPO")
+                .or_else(|_| std::env::var("TABBY_UPDATE_REPO"))
                 .unwrap_or_else(|_| DEFAULT_REPO_NAME.to_string()),
-            bin_name: "tabby-app".to_string(),
+            bin_name: "rabby-terminal".to_string(),
             current_version: env!("CARGO_PKG_VERSION").to_string(),
         }
     }

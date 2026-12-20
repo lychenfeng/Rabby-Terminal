@@ -145,14 +145,10 @@ pub fn load_extensions(
 
 /// The default extension directory (platform-specific).
 pub fn default_extension_dir() -> PathBuf {
-    std::env::var("HOME")
-        .map(|h| {
-            PathBuf::from(h)
-                .join(".config")
-                .join("tabby-rust")
-                .join("extensions")
-        })
-        .unwrap_or_else(|_| PathBuf::from(".config/tabby-rust/extensions"))
+    let base = std::env::var("HOME")
+        .map(|h| PathBuf::from(h).join(".config"))
+        .unwrap_or_else(|_| PathBuf::from(".config"));
+    crate::config::app_data_dir_in(&base).join("extensions")
 }
 
 #[cfg(test)]
