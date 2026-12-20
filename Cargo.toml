@@ -6,6 +6,8 @@ members = [
     "crates/tabby-local",
     "crates/tabby-ssh",
     "crates/tabby-settings",
+    "crates/tabby-serial",
+    "crates/tabby-telnet",
     "crates/tabby-app",
 ]
 

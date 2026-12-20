@@ -1,0 +1,18 @@
+[package]
+name = "tabby-telnet"
+description = "Telnet connection support"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tabby-core = { path = "../tabby-core" }
+tabby-terminal = { path = "../tabby-terminal" }
+tokio = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
