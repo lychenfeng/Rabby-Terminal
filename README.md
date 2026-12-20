@@ -70,6 +70,15 @@ cargo build
 cargo run -p tabby-app
 ```
 
+UI 依赖通过 [GPUI Kit](https://gitlab.chenfengly.com/opensource/gpui-kit)（`gpui-kit` crate，固定提自自建 GitLab 镜像）
+引入，它统一再导出 GPUI、组件库 `gpui::component` 与图标资源。
+
+## CI / Releases
+
+`.gitlab-ci.yml` 在推送 `v*` 标签时自动为 Linux（x86_64 / arm64）、macOS（universal arm64 + x86_64）、
+Windows（x64 / arm64）构建安装包，上传 Package Registry 并创建 GitLab Release 页面。
+Runner 注册与发布流程详见 [docs/ci-cd.md](docs/ci-cd.md)。
+
 ## Development
 
 ```bash
@@ -80,7 +89,7 @@ cargo clippy            # Lint
 
 ## Technology Stack
 
-- **UI**: [GPUI](https://github.com/zed-industries/zed) (GPU-accelerated)
+- **UI**: [GPUI Kit](https://gitlab.chenfengly.com/opensource/gpui-kit)（基于 [GPUI](https://github.com/zed-industries/zed)，GPU 加速）
 - **Terminal**: [alacritty_terminal](https://github.com/alacritty/alacritty)
 - **PTY**: [portable-pty](https://github.com/wezterm/wezterm)
 - **SSH**: [russh](https://github.com/wormi4ok/russh)

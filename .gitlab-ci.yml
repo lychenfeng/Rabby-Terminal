@@ -1,0 +1,257 @@
+# GitLab CI/CD for Tabby-Rust
+#
+# Stages:
+#   check   - fmt / clippy / tests on Linux (merge requests and branches)
+#   package - builds release packages for every supported OS/arch (v* tags and web-triggered pipelines)
+#   release - creates a GitLab Release linking the packages uploaded to the Package Registry (v* tags)
+#
+# Runner tags below must match the tags configured on your GitLab runners. Change them here
+# (or override them as project/group CI/CD variables) if your runners use different tags.
+#
+#   LINUX_RUNNER_TAG          x86_64 Linux runner (Docker executor recommended; uses the rust:bookworm image)
+#   LINUX_ARM64_RUNNER_TAG    aarch64 Linux runner (native build; Docker or shell executor)
+#   MACOS_RUNNER_TAG          macOS runner (shell executor; needs full Xcode with the Metal toolchain)
+#   WINDOWS_RUNNER_TAG        x86_64 Windows runner (shell executor; PowerShell)
+#   WINDOWS_ARM64_RUNNER_TAG  Windows on ARM runner (shell executor); an x64 runner can also be used
+#                             if the ARM64 MSVC build tools are installed, but native is simpler.
+variables:
+  LINUX_RUNNER_TAG: "linux"
+  LINUX_ARM64_RUNNER_TAG: "linux-arm64"
+  MACOS_RUNNER_TAG: "macos"
+  WINDOWS_RUNNER_TAG: "windows"
+  WINDOWS_ARM64_RUNNER_TAG: "windows-arm64"
+  CARGO_TERM_COLOR: "always"
+  RUST_BACKTRACE: "1"
+  # System libraries needed to compile GPUI / tray-icon / serialport / font-kit on Debian bookworm.
+  LINUX_APT_DEPS: >-
+    build-essential pkg-config cmake clang
+    libfontconfig1-dev libfreetype-dev
+    libgtk-3-dev libayatana-appindicator3-dev
+    libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev
+    libxcb1-dev libxcb-xkb-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev
+    libxcb-render0-dev libxcb-randr0-dev
+    libvulkan-dev libudev-dev libdbus-1-dev libssl-dev libsecret-1-dev
+    git curl ca-certificates
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+stages:
+  - check
+  - package
+  - release
+
+# ---------------------------------------------------------------------------
+# check
+# ---------------------------------------------------------------------------
+check:linux:
+  stage: check
+  image: rust:bookworm
+  tags:
+    - $LINUX_RUNNER_TAG
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+  # Remove allow_failure once the existing code base passes clippy/test cleanly on Linux.
+  allow_failure: true
+  variables:
+    CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
+  cache:
+    key: cargo-check-linux
+    paths:
+      - .cargo/registry
+      - .cargo/git
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends $LINUX_APT_DEPS
+  script:
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets --locked -- -D warnings
+    - cargo test --workspace --locked
+
+# ---------------------------------------------------------------------------
+# package: Linux
+# ---------------------------------------------------------------------------
+package:linux:x86_64:
+  stage: package
+  image: rust:bookworm
+  tags:
+    - $LINUX_RUNNER_TAG
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "web"
+  variables:
+    CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
+    PACKAGE_ARCH: "x86_64"
+  cache:
+    key: cargo-package-linux-x86_64
+    paths:
+      - .cargo/registry
+      - .cargo/git
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends $LINUX_APT_DEPS
+  script:
+    - bash scripts/ci/package-linux.sh "$PACKAGE_ARCH"
+    - bash scripts/ci/upload-assets.sh dist
+  artifacts:
+    name: "tabby-rust-linux-x86_64"
+    paths:
+      - dist/
+    expire_in: 30 days
+
+package:linux:arm64:
+  stage: package
+  image: rust:bookworm
+  tags:
+    - $LINUX_ARM64_RUNNER_TAG
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "web"
+  variables:
+    CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
+    PACKAGE_ARCH: "aarch64"
+  cache:
+    key: cargo-package-linux-aarch64
+    paths:
+      - .cargo/registry
+      - .cargo/git
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends $LINUX_APT_DEPS
+  script:
+    - bash scripts/ci/package-linux.sh "$PACKAGE_ARCH"
+    - bash scripts/ci/upload-assets.sh dist
+  artifacts:
+    name: "tabby-rust-linux-aarch64"
+    paths:
+      - dist/
+    expire_in: 30 days
+
+# ---------------------------------------------------------------------------
+# package: macOS (universal binary: arm64 + x86_64)
+# ---------------------------------------------------------------------------
+package:macos:
+  stage: package
+  tags:
+    - $MACOS_RUNNER_TAG
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "web"
+  script:
+    - bash scripts/ci/package-macos.sh
+    - bash scripts/ci/upload-assets.sh dist
+  artifacts:
+    name: "tabby-rust-macos-universal"
+    paths:
+      - dist/
+    expire_in: 30 days
+
+# ---------------------------------------------------------------------------
+# package: Windows
+# ---------------------------------------------------------------------------
+package:windows:x64:
+  stage: package
+  tags:
+    - $WINDOWS_RUNNER_TAG
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "web"
+  variables:
+    PACKAGE_ARCH: "x64"
+  script:
+    - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/package-windows.ps1 -Arch x64
+    - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/upload-assets.ps1 -Dir dist
+  artifacts:
+    name: "tabby-rust-windows-x64"
+    paths:
+      - dist/
+    expire_in: 30 days
+
+package:windows:arm64:
+  stage: package
+  tags:
+    - $WINDOWS_ARM64_RUNNER_TAG
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "web"
+  variables:
+    PACKAGE_ARCH: "arm64"
+  script:
+    - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/package-windows.ps1 -Arch arm64
+    - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/upload-assets.ps1 -Dir dist
+  artifacts:
+    name: "tabby-rust-windows-arm64"
+    paths:
+      - dist/
+    expire_in: 30 days
+
+# ---------------------------------------------------------------------------
+# release
+# ---------------------------------------------------------------------------
+release:
+  stage: release
+  image:
+    name: registry.gitlab.com/gitlab-org/release-cli:latest
+    entrypoint: [""]
+  tags:
+    - $LINUX_RUNNER_TAG
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  script:
+    - echo "Creating GitLab Release for $CI_COMMIT_TAG"
+  release:
+    name: "Tabby-Rust $CI_COMMIT_TAG"
+    tag_name: "$CI_COMMIT_TAG"
+    description: |
+      Tabby-Rust $CI_COMMIT_TAG
+
+      ### Downloads
+
+      | Platform | Packages |
+      | --- | --- |
+      | Linux x86_64 | `.deb` / `.tar.gz` |
+      | Linux arm64 | `.deb` / `.tar.gz` |
+      | macOS (universal, arm64 + x86_64) | `.dmg` / `.zip` |
+      | Windows x64 | setup `.exe` (when NSIS is available on the runner) / `.zip` |
+      | Windows arm64 | setup `.exe` (when NSIS is available on the runner) / `.zip` |
+
+      All files are uploaded to the project Package Registry and linked below.
+      Builds are unsigned unless signing credentials are provided on the runners.
+    assets:
+      links:
+        - name: "Linux x86_64 (.deb)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-linux-amd64.deb"
+          link_type: package
+        - name: "Linux x86_64 (.tar.gz)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-linux-x86_64.tar.gz"
+          link_type: package
+        - name: "Linux arm64 (.deb)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-linux-arm64.deb"
+          link_type: package
+        - name: "Linux arm64 (.tar.gz)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-linux-aarch64.tar.gz"
+          link_type: package
+        - name: "macOS universal (.dmg)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-macos-universal.dmg"
+          link_type: package
+        - name: "macOS universal (.zip)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-macos-universal.zip"
+          link_type: package
+        - name: "Windows x64 (setup .exe)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-windows-x64-setup.exe"
+          link_type: package
+        - name: "Windows x64 (.zip)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-windows-x64.zip"
+          link_type: package
+        - name: "Windows arm64 (setup .exe)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-windows-arm64-setup.exe"
+          link_type: package
+        - name: "Windows arm64 (.zip)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/tabby-rust/$CI_COMMIT_TAG/tabby-rust-windows-arm64.zip"
+          link_type: package
