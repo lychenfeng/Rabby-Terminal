@@ -4,6 +4,7 @@ members = [
     "crates/tabby-core",
     "crates/tabby-terminal",
     "crates/tabby-local",
+    "crates/tabby-ssh",
 ]
 # Exclude tabby-app until GPUI dependency is resolved
 # "crates/tabby-app",
@@ -20,6 +21,10 @@ license = "MIT"
 # Terminal
 alacritty_terminal = "0.26"
 portable-pty = "0.9"
+
+# SSH
+russh = "0.48"
+russh-keys = "0.48"
 
 # Async
 tokio = { version = "1", features = ["full"] }

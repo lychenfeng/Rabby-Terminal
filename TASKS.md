@@ -32,7 +32,7 @@
 
 ## M-B SSH 客户端
 
-- [ ] T-B01 接入 `russh`：SSH 连接（host/port/user）（FR-SSH01）
+- [~] T-B01 接入 `russh`：SSH 连接（host/port/user）（FR-SSH01）
 - [ ] T-B02 密码认证 + 公钥认证 + known_hosts 校验（FR-SSH02/03/04）
 - [ ] T-B03 SSH profile 字段与连接管理集成（FR-SSH05）
 - [ ] T-B04 跳板机 / Agent 转发 / 端口转发 / SFTP（FR-SSH06/07/08/11）

@@ -1,0 +1,20 @@
+[package]
+name = "tabby-ssh"
+description = "SSH client functionality"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tabby-core = { path = "../tabby-core" }
+russh = "0.48"
+russh-keys = "0.48"
+tokio = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+chrono = { version = "0.4", features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3"
