@@ -8,6 +8,7 @@ members = [
     "crates/tabby-settings",
     "crates/tabby-serial",
     "crates/tabby-telnet",
+    "crates/tabby-sync",
     "crates/tabby-app",
 ]
 
