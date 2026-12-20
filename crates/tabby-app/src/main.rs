@@ -9,8 +9,10 @@ use workspace::WorkspaceView;
 
 mod home;
 mod notifications;
+mod portable;
 mod settings;
 mod tray;
+mod url_handler;
 mod workspace;
 
 /// The top-level views the app can display.
