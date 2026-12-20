@@ -25,3 +25,4 @@ uuid = { version = "1", features = ["v4", "serde"] }
 tabby-settings = { version = "0.1.0", path = "../tabby-settings" }
 notify-rust = "4.19.0"
 tray-icon = "0.28.0"
+self_update = "1.4.0"

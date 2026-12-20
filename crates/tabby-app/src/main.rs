@@ -12,6 +12,7 @@ mod notifications;
 mod portable;
 mod settings;
 mod tray;
+mod updater;
 mod url_handler;
 mod workspace;
 
