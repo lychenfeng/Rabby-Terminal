@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use crate::group::Group;
 use crate::profile::Profile;
 
 /// Application configuration
@@ -8,6 +9,8 @@ use crate::profile::Profile;
 pub struct AppConfig {
     #[serde(default)]
     pub profiles: Vec<Profile>,
+    #[serde(default)]
+    pub groups: Vec<Group>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_profile_id: Option<String>,
 }
