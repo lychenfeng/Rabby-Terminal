@@ -1,6 +1,6 @@
 # Tabby-Rust 项目进度报告
 
-> 生成时间：2026-12-20（更新：WebDAV / S3 同步与设置页集成）
+> 生成时间：2026-12-20（更新：外观主题、标签页位置与终端设置生效）
 > 版本：v0.1.0
 
 ## 项目概述
@@ -36,6 +36,13 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 
 - `vault.rs` Vault：Argon2id KDF + XChaCha20-Poly1305 AEAD + blake3 校验 + zeroize（T-C06）
 - `settings.rs` SettingsView：外观/终端/SSH/通用分区设置；首页「⚙ 设置」入口 + 「← 返回首页」；设置持久化到 `settings.yaml`
+- 外观设置生效（`theme.rs` Palette + GPUI Global）：
+  - 主题：深色 / 浅色 / 高对比度，切换后全局调色板刷新，覆盖首页、设置页、SFTP、标签栏与下拉菜单
+  - 标签页位置：顶部 / 底部 / 左侧 / 右侧，支持竖向标签栏；「显示标签栏」开关实际控制标签栏显隐
+- 终端设置全部实时应用到已打开与新建的标签页：字体、字号、回滚行数、光标形状、光标闪烁、配色方案
+  - 新增「行间距」配置项 `terminal.line_height`（1.0×–2.5×，步长 0.1，默认 1.4；旧配置缺省自动补默认值）
+  - 通用字体项 `Monospace` 会按平台映射为 Menlo / Consolas / DejaVu Sans Mono，避免字体缺失告警
+  - `TerminalCore` 运行时支持切换配色方案与回滚历史，修复快照忽略配色方案的问题
 - `tabby-core`：`Group` 模型迁入 `group.rs`，`AppConfig` 持久化 `profiles` + `groups`
 - 10 个 vault 测试；账号模型 `account.rs`（密码/私钥认证）；tabby-core 共 69 个测试
 - 设置页「账号」分区：账号列表、新建/编辑/删除；账号与密码整体经主密码派生密钥加密存入 `accounts.vault`（Argon2id + XChaCha20-Poly1305），`settings.yaml` 不保存账号明文；支持解锁/锁定保险箱
@@ -91,11 +98,11 @@ Tabby-Rust/
 │   ├── tabby-terminal/      # 终端模拟 + GPUI view + zmodem (91 tests)
 │   ├── tabby-local/         # 本地 shell PTY (3 tests)
 │   ├── tabby-ssh/           # SSH 客户端 (54 tests)
-│   ├── tabby-settings/      # 设置管理 (17 tests)
+│   ├── tabby-settings/      # 设置管理 (21 tests)
 │   ├── tabby-serial/        # 串口 (7 tests)
 │   ├── tabby-telnet/        # Telnet (8 tests)
 │   ├── tabby-sync/          # 配置同步 (68 tests)
-│   └── tabby-app/           # 主应用 GPUI (44 tests, 2 ignored)
+│   └── tabby-app/           # 主应用 GPUI (72 tests, 2 ignored)
 ├── assets/
 ├── docs/adr/
 ├── Cargo.toml               # Workspace
@@ -112,12 +119,12 @@ Tabby-Rust/
 | tabby-terminal | 91 | ✅ 通过 |
 | tabby-local | 3 | ✅ 通过 (2 ignored) |
 | tabby-ssh | 54 | ✅ 通过 |
-| tabby-settings | 20 | ✅ 通过 |
+| tabby-settings | 21 | ✅ 通过 |
 | tabby-serial | 7 | ✅ 通过 |
 | tabby-telnet | 8 | ✅ 通过 |
 | tabby-sync | 68 | ✅ 通过 |
-| tabby-app | 69 | ✅ 通过 (2 ignored) |
-| **总计** | **389** | **✅ 全部通过 (4 ignored)** |
+| tabby-app | 72 | ✅ 通过 (2 ignored) |
+| **总计** | **393** | **✅ 全部通过 (4 ignored)** |
 
 ## 技术栈
 
@@ -159,6 +166,7 @@ Tabby-Rust/
 8. **SSH 密码保存**: 当前连接表单保存的密码明文存储于 `config.yaml`，后续应接入 vault/钥匙串
 9. **同步范围**: 当前同步包包含 Profiles、Groups、加密账号保险箱中的账号（accounts）与账号密钥；独立旧 Vault 文件中的凭据尚未接入
 10. **同步后端凭据降级**: 系统钥匙串不可用时，WebDAV/S3 后端凭据降级为 0600 权限本地文件，后续应做本地加密
+11. **窗口内边距**: 外观设置中的 `window_padding` 目前仅展示，尚未应用到窗口布局
 
 ## 许可证
 
@@ -169,4 +177,4 @@ MIT License - 详见 [LICENSE](LICENSE) 文件。
 **项目状态**: 🟢 积极开发中
 **当前版本**: v0.1.0
 **最后更新**: 2026-12-20
-**测试**: 389 通过 / 0 失败 / 4 ignored
+**测试**: 393 通过 / 0 失败 / 4 ignored

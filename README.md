@@ -17,6 +17,9 @@ Tabby-Rust is a native rewrite of [Tabby](https://github.com/Eugeny/tabby) (form
 - Local shell support (bash, zsh, pwsh, cmd)
 - SSH client with password and public key authentication
 - Multi-tab and split-pane support
+- Tab bar placement (top / bottom / left / right) and show/hide toggle
+- Appearance themes (dark / light / high contrast)
+- Configurable terminal font, font size, line height, scrollback, cursor and color schemes
 - Configurable profiles and settings
 - Configuration sync (WebDAV/S3) with client-side encryption
 - Home page with grouped connections

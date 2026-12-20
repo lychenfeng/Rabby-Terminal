@@ -2,7 +2,7 @@
 
 > 依据 `../REQUIREMENTS.md`（v2.0 完整版）与 `../AGENTS.md`（架构）拆分。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成
-> **当前状态：M-A/M-B/M-C/M-D(大部分)/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分) 已完成，389 测试通过（4 ignored）**。
+> **当前状态：M-A/M-B/M-C/M-D(大部分)/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分) 已完成，393 测试通过（4 ignored）**。
 
 ## 里程碑（对应 `REQUIREMENTS.md` §18）
 
@@ -21,11 +21,11 @@
 - [x] T-A00 搭建 Cargo workspace + `rust-toolchain.toml` + rustfmt/clippy + `.gitignore`
 - [x] T-A01 接入 `alacritty_terminal`：VT 解析 + 网格状态机（FR-T01）— **真实实现**（vterm.rs TerminalCore）
 - [x] T-A02 接入 `portable-pty`：本地 PTY 会话（FR-T02）
-- [x] T-A03 GPUI 自定义终端视图：网格自绘 + 等宽字体度量（FR-T10）— **view.rs TerminalView**
+- [x] T-A03 GPUI 自定义终端视图：网格自绘 + 等宽字体度量（FR-T10）— **view.rs TerminalView**；支持可配置行间距（默认 1.4×）、字号/字体实时更新
 - [x] T-A04 光标形态/闪烁、回滚缓冲、Unicode 宽字符（FR-T03/T04/T05）
 - [x] T-A05 高速输出流控（backpressure）、resize/SIGWINCH（FR-T06/T08）
 - [x] T-A06 选择/复制/粘贴、搜索（FR-T07/T11/T12）
-- [x] T-A07 配色方案（ANSI 16/256/truecolor）（FR-T09）
+- [x] T-A07 配色方案（ANSI 16/256/truecolor）（FR-T09）— **内置预设已接入设置页并运行时生效（Default / Monokai / Dracula / Solarized Dark）**
 - [x] T-A08 多标签页（FR-B01）— **workspace.rs 多标签 + 固定首页标签页，支持新建/切换/关闭**
 - [x] T-A09 嵌套分屏（FR-B02）
 - [x] T-A10 本地 shell profile 与自动探测（FR-L01/L02）
@@ -42,9 +42,9 @@
 
 - [x] T-C01 Profile 模型 + 本地 YAML 持久化（FR-P01/P02、FR-CF05）
 - [x] T-C02 分层配置（平台默认 + 用户覆盖）（FR-CF01）
-- [x] T-C03 设置界面（FR-CF02）— **settings.rs（GPUI 分区设置视图，首页「⚙ 设置」入口 + settings.yaml 持久化）**
+- [x] T-C03 设置界面（FR-CF02）— **settings.rs（GPUI 分区设置视图，首页「⚙ 设置」入口 + settings.yaml 持久化）**；外观（主题/标签页位置/显示标签栏）与终端（字体/字号/行间距/回滚/光标/配色）设置均已生效
 - [x] T-C04 快捷键系统 + 命令体系（FR-K01/K03）
-- [x] T-C05 主题/明暗配色（FR-TM01/TM03）
+- [x] T-C05 主题/明暗配色（FR-TM01/TM03）— **深色 / 浅色 / 高对比度 UI 调色板（app/theme.rs），切换即时刷新全部界面**
 - [x] T-C06 安全存储 vault + OS 钥匙串 + 日志脱敏（FR-SEC01/03/04）— **vault.rs（Argon2id+XChaCha20-Poly1305+zeroize）**
 - [x] T-C07 账号列表与管理 — **tabby-core/account.rs + account_service.rs AccountVault + settings.rs「账号」分区**：新建/编辑/删除账号，密码 / 私钥认证；账号与密码整体使用主密码加密保存在本地 `accounts.vault`（Argon2id + XChaCha20-Poly1305），支持解锁/锁定
 
