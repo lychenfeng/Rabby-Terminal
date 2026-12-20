@@ -17,6 +17,7 @@ tracing = { workspace = true }
 chrono = { version = "0.4", features = ["serde"] }
 async-trait = "0.1.92"
 russh-sftp.workspace = true
+regex = "1"
 
 [dev-dependencies]
 serde_json.workspace = true

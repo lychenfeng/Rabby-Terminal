@@ -9341,6 +9341,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
+ "regex",
  "russh",
  "russh-keys",
  "russh-sftp",

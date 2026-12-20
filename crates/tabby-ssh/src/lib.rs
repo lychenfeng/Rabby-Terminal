@@ -8,6 +8,7 @@ pub mod jump;
 pub mod algorithms;
 pub mod login_script;
 pub mod importers;
+pub mod sudo_password;
 pub mod x11;
 
 pub use connection::{SshConnection, SshConfig};

@@ -5,6 +5,7 @@ use anyhow::Result;
 use russh::ChannelMsg;
 use tabby_core::profile::{Profile, ProfileOptions};
 use tabby_core::t;
+use tabby_ssh::sudo_password::{clear_paste_hint, paste_hint, SudoPasswordMiddleware};
 use tabby_ssh::{KnownHosts, SshCredentials, SshSession};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -117,6 +118,9 @@ pub fn run_ssh_session(
         // Remove the "connecting" status line printed before the handshake.
         let _ = output.send(b"\x1b[1A\r\x1b[2K".to_vec());
 
+        let mut sudo_password =
+            SudoPasswordMiddleware::new(config.user.clone(), config.password.clone());
+
         enum Event {
             Remote(Option<ChannelMsg>),
             Command(Option<SshCommand>),
@@ -130,12 +134,14 @@ pub fn run_ssh_session(
 
             match event {
                 Event::Remote(Some(ChannelMsg::Data { data })) => {
-                    if output.send(data.to_vec()).is_err() {
+                    if !forward_remote_output(data.as_ref(), &mut sudo_password, &output) {
                         break;
                     }
                 }
                 Event::Remote(Some(ChannelMsg::ExtendedData { data, ext })) => {
-                    if ext == 1 && output.send(data.to_vec()).is_err() {
+                    if ext == 1
+                        && !forward_remote_output(data.as_ref(), &mut sudo_password, &output)
+                    {
                         break;
                     }
                 }
@@ -150,12 +156,17 @@ pub fn run_ssh_session(
                 }
                 Event::Remote(_) => {}
                 Event::Command(Some(SshCommand::Input(bytes))) => {
-                    let _ = shell.send_input(bytes).await;
+                    let (to_terminal, to_session) = sudo_password.feed_from_terminal(&bytes);
+                    if let Some(bytes) = to_terminal {
+                        let _ = output.send(bytes);
+                    }
+                    let _ = shell.send_input(to_session).await;
                 }
                 Event::Command(Some(SshCommand::Resize { cols, rows })) => {
                     let _ = shell.resize(cols as u32, rows as u32).await;
                 }
                 Event::Command(Some(SshCommand::Shutdown)) | Event::Command(None) => {
+                    sudo_password.reset();
                     let _ = shell.close().await;
                     let _ = session.disconnect().await;
                     break;
@@ -163,6 +174,24 @@ pub fn run_ssh_session(
             }
         }
     });
+}
+
+fn forward_remote_output(
+    data: &[u8],
+    sudo_password: &mut SudoPasswordMiddleware,
+    output: &UnboundedSender<Vec<u8>>,
+) -> bool {
+    let action = sudo_password.feed_from_session(data);
+    if action.clear_hint && output.send(clear_paste_hint()).is_err() {
+        return false;
+    }
+    if output.send(data.to_vec()).is_err() {
+        return false;
+    }
+    if action.show_hint && output.send(paste_hint()).is_err() {
+        return false;
+    }
+    true
 }
 
 fn send_error(output: &UnboundedSender<Vec<u8>>, message: &str) {
