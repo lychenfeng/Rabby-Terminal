@@ -16,6 +16,7 @@ Tabby-Rust is a native rewrite of [Tabby](https://github.com/Eugeny/tabby) (form
 - Terminal emulator with VT220/xterm compatibility
 - Local shell support (bash, zsh, pwsh, cmd)
 - SSH client with password and public key authentication
+- **SFTP dual-pane file browser**: local computer on the left, SSH remote host on the right, with file/folder upload and download, remote directory management, and a shortcut from open SSH tabs via the `⋯` tab menu
 - Multi-tab and split-pane support
 - Tab bar placement (top / bottom / left / right) and show/hide toggle
 - Appearance themes (dark / light / high contrast)
@@ -23,6 +24,26 @@ Tabby-Rust is a native rewrite of [Tabby](https://github.com/Eugeny/tabby) (form
 - Configurable profiles and settings
 - Configuration sync (WebDAV/S3) with client-side encryption
 - Home page with grouped connections
+
+## SFTP File Browser
+
+SFTP opens in its own tab, separate from terminal tabs:
+
+- **Left pane**: local computer file system (starts at the user home directory).
+- **Right pane**: remote SSH host file system over the SFTP subsystem.
+- **Transfers**: select a file or folder in one pane and click `上传 →` (upload to remote) or `← 下载` (download to local). Folder transfers are recursive; symlinks are skipped.
+- **Remote management**: create folder, rename and delete (with confirmation).
+- **Entry points**: the `SFTP` button on SSH cards/rows on the Home page, the right-click menu item `打开 SFTP`, or the `⋯` dropdown menu on an already-open SSH terminal tab.
+- **Keyboard**: `Tab` switches panes, `↑/↓` moves selection, `Enter` enters a directory, `Backspace` goes to the parent directory, double-click enters a directory.
+
+See [docs/sftp.md](docs/sftp.md) for the detailed design, architecture and known limitations.
+
+## Documentation
+
+- [docs/sftp.md](docs/sftp.md) — SFTP dual-pane browser: usage, architecture and limitations
+- [docs/adr/002-sftp-dual-pane.md](docs/adr/002-sftp-dual-pane.md) — ADR for the dual-pane SFTP design
+- [PROGRESS.md](PROGRESS.md) — milestone progress and test status
+- [TASKS.md](TASKS.md) — task breakdown
 
 ## Project Structure
 
@@ -34,9 +55,10 @@ Tabby-Rust/
 │   ├── tabby-terminal/     # Terminal emulation (future)
 │   ├── tabby-ssh/          # SSH client (future)
 │   ├── tabby-local/        # Local shell (future)
-│   ├── tabby-serial/       # Serial port (future)
-│   ├── tabby-telnet/       # Telnet (future)
-│   └── tabby-settings/     # Settings UI (future)
+│   ├── tabby-serial/       # Serial port support
+│   ├── tabby-telnet/       # Telnet support
+│   ├── tabby-sync/         # Encrypted configuration sync (WebDAV/S3)
+│   └── tabby-settings/     # Settings UI
 ├── assets/                 # Icons, fonts, themes
 └── docs/                   # Documentation and ADRs
 ```

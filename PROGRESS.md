@@ -1,6 +1,6 @@
 # Tabby-Rust 项目进度报告
 
-> 生成时间：2026-12-20（更新：外观主题、标签页位置与终端设置生效）
+> 生成时间：2026-12-20（更新：SFTP 双栏文件管理与标签页 SFTP 菜单）
 > 版本：v0.1.0
 
 ## 项目概述
@@ -22,8 +22,14 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 **真实 russh 集成**：
 - `client.rs` SshHandler/SshSession：russh::client::Handler、known_hosts 校验、密码/公钥/键盘交互认证、accept-new 未知主机信任并记录 known_hosts、密码认证失败时回退 keyboard-interactive
 - `session.rs`（tabby-app）：后台线程 + 独立 tokio runtime 运行交互式 SSH shell，远程输出/输入/resize 与 TerminalView 双向桥接；支持密码、私钥路径及 ~/.ssh 默认私钥自动探测
-- `sftp.rs` SftpClient：russh-sftp 包装（list/read/write/upload/download/mkdir/remove/rename）；`SshSession::open_sftp` 打开 SFTP 子系统通道
-- `sftp_session.rs` + `sftp_view.rs`：SFTP 文件浏览标签页（目录导航、上传/下载、新建文件夹、重命名、删除），连接 Home 的 SFTP 入口后作为独立标签页打开
+- **SFTP 双栏文件管理**（详见 `docs/sftp.md`、ADR-002）：
+  - `sftp.rs` SftpClient：`russh-sftp` 包装，提供 `canonicalize` / `list` / `read_file` / `write_file` / `upload` / `download` / `create_dir` / `remove_file` / `remove_dir` / `rename` / `metadata` / `exists`；上传下载使用 `tokio::io::copy` 流式复制；`list` 对符号链接跟随目标判断是否为目录，并按目录优先、名称排序
+  - `SshSession::open_sftp`：在 SSH 连接上打开 session 通道并请求 `sftp` 子系统，返回 `SftpClient`
+  - `sftp_session.rs`：每个 SFTP 标签页一个后台线程 + `current_thread` tokio runtime；通过 `SftpCommand` / `SftpResponse` 通道串行处理 List / Upload / Download / CreateDir / Remove / Rename / Shutdown；支持文件夹递归上传下载（跳过符号链接），按 `SftpRefresh` 精确刷新本地或远程面板
+  - `sftp_view.rs`：GPUI 双栏视图——左侧「💻 本地计算机」（默认主目录，后台线程池读取 `read_dir`，显示名称/大小/权限），右侧「🌐 SSH · 连接名」（目录浏览、新建文件夹、重命名、删除确认）；顶部 `上传 →` / `← 下载` 操作本地/远程选中项；激活面板蓝色边框、`Tab` 切换、`↑↓` 选择、`Enter` 进入、`Backspace` 上级、双击目录进入；底部状态栏显示成功/错误信息
+  - 入口：Home 的 SSH 卡片/列表行 `SFTP` 按钮、右键菜单「打开 SFTP」、已打开 SSH 终端标签页的 `⋯` 下拉菜单 → `SFTP`（复用已解析的凭据）
+  - `workspace.rs`：`TabContent` 支持 Terminal / Sftp 两类标签页；`TabSession::Sftp` 关闭时发送 `Shutdown`；`TabMenuState` 与 `render_tab_menu` 实现可扩展的标签页下拉菜单（当前仅 SFTP 项）
+  - 已知限制：无传输进度/取消/断点续传、文件夹传输跳过符号链接、本地面板无写操作、无拖拽传输/过滤/隐藏文件切换、权限只读、终端与 SFTP 标签页未共享连接
 - `forward.rs` PortForward/ForwardSession：本地端口转发（direct-tcpip 通道 + 双向 TCP 复制）
 - `jump.rs` JumpHost：跳板机脚手架（完整通道隧道文档为 TODO）
 - `algorithms.rs` AlgorithmPrefs：KEX/cipher/MAC/host-key 常量 + russh::Preferred 转换
@@ -78,7 +84,7 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
   - 首次启动自动导入 `~/.ssh/config`；支持手动导入
   - 新建/编辑/克隆/删除 SSH 连接，表单含名称、主机、端口、用户、私钥、密码、分组
   - 分组分区展示、未分组区、空状态引导；分组新建/重命名/删除、移动到分组选择器；分组与归属持久化到 `config.yaml`
-  - 网格/列表视图切换；右键上下文菜单（连接/编辑/克隆/移动到分组/删除）
+  - 网格/列表视图切换；右键上下文菜单（连接/打开 SFTP（仅 SSH）/编辑/克隆/移动到分组/删除）；SSH 卡片/行提供 SFTP 快捷按钮
 - tabby-sync 68 个测试（含 WebDAV / S3 本地模拟服务集成测试）+ tabby-app 64 个测试（2 ignored）+ tabby-core 69 个测试
 
 ### ✅ M-G: 扩展点 (60% 完成)
@@ -167,6 +173,11 @@ Tabby-Rust/
 9. **同步范围**: 当前同步包包含 Profiles、Groups、加密账号保险箱中的账号（accounts）与账号密钥；独立旧 Vault 文件中的凭据尚未接入
 10. **同步后端凭据降级**: 系统钥匙串不可用时，WebDAV/S3 后端凭据降级为 0600 权限本地文件，后续应做本地加密
 11. **窗口内边距**: 外观设置中的 `window_padding` 目前仅展示，尚未应用到窗口布局
+12. **SFTP 传输能力**: 暂无传输进度条、速度统计、取消与断点续传；命令在单标签页内串行执行，大文件传输期间其他操作需等待
+13. **SFTP 文件夹传输**: 递归传输会跳过符号链接，不保留权限/时间戳
+14. **SFTP 本地面板**: 当前仅支持导航与刷新（主目录/上级/刷新），不支持本地新建/重命名/删除等写操作
+15. **SFTP 交互**: 暂不支持拖拽上传/下载、文件名过滤搜索、隐藏文件显隐切换；远程权限位只读展示，不展示 owner/group/mtime
+16. **SFTP 连接复用**: 每个 SFTP 标签页独立建立 SSH 连接，未与终端标签页共享连接
 
 ## 许可证
 
