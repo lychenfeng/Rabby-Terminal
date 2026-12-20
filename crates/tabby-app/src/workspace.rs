@@ -7,6 +7,7 @@ use gpui::{
     Render, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 use std::sync::{Arc, Mutex};
+use tabby_core::split::{SplitDirection, SplitTree};
 use tabby_terminal::color::ColorScheme;
 use tabby_terminal::terminal::TerminalSize;
 use tabby_terminal::vterm::{ChannelListener, TerminalCore};
@@ -110,6 +111,10 @@ pub struct WorkspaceView {
     #[allow(dead_code)]
     pty_session: Arc<Mutex<Option<LocalPtySession>>>,
     tab_title: String,
+    /// Split tree managing nested panes (FR-B02).
+    split_tree: SplitTree,
+    /// The terminal id of the currently focused leaf.
+    focused_leaf: Option<uuid::Uuid>,
 }
 
 impl WorkspaceView {
@@ -149,6 +154,8 @@ impl WorkspaceView {
             terminal,
             pty_session: pty_session.unwrap_or_else(|| Arc::new(Mutex::new(None))),
             tab_title: "Terminal".to_string(),
+            split_tree: SplitTree::new(),
+            focused_leaf: None,
         }
     }
 
@@ -180,6 +187,70 @@ impl WorkspaceView {
         });
         self.pty_session = pty_session.unwrap_or_else(|| Arc::new(Mutex::new(None)));
         cx.notify();
+    }
+
+    /// Split the current view horizontally (side by side) (FR-B02).
+    pub fn split_horizontal(&mut self, cx: &mut Context<Self>) {
+        self.do_split(SplitDirection::Horizontal, cx);
+    }
+
+    /// Split the current view vertically (top/bottom) (FR-B02).
+    pub fn split_vertical(&mut self, cx: &mut Context<Self>) {
+        self.do_split(SplitDirection::Vertical, cx);
+    }
+
+    fn do_split(&mut self, direction: SplitDirection, cx: &mut Context<Self>) {
+        // Initialize the split tree with the current terminal if empty.
+        if self.split_tree.root().is_none() {
+            let terminal_id = uuid::Uuid::new_v4();
+            self.split_tree = SplitTree::with_terminal(terminal_id);
+            self.focused_leaf = Some(terminal_id);
+        }
+
+        // Split the focused node (or root).
+        let node_to_split = self.focused_leaf.unwrap_or_else(|| {
+            self.split_tree
+                .get_leaves()
+                .first()
+                .copied()
+                .unwrap_or_default()
+        });
+
+        if let Some(new_branch_id) = self.split_tree.split_node(node_to_split, direction) {
+            // The new branch contains a new leaf; focus it.
+            let leaves = self.split_tree.get_leaves();
+            if let Some(&last_leaf) = leaves.last() {
+                self.focused_leaf = Some(last_leaf);
+            }
+            tracing::info!(
+                "Split {:?}: new branch {}, focused leaf {:?}",
+                direction,
+                new_branch_id,
+                self.focused_leaf
+            );
+            cx.notify();
+        }
+    }
+
+    /// Close the currently focused split pane.
+    pub fn close_pane(&mut self, cx: &mut Context<Self>) {
+        if let Some(leaf) = self.focused_leaf {
+            if self.split_tree.close_node(leaf) {
+                // Focus another leaf.
+                let leaves = self.split_tree.get_leaves();
+                self.focused_leaf = leaves.first().copied();
+                cx.notify();
+            }
+        }
+    }
+
+    /// Get the number of panes in the split tree.
+    pub fn pane_count(&self) -> usize {
+        if self.split_tree.root().is_none() {
+            1
+        } else {
+            self.split_tree.get_leaves().len()
+        }
     }
 }
 
@@ -245,6 +316,36 @@ impl Render for WorkspaceView {
                             .child("+ 新建标签")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.new_tab(cx);
+                            }))
+                    )
+                    .child(
+                        div()
+                            .id("split-h-button")
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .mx(px(2.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .text_color(rgb(0xcccccc))
+                            .text_sm()
+                            .child("▢| 水平分屏")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.split_horizontal(cx);
+                            }))
+                    )
+                    .child(
+                        div()
+                            .id("split-v-button")
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .mx(px(2.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .text_color(rgb(0xcccccc))
+                            .text_sm()
+                            .child("▢ 垂直分屏")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.split_vertical(cx);
                             }))
                     )
                     .child(
