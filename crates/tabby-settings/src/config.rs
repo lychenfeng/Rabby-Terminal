@@ -111,10 +111,17 @@ impl Default for SyncSettings {
 pub struct TerminalSettings {
     pub font_family: String,
     pub font_size: f32,
+    /// Row height multiplier applied to the font's ascent + descent.
+    #[serde(default = "default_line_height")]
+    pub line_height: f32,
     pub scrollback_lines: usize,
     pub cursor_shape: String,
     pub cursor_blink: bool,
     pub color_scheme: String,
+}
+
+fn default_line_height() -> f32 {
+    1.4
 }
 
 impl Default for TerminalSettings {
@@ -122,6 +129,7 @@ impl Default for TerminalSettings {
         Self {
             font_family: "Monospace".to_string(),
             font_size: 14.0,
+            line_height: default_line_height(),
             scrollback_lines: 10000,
             cursor_shape: "block".to_string(),
             cursor_blink: true,
@@ -319,7 +327,21 @@ mod tests {
     fn test_settings_creation() {
         let settings = AppSettings::default();
         assert_eq!(settings.terminal.font_size, 14.0);
+        assert_eq!(settings.terminal.line_height, 1.4);
         assert_eq!(settings.ssh.default_port, 22);
+    }
+
+    #[test]
+    fn test_legacy_settings_without_line_height_use_default() {
+        let temp_dir = TempDir::new().unwrap();
+        let path = temp_dir.path().join("settings.yaml");
+        let mut value = serde_yaml::to_value(AppSettings::default()).unwrap();
+        if let Some(terminal) = value.get_mut("terminal").and_then(|v| v.as_mapping_mut()) {
+            terminal.remove(serde_yaml::Value::String("line_height".to_string()));
+        }
+        std::fs::write(&path, serde_yaml::to_string(&value).unwrap()).unwrap();
+        let loaded = SettingsManager::from_file(path).unwrap();
+        assert_eq!(loaded.settings().terminal.line_height, 1.4);
     }
 
     #[test]

@@ -3,8 +3,8 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::tty;
 use gpui::{
-    prelude::*, div, px, rgb, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    prelude::*, div, px, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, Window,
 };
 use std::sync::{Arc, Mutex};
@@ -14,7 +14,7 @@ use tabby_local::ShellDetector;
 use tabby_terminal::color::ColorScheme;
 use tabby_terminal::terminal::TerminalSize;
 use tabby_terminal::view::{InputWriter, TerminalView, TerminalViewConfig};
-use tabby_terminal::vterm::{ChannelListener, TerminalCore};
+use tabby_terminal::vterm::{ChannelListener, CursorShapeKind, TerminalCore};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
@@ -23,6 +23,7 @@ use crate::session::{self, SshCommand, SshLaunchConfig};
 use crate::settings::{SettingsEvent, SettingsView};
 use crate::sftp_session::{self, SftpCommand, SftpRefresh, SftpResponse};
 use crate::sftp_view::SftpView;
+use crate::theme::Palette;
 
 /// A local PTY session backed by alacritty_terminal's EventLoop.
 pub struct LocalPtySession {
@@ -196,7 +197,7 @@ struct TabEntry {
 /// Open dropdown menu state for the tab bar "⋯" button.
 struct TabMenuState {
     tab_id: Uuid,
-    x: gpui::Pixels,
+    position: gpui::Point<gpui::Pixels>,
 }
 
 /// Which tab is currently shown.
@@ -204,6 +205,25 @@ struct TabMenuState {
 enum ActiveTab {
     Home,
     Tab(Uuid),
+}
+
+/// Map the generic "Monospace" option to a real platform font family.
+fn resolve_monospace_font(family: &str) -> SharedString {
+    if family.eq_ignore_ascii_case("monospace") {
+        #[cfg(target_os = "macos")]
+        {
+            return SharedString::new_static("Menlo");
+        }
+        #[cfg(target_os = "windows")]
+        {
+            return SharedString::new_static("Consolas");
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            return SharedString::new_static("DejaVu Sans Mono");
+        }
+    }
+    SharedString::new(family.to_string())
 }
 
 /// The main workspace view: a pinned Home tab, terminal tabs, and content area.
@@ -263,6 +283,58 @@ impl WorkspaceView {
         self.tabs.len()
     }
 
+    /// Build the terminal view configuration from the current terminal settings.
+    fn terminal_view_config(&self, cx: &App) -> TerminalViewConfig {
+        let terminal = self.settings.read(cx).settings().terminal.clone();
+        TerminalViewConfig {
+            font_family: resolve_monospace_font(&terminal.font_family),
+            font_size: terminal.font_size,
+            line_height: terminal.line_height,
+            padding: 4.0,
+            cursor_shape: match terminal.cursor_shape.as_str() {
+                "underline" => CursorShapeKind::Underline,
+                "bar" => CursorShapeKind::Beam,
+                _ => CursorShapeKind::Block,
+            },
+            cursor_blink: terminal.cursor_blink,
+            scrollback_lines: terminal.scrollback_lines,
+        }
+    }
+
+    fn terminal_color_scheme(&self, cx: &App) -> ColorScheme {
+        let name = self
+            .settings
+            .read(cx)
+            .settings()
+            .terminal
+            .color_scheme
+            .clone();
+        ColorScheme::from_preset(&name).unwrap_or_default()
+    }
+
+    /// Apply terminal settings (and theme/layout changes) to all open tabs.
+    pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        let config = self.terminal_view_config(cx);
+        let scheme = self.terminal_color_scheme(cx);
+        let history = config.scrollback_lines;
+        for tab in &self.tabs {
+            match &tab.content {
+                TabContent::Terminal(view) => {
+                    view.update(cx, |view, cx| {
+                        view.set_config(config.clone(), cx);
+                        view.core_mut().set_color_scheme(scheme.clone());
+                        view.core_mut().set_scrollback(history);
+                        cx.notify();
+                    });
+                }
+                TabContent::Sftp(view) => {
+                    view.update(cx, |_, cx| cx.notify());
+                }
+            }
+        }
+        cx.notify();
+    }
+
     /// Open a new tab for the given connection profile and make it active.
     pub fn open_profile(&mut self, profile: &Profile, cx: &mut Context<Self>) {
         let title = profile.name.clone();
@@ -317,9 +389,10 @@ impl WorkspaceView {
         command: Option<String>,
         cx: &mut Context<Self>,
     ) -> TabEntry {
-        let scheme = ColorScheme::default();
+        let view_config = self.terminal_view_config(cx);
+        let scheme = self.terminal_color_scheme(cx);
         let size = TerminalSize { cols: 80, rows: 24 };
-        let core = TerminalCore::with_history(size, &scheme, 10_000);
+        let core = TerminalCore::with_history(size, &scheme, view_config.scrollback_lines);
         let term_handle = core.term_handle();
 
         let (shell, args) = if let Some(command) = command.filter(|c| !c.trim().is_empty()) {
@@ -347,8 +420,7 @@ impl WorkspaceView {
                     Arc::new(Mutex::new(PtyInputWriter::new(session.clone())));
 
                 let terminal = cx.new(|cx| {
-                    TerminalView::new(core, TerminalViewConfig::default(), cx)
-                        .with_input_writer(writer)
+                    TerminalView::new(core, view_config, cx).with_input_writer(writer)
                 });
 
                 // Bridge alacritty's crossbeam wakeup events to a tokio channel
@@ -402,9 +474,10 @@ impl WorkspaceView {
             return self.build_message_tab(title, "无效的 SSH 配置".to_string(), cx);
         };
 
-        let scheme = ColorScheme::default();
+        let view_config = self.terminal_view_config(cx);
+        let scheme = self.terminal_color_scheme(cx);
         let size = TerminalSize { cols: 80, rows: 24 };
-        let mut core = TerminalCore::with_history(size, &scheme, 10_000);
+        let mut core = TerminalCore::with_history(size, &scheme, view_config.scrollback_lines);
         let status = format!(
             "\x1b[38;5;244m正在连接 {}@{}:{} ...\x1b[0m\r\n",
             launch.user, launch.host, launch.port
@@ -418,7 +491,7 @@ impl WorkspaceView {
         }));
 
         let terminal = cx.new(|cx| {
-            TerminalView::new(core, TerminalViewConfig::default(), cx).with_input_writer(writer)
+            TerminalView::new(core, view_config, cx).with_input_writer(writer)
         });
 
         let worker_output = output_tx.clone();
@@ -516,12 +589,13 @@ impl WorkspaceView {
         message: String,
         cx: &mut Context<Self>,
     ) -> TabEntry {
-        let scheme = ColorScheme::default();
+        let view_config = self.terminal_view_config(cx);
+        let scheme = self.terminal_color_scheme(cx);
         let size = TerminalSize { cols: 80, rows: 24 };
-        let mut core = TerminalCore::with_history(size, &scheme, 10_000);
+        let mut core = TerminalCore::with_history(size, &scheme, view_config.scrollback_lines);
         let text = format!("\x1b[33m{message}\x1b[0m\r\n");
         core.input(text.as_bytes());
-        let terminal = cx.new(|cx| TerminalView::new(core, TerminalViewConfig::default(), cx));
+        let terminal = cx.new(|cx| TerminalView::new(core, view_config, cx));
         TabEntry {
             id: Uuid::new_v4(),
             title: SharedString::new(title),
@@ -631,7 +705,13 @@ impl WorkspaceView {
         }
     }
 
-    fn render_tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_tab_bar(
+        &self,
+        vertical: bool,
+        bottom: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = Palette::current(cx);
         let home_active = self.active == ActiveTab::Home;
         let tabs: Vec<(Uuid, SharedString, bool, bool)> = self
             .tabs
@@ -646,136 +726,174 @@ impl WorkspaceView {
             })
             .collect();
 
-        div()
-            .h(px(36.0))
-            .flex_none()
-            .bg(rgb(0x2d2d30))
-            .flex()
-            .flex_row()
-            .items_center()
-            .px(px(8.0))
-            .gap(px(4.0))
-            .border_b_1()
-            .border_color(rgb(0x3e3e42))
-            .child(
-                div()
-                    .text_color(rgb(0x007acc))
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .mx(px(4.0))
-                    .child("⚡ Tabby-Rust"),
-            )
-            .child(
-                div()
+        let tab_list = div()
+            .id("workspace-tab-list")
+            .when(vertical, |el| {
+                el.w_full()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
                     .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+            })
+            .when(!vertical, |el| {
+                el.flex()
                     .flex_row()
                     .items_center()
                     .gap(px(2.0))
                     .flex_1()
+                    .min_w(px(0.0))
                     .overflow_hidden()
+            })
+            .child(
+                div()
+                    .id("home-tab")
+                    .when(vertical, |el| el.w_full())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .bg(if home_active {
+                        palette.background
+                    } else {
+                        palette.tab_inactive
+                    })
+                    .text_color(if home_active {
+                        palette.text_strong
+                    } else {
+                        palette.text_inactive_tab
+                    })
+                    .text_sm()
+                    .hover(|style| style.bg(palette.hover))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.switch_to_home(cx);
+                    }))
+                    .child("⌂ 首页"),
+            )
+            .children(tabs.into_iter().map(|(id, title, is_active, can_sftp)| {
+                div()
+                    .id(SharedString::new(format!("tab-{id}")))
+                    .when(vertical, |el| el.w_full().justify_between())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .bg(if is_active {
+                        palette.background
+                    } else {
+                        palette.tab_inactive
+                    })
+                    .text_color(if is_active {
+                        palette.text_strong
+                    } else {
+                        palette.text_inactive_tab
+                    })
+                    .text_sm()
+                    .hover(|style| style.bg(palette.hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.switch_tab(id, cx);
+                    }))
                     .child(
                         div()
-                            .id("home-tab")
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .rounded(px(4.0))
-                            .cursor_pointer()
-                            .bg(if home_active {
-                                rgb(0x1e1e1e)
-                            } else {
-                                rgb(0x333337)
-                            })
-                            .text_color(if home_active {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(0xb0b0b0)
-                            })
-                            .text_sm()
-                            .hover(|style| style.bg(rgb(0x3e3e42)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.switch_to_home(cx);
-                            }))
-                            .child("⌂ 首页"),
+                            .when(vertical, |el| el.flex_1())
+                            .overflow_hidden()
+                            .child(title),
                     )
-                    .children(tabs.into_iter().map(|(id, title, is_active, can_sftp)| {
-                        div()
-                            .id(SharedString::new(format!("tab-{id}")))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .rounded(px(4.0))
-                            .cursor_pointer()
-                            .bg(if is_active {
-                                rgb(0x1e1e1e)
-                            } else {
-                                rgb(0x333337)
-                            })
-                            .text_color(if is_active {
-                                rgb(0xffffff)
-                            } else {
-                                rgb(0xb0b0b0)
-                            })
-                            .text_sm()
-                            .hover(|style| style.bg(rgb(0x3e3e42)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.switch_tab(id, cx);
-                            }))
-                            .child(title)
-                            .when(can_sftp, |el| {
-                                el.child(
-                                    div()
-                                        .id(SharedString::new(format!("tab-menu-{id}")))
-                                        .px(px(4.0))
-                                        .rounded(px(3.0))
-                                        .cursor_pointer()
-                                        .text_color(rgb(0x999999))
-                                        .hover(|style| {
-                                            style.bg(rgb(0x4a4a4e)).text_color(rgb(0xffffff))
-                                        })
-                                        .child("⋯")
-                                        .on_click(cx.listener(
-                                            move |this, event: &ClickEvent, _, cx| {
-                                                cx.stop_propagation();
-                                                this.toggle_tab_menu(id, event.position().x, cx);
-                                            },
-                                        )),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .id(SharedString::new(format!("tab-close-{id}")))
-                                    .px(px(4.0))
-                                    .rounded(px(3.0))
-                                    .cursor_pointer()
-                                    .text_color(rgb(0x999999))
-                                    .hover(|style| {
-                                        style.bg(rgb(0x5a1d1d)).text_color(rgb(0xffffff))
-                                    })
-                                    .child("×")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .when(can_sftp, |el| {
+                        el.child(
+                            div()
+                                .id(SharedString::new(format!("tab-menu-{id}")))
+                                .px(px(4.0))
+                                .rounded(px(3.0))
+                                .cursor_pointer()
+                                .text_color(palette.text_muted)
+                                .hover(|style| {
+                                    style
+                                        .bg(palette.hover)
+                                        .text_color(palette.text_strong)
+                                })
+                                .child("⋯")
+                                .on_click(cx.listener(
+                                    move |this, event: &ClickEvent, _, cx| {
                                         cx.stop_propagation();
-                                        this.close_tab(id, cx);
-                                    })),
-                            )
-                    })),
+                                        this.toggle_tab_menu(id, event.position(), cx);
+                                    },
+                                )),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(SharedString::new(format!("tab-close-{id}")))
+                            .px(px(4.0))
+                            .rounded(px(3.0))
+                            .cursor_pointer()
+                            .text_color(palette.text_muted)
+                            .hover(|style| {
+                                style
+                                    .bg(palette.danger_bg)
+                                    .text_color(palette.text_strong)
+                            })
+                            .child("×")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(id, cx);
+                            })),
+                    )
+            }));
+
+        div()
+            .when(vertical, |el| {
+                el.w(px(190.0))
+                    .h_full()
+                    .flex_none()
+                    .flex_col()
+                    .p(px(6.0))
+                    .gap(px(4.0))
+                    .border_r_1()
+            })
+            .when(!vertical, |el| {
+                el.h(px(36.0))
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .px(px(8.0))
+                    .gap(px(4.0))
+            })
+            .when(!vertical && !bottom, |el| el.border_b_1())
+            .when(!vertical && bottom, |el| el.border_t_1())
+            .bg(palette.panel)
+            .border_color(palette.border)
+            .flex()
+            .child(
+                div()
+                    .text_color(palette.accent)
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .mx(px(4.0))
+                    .when(vertical, |el| el.mb(px(4.0)))
+                    .child("⚡ Tabby-Rust"),
             )
+            .child(tab_list)
             .child(
                 div()
                     .id("new-tab-button")
+                    .when(vertical, |el| el.w_full())
                     .px(px(8.0))
                     .py(px(3.0))
                     .rounded(px(4.0))
                     .cursor_pointer()
-                    .text_color(rgb(0xcccccc))
+                    .text_color(palette.text_secondary)
                     .text_sm()
-                    .hover(|style| style.bg(rgb(0x3e3e42)))
+                    .hover(|style| style.bg(palette.hover))
                     .child("+ 新建标签")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.new_tab(cx);
@@ -783,7 +901,7 @@ impl WorkspaceView {
             )
             .child(
                 div()
-                    .text_color(rgb(0x858585))
+                    .text_color(palette.text_dim)
                     .text_xs()
                     .ml(px(4.0))
                     .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
@@ -791,7 +909,12 @@ impl WorkspaceView {
             .into_any_element()
     }
 
-    fn toggle_tab_menu(&mut self, tab_id: Uuid, click_x: gpui::Pixels, cx: &mut Context<Self>) {
+    fn toggle_tab_menu(
+        &mut self,
+        tab_id: Uuid,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         if self
             .tab_menu
             .as_ref()
@@ -799,14 +922,13 @@ impl WorkspaceView {
         {
             self.tab_menu = None;
         } else {
-            let x = click_x - px(140.0);
-            let x = if x < px(8.0) { px(8.0) } else { x };
-            self.tab_menu = Some(TabMenuState { tab_id, x });
+            self.tab_menu = Some(TabMenuState { tab_id, position });
         }
         cx.notify();
     }
 
     fn render_tab_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
         let Some(menu) = self.tab_menu.as_ref() else {
             return div().into_any_element();
         };
@@ -818,15 +940,23 @@ impl WorkspaceView {
         else {
             return div().into_any_element();
         };
+        let left = {
+            let x = menu.position.x - px(140.0);
+            if x < px(8.0) {
+                px(8.0)
+            } else {
+                x
+            }
+        };
         div()
             .absolute()
-            .left(menu.x)
-            .top(px(38.0))
+            .left(left)
+            .top(menu.position.y + px(4.0))
             .w(px(150.0))
-            .bg(rgb(0x2d2d30))
+            .bg(palette.panel)
             .rounded(px(6.0))
             .border_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .flex()
             .flex_col()
             .py(px(4.0))
@@ -837,9 +967,9 @@ impl WorkspaceView {
                     .px(px(12.0))
                     .py(px(6.0))
                     .cursor_pointer()
-                    .text_color(rgb(0xcccccc))
+                    .text_color(palette.text_secondary)
                     .text_sm()
-                    .hover(|style| style.bg(rgb(0x007acc)))
+                    .hover(|style| style.bg(palette.accent).text_color(palette.on_accent))
                     .child("SFTP")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tab_menu = None;
@@ -858,8 +988,13 @@ impl Focusable for WorkspaceView {
 
 impl Render for WorkspaceView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::current(cx);
         let focus_handle = self.focus_handle.clone();
-        let tab_bar = self.render_tab_bar(cx);
+        let appearance = self.settings.read(cx).settings().appearance.clone();
+        let show_tab_bar = appearance.show_tab_bar;
+        let tab_position = appearance.tab_position.clone();
+        let vertical = tab_position == "left" || tab_position == "right";
+        let bottom = tab_position == "bottom";
 
         let content: AnyElement = match self.active {
             ActiveTab::Home => {
@@ -880,18 +1015,36 @@ impl Render for WorkspaceView {
                 .unwrap_or_else(|| self.home.clone().into_any_element()),
         };
 
-        div()
+        let content = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .child(content);
+
+        let mut root = div()
             .size_full()
             .relative()
-            .flex()
-            .flex_col()
-            .bg(rgb(0x1e1e1e))
-            .track_focus(&focus_handle)
-            // Tab bar
-            .child(tab_bar)
-            // Content area
-            .child(div().flex_1().min_h(px(0.0)).child(content))
-            // Tab dropdown menu
-            .child(self.render_tab_menu(cx))
+            .bg(palette.background)
+            .track_focus(&focus_handle);
+        if show_tab_bar {
+            let tab_bar = self.render_tab_bar(vertical, bottom, cx);
+            match tab_position.as_str() {
+                "left" => {
+                    root = root.flex().flex_row().child(tab_bar).child(content);
+                }
+                "right" => {
+                    root = root.flex().flex_row().child(content).child(tab_bar);
+                }
+                "bottom" => {
+                    root = root.flex().flex_col().child(content).child(tab_bar);
+                }
+                _ => {
+                    root = root.flex().flex_col().child(tab_bar).child(content);
+                }
+            }
+        } else {
+            root = root.flex().flex_col().child(content);
+        }
+        root.child(self.render_tab_menu(cx))
     }
 }

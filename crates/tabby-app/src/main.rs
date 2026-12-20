@@ -13,6 +13,8 @@ use settings::{SettingsEvent, SettingsSyncRequest, SettingsView};
 use sync_service::{SyncAction, SyncCredentials};
 
 mod account_service;
+#[cfg(debug_assertions)]
+mod dev_env;
 mod home;
 mod notifications;
 mod portable;
@@ -21,7 +23,9 @@ mod settings;
 mod sftp_session;
 mod sftp_view;
 mod sync_service;
+mod theme;
 mod tray;
+mod ui;
 mod updater;
 mod url_handler;
 mod workspace;
@@ -77,6 +81,9 @@ impl TabbyApp {
             tracing::warn!("Failed to load settings: {error}");
             SettingsManager::new()
         });
+        cx.set_global(theme::Palette::from_theme_name(
+            &settings_manager.settings().appearance.theme,
+        ));
         let settings_view = cx.new(|cx| SettingsView::new(settings_manager, cx));
 
         let initial_sync_enabled = settings_view.read(cx).settings().sync.enabled;
@@ -172,11 +179,25 @@ impl TabbyApp {
                     this.handle_sync_request((**request).clone(), cx);
                 }
                 SettingsEvent::AccountsChanged => this.handle_accounts_changed(cx),
+                SettingsEvent::Changed => {
+                    let theme_name = this
+                        .settings_view
+                        .read(cx)
+                        .settings()
+                        .appearance
+                        .theme
+                        .clone();
+                    cx.set_global(theme::Palette::from_theme_name(&theme_name));
+                    this.workspace.update(cx, |workspace, cx| {
+                        workspace.apply_settings(cx);
+                    });
+                    cx.refresh_windows();
+                }
                 SettingsEvent::Close => {}
             },
         );
 
-        Self {
+        let mut app = Self {
             config,
             config_path,
             home,
@@ -185,7 +206,11 @@ impl TabbyApp {
             last_sync_credentials: None,
             sync_in_flight: false,
             _subscriptions: vec![home_subscription, settings_subscription],
+        };
+        if app.settings_view.read(cx).is_accounts_unlocked() {
+            app.handle_accounts_changed(cx);
         }
+        app
     }
 
     fn handle_sync_request(&mut self, request: SettingsSyncRequest, cx: &mut Context<Self>) {
@@ -481,6 +506,8 @@ impl Render for TabbyApp {
 
 fn main() {
     tracing_subscriber::fmt::init();
+    #[cfg(debug_assertions)]
+    dev_env::load();
 
     let app = application();
 

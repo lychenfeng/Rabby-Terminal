@@ -9,7 +9,7 @@ use alacritty_terminal::vte::ansi::Processor;
 use crossbeam_channel::{Receiver, Sender};
 use std::sync::Arc;
 
-use crate::ansi_color::{AnsiColor, Color256, ColorValue};
+use crate::ansi_color::{Color256, ColorValue};
 use crate::color::{ColorScheme, Rgb as SchemeRgb};
 use crate::search::{SearchEngine, SearchMatch, SearchOptions};
 use crate::selection::Selection;
@@ -151,6 +151,7 @@ pub struct TerminalCore {
     parser: Processor,
     event_rx: Receiver<TermEvent>,
     size: TerminalSize,
+    scheme: ColorScheme,
     palette: Palette,
     selection: Option<Selection>,
     search: SearchEngine,
@@ -179,11 +180,27 @@ impl TerminalCore {
             parser: Processor::new(),
             event_rx,
             size,
+            scheme: scheme.clone(),
             palette: Palette::from_scheme(scheme),
             selection: None,
             search: SearchEngine::new(),
             title: None,
         }
+    }
+
+    /// Switch the color scheme used for default and ANSI colors.
+    pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
+        self.palette = Palette::from_scheme(&scheme);
+        self.scheme = scheme;
+    }
+
+    /// Change the scrollback history capacity at runtime.
+    pub fn set_scrollback(&mut self, history: usize) {
+        let mut term = self.term.lock_unfair();
+        term.set_options(Config {
+            scrolling_history: history,
+            ..Config::default()
+        });
     }
 
     /// Feed raw bytes from the PTY/SSH stream into the terminal.
@@ -300,7 +317,7 @@ impl TerminalCore {
             blinking: cursor_style.blinking,
         };
 
-        let palette = Palette::from_colors(term.colors(), &ColorScheme::default());
+        let palette = Palette::from_colors(term.colors(), &self.scheme);
 
         RenderSnapshot {
             rows,
@@ -337,20 +354,24 @@ impl TerminalCore {
             Color::Named(NamedColor::Foreground) | Color::Named(NamedColor::Background)
             | Color::Named(NamedColor::Cursor) => ColorValue::Default,
             Color::Named(named) => {
-                if let Some(rgb) = term.colors()[named as usize] {
+                let index = named as usize;
+                if let Some(rgb) = term.colors()[index] {
+                    ColorValue::Rgb(rgb.r, rgb.g, rgb.b)
+                } else if index < 16 {
+                    let rgb = self.scheme.colors[index];
                     ColorValue::Rgb(rgb.r, rgb.g, rgb.b)
                 } else {
-                    AnsiColor::from_index(named as u8)
-                        .map(|c| {
-                            let (r, g, b) = c.to_rgb();
-                            ColorValue::Rgb(r, g, b)
-                        })
-                        .unwrap_or(ColorValue::Default)
+                    ColorValue::Default
                 }
             }
             Color::Spec(rgb) => ColorValue::Rgb(rgb.r, rgb.g, rgb.b),
             Color::Indexed(index) => {
-                let (r, g, b) = Color256::to_rgb(index);
+                let (r, g, b) = if (index as usize) < 16 {
+                    let rgb = self.scheme.colors[index as usize];
+                    (rgb.r, rgb.g, rgb.b)
+                } else {
+                    Color256::to_rgb(index)
+                };
                 ColorValue::Rgb(r, g, b)
             }
         }

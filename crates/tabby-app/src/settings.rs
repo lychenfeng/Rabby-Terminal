@@ -1,5 +1,5 @@
 use gpui::{
-    div, px, rgb, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    div, px, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
     Styled, Window,
 };
@@ -27,6 +27,8 @@ pub enum SettingsEvent {
     Sync(Box<SettingsSyncRequest>),
     /// Saved accounts were added, edited or deleted.
     AccountsChanged,
+    /// Any persisted setting changed.
+    Changed,
 }
 
 /// Which settings section is currently displayed.
@@ -92,7 +94,7 @@ impl AccountForm {
         match index {
             0 => "名称",
             1 => "用户名",
-            2 => "认证方式（←/→ 或点击切换）",
+            2 => "认证方式（点击选择）",
             3 => match self.auth_type {
                 AccountAuthType::Password => "密码",
                 AccountAuthType::PrivateKey => "私钥路径（~ 可用）",
@@ -185,12 +187,23 @@ pub struct SettingsView {
     account_form: Option<AccountForm>,
     /// Last account management status message.
     account_status: Option<(String, bool)>,
+    /// Currently open select dropdown, if any.
+    open_dropdown: Option<crate::ui::DropdownState>,
+    /// Cached UI palette for the current appearance theme.
+    palette: crate::theme::Palette,
 }
 
 impl SettingsView {
     pub fn new(manager: SettingsManager, cx: &mut Context<Self>) -> Self {
+        let palette =
+            crate::theme::Palette::from_theme_name(&manager.settings().appearance.theme);
         let history_limit = manager.settings().sync.history_limit.max(1).to_string();
-        Self {
+        #[cfg(debug_assertions)]
+        let dev_master_password = crate::dev_env::master_password();
+        #[cfg(not(debug_assertions))]
+        let dev_master_password: Option<String> = None;
+
+        let mut view = Self {
             manager,
             active_section: SettingsSection::Appearance,
             focus_handle: cx.focus_handle(),
@@ -200,7 +213,7 @@ impl SettingsView {
             webdav_token: String::new(),
             s3_access_key: String::new(),
             s3_secret_key: String::new(),
-            master_password: String::new(),
+            master_password: dev_master_password.clone().unwrap_or_default(),
             sync_history_limit_input: history_limit,
             sync_credentials_loaded: false,
             sync_status: None,
@@ -210,7 +223,21 @@ impl SettingsView {
             account_vault_password: String::new(),
             account_form: None,
             account_status: None,
+            open_dropdown: None,
+            palette,
+        };
+
+        if let Some(password) = dev_master_password {
+            if view.account_vault.file_exists() {
+                if let Err(error) = view.account_vault.unlock(&password) {
+                    tracing::warn!("开发模式主密码无法解锁账号保险箱: {error:#}");
+                }
+            } else {
+                // Prefill so creating the vault in development is a single click.
+                view.account_vault_password = password;
+            }
         }
+        view
     }
 
     pub fn with_on_change(mut self, f: impl Fn(&AppSettings) + 'static) -> Self {
@@ -224,6 +251,27 @@ impl SettingsView {
 
     pub fn set_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.active_section = section;
+        self.open_dropdown = None;
+        cx.notify();
+    }
+
+    fn is_dropdown_open(&self, id: &str) -> bool {
+        self.open_dropdown
+            .is_some_and(|dropdown| dropdown.id == id)
+    }
+
+    fn toggle_dropdown(
+        &mut self,
+        id: &'static str,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let already_open = self.open_dropdown.is_some_and(|dropdown| dropdown.id == id);
+        self.open_dropdown = if already_open {
+            None
+        } else {
+            Some(crate::ui::DropdownState { id, position })
+        };
         cx.notify();
     }
 
@@ -231,13 +279,17 @@ impl SettingsView {
         if let Err(e) = self.manager.save() {
             tracing::error!("Failed to save settings: {}", e);
         }
+        self.palette =
+            crate::theme::Palette::from_theme_name(&self.manager.settings().appearance.theme);
         if let Some(ref f) = self.on_change {
             f(self.manager.settings());
         }
+        cx.emit(SettingsEvent::Changed);
         cx.notify();
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let palette = self.palette;
         let sections = [
             SettingsSection::Appearance,
             SettingsSection::Terminal,
@@ -254,7 +306,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(2.0))
             .p(px(8.0))
-            .bg(rgb(0x252526))
+            .bg(palette.surface)
             .child(
                 div()
                     .id("settings-back")
@@ -263,9 +315,9 @@ impl SettingsView {
                     .mb(px(6.0))
                     .rounded(px(4.0))
                     .cursor_pointer()
-                    .text_color(rgb(0x9cdcfe))
+                    .text_color(palette.accent_text)
                     .text_sm()
-                    .hover(|style| style.bg(rgb(0x3e3e42)))
+                    .hover(|style| style.bg(palette.border))
                     .child("← 返回首页")
                     .on_click(cx.listener(|_this, _, _, cx| {
                         cx.emit(SettingsEvent::Close);
@@ -282,14 +334,14 @@ impl SettingsView {
                     .rounded(px(4.0))
                     .cursor_pointer()
                     .bg(if is_active {
-                        rgb(0x007acc)
+                        palette.accent
                     } else {
-                        rgb(0x252526)
+                        palette.surface
                     })
                     .text_color(if is_active {
-                        rgb(0xffffff)
+                        palette.text_strong
                     } else {
-                        rgb(0xcccccc)
+                        palette.text_secondary
                     })
                     .text_sm()
                     .child(section.title())
@@ -307,6 +359,7 @@ impl SettingsView {
     }
 
     fn render_appearance(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let palette = self.palette;
         let theme = self.manager.settings().appearance.theme.clone();
         let tab_position = self.manager.settings().appearance.tab_position.clone();
         let show_tab_bar = self.manager.settings().appearance.show_tab_bar;
@@ -316,58 +369,32 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(Self::section_title("外观"))
-            .child(Self::row(
+            .child(self.section_title("外观"))
+            .child(self.row(
                 "主题",
-                div()
-                    .id("theme-select")
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .bg(rgb(0x252526))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(rgb(0x3e3e42))
-                    .text_color(rgb(0xcccccc))
-                    .text_sm()
-                    .cursor_pointer()
-                    .child(theme.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        // Cycle through themes.
-                        let next = match this.manager.settings().appearance.theme.as_str() {
-                            "dark" => "light",
-                            "light" => "high-contrast",
-                            _ => "dark",
-                        };
-                        this.manager.settings_mut().appearance.theme = next.to_string();
-                        this.persist(cx);
-                    })),
+                self.select_box(
+                    "theme-select",
+                    theme_label(&theme),
+                    self.is_dropdown_open("theme-select"),
+                )
+                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.toggle_dropdown("theme-select", event.position(), cx);
+                })),
             ))
-            .child(Self::row(
+            .child(self.row(
                 "标签页位置",
-                div()
-                    .id("tab-position-select")
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .bg(rgb(0x252526))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(rgb(0x3e3e42))
-                    .text_color(rgb(0xcccccc))
-                    .text_sm()
-                    .cursor_pointer()
-                    .child(tab_position)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let next = match this.manager.settings().appearance.tab_position.as_str() {
-                            "top" => "bottom",
-                            "bottom" => "left",
-                            "left" => "right",
-                            _ => "top",
-                        };
-                        this.manager.settings_mut().appearance.tab_position = next.to_string();
-                        this.persist(cx);
-                    })),
+                self.select_box(
+                    "tab-position-select",
+                    tab_position_label(&tab_position),
+                    self.is_dropdown_open("tab-position-select"),
+                )
+                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.toggle_dropdown("tab-position-select", event.position(), cx);
+                })),
             ))
-            .child(Self::toggle_row(
+            .child(self.toggle_row(
                 "显示标签栏",
                 show_tab_bar,
                 cx.listener(move |this, _, _, cx| {
@@ -376,18 +403,20 @@ impl SettingsView {
                     this.persist(cx);
                 }),
             ))
-            .child(Self::row(
+            .child(self.row(
                 "窗口内边距",
                 div()
-                    .text_color(rgb(0xcccccc))
+                    .text_color(palette.text_secondary)
                     .text_sm()
                     .child(format!("{}px", window_padding)),
             ))
     }
 
     fn render_terminal(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let palette = self.palette;
         let font_family = self.manager.settings().terminal.font_family.clone();
         let font_size = self.manager.settings().terminal.font_size;
+        let line_height = self.manager.settings().terminal.line_height;
         let scrollback = self.manager.settings().terminal.scrollback_lines;
         let cursor_shape = self.manager.settings().terminal.cursor_shape.clone();
         let cursor_blink = self.manager.settings().terminal.cursor_blink;
@@ -397,71 +426,80 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(Self::section_title("终端"))
-            .child(Self::row(
+            .child(self.section_title("终端"))
+            .child(self.row(
                 "字体",
-                div()
-                    .id("font-family-select")
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .bg(rgb(0x252526))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(rgb(0x3e3e42))
-                    .text_color(rgb(0xcccccc))
-                    .text_sm()
-                    .cursor_pointer()
-                    .child(font_family)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let next = match this.manager.settings().terminal.font_family.as_str() {
-                            "Monospace" => "Menlo",
-                            "Menlo" => "Monaco",
-                            "Monaco" => "Courier New",
-                            _ => "Monospace",
-                        };
-                        this.manager.settings_mut().terminal.font_family = next.to_string();
-                        this.persist(cx);
-                    })),
+                self.select_box(
+                    "font-family-select",
+                    font_family,
+                    self.is_dropdown_open("font-family-select"),
+                )
+                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.toggle_dropdown("font-family-select", event.position(), cx);
+                })),
             ))
-            .child(Self::row(
+            .child(self.stepper_row(
                 "字号",
-                div()
-                    .text_color(rgb(0xcccccc))
-                    .text_sm()
-                    .child(format!("{:.0}px", font_size)),
+                format!("{:.0}px", font_size),
+                "font-size-dec",
+                "font-size-inc",
+                cx.listener(move |this, _, _, cx| {
+                    let size = &mut this.manager.settings_mut().terminal.font_size;
+                    *size = (*size - 1.0).clamp(8.0, 32.0);
+                    this.persist(cx);
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    let size = &mut this.manager.settings_mut().terminal.font_size;
+                    *size = (*size + 1.0).clamp(8.0, 32.0);
+                    this.persist(cx);
+                }),
             ))
-            .child(Self::row(
+            .child(self.stepper_row(
+                "行间距",
+                format!("{:.1}×", line_height),
+                "line-height-dec",
+                "line-height-inc",
+                cx.listener(move |this, _, _, cx| {
+                    let value = &mut this.manager.settings_mut().terminal.line_height;
+                    *value = (((*value - 0.1).clamp(1.0, 2.5)) * 10.0).round() / 10.0;
+                    this.persist(cx);
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    let value = &mut this.manager.settings_mut().terminal.line_height;
+                    *value = (((*value + 0.1).clamp(1.0, 2.5)) * 10.0).round() / 10.0;
+                    this.persist(cx);
+                }),
+            ))
+            .child(self.stepper_row(
                 "回滚行数",
-                div()
-                    .text_color(rgb(0xcccccc))
-                    .text_sm()
-                    .child(format!("{}", scrollback)),
+                format!("{}", scrollback),
+                "scrollback-dec",
+                "scrollback-inc",
+                cx.listener(move |this, _, _, cx| {
+                    let lines = &mut this.manager.settings_mut().terminal.scrollback_lines;
+                    *lines = lines.saturating_sub(1000).max(100);
+                    this.persist(cx);
+                }),
+                cx.listener(move |this, _, _, cx| {
+                    let lines = &mut this.manager.settings_mut().terminal.scrollback_lines;
+                    *lines = (*lines + 1000).min(200_000);
+                    this.persist(cx);
+                }),
             ))
-            .child(Self::row(
+            .child(self.row(
                 "光标形状",
-                div()
-                    .id("cursor-shape-select")
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .bg(rgb(0x252526))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(rgb(0x3e3e42))
-                    .text_color(rgb(0xcccccc))
-                    .text_sm()
-                    .cursor_pointer()
-                    .child(cursor_shape)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let next = match this.manager.settings().terminal.cursor_shape.as_str() {
-                            "block" => "underline",
-                            "underline" => "bar",
-                            _ => "block",
-                        };
-                        this.manager.settings_mut().terminal.cursor_shape = next.to_string();
-                        this.persist(cx);
-                    })),
+                self.select_box(
+                    "cursor-shape-select",
+                    cursor_shape_label(&cursor_shape),
+                    self.is_dropdown_open("cursor-shape-select"),
+                )
+                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.toggle_dropdown("cursor-shape-select", event.position(), cx);
+                })),
             ))
-            .child(Self::toggle_row(
+            .child(self.toggle_row(
                 "光标闪烁",
                 cursor_blink,
                 cx.listener(move |this, _, _, cx| {
@@ -470,34 +508,28 @@ impl SettingsView {
                     this.persist(cx);
                 }),
             ))
-            .child(Self::row(
+            .child(self.row(
                 "配色方案",
-                div()
-                    .id("color-scheme-select")
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .bg(rgb(0x252526))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(rgb(0x3e3e42))
-                    .text_color(rgb(0xcccccc))
-                    .text_sm()
-                    .cursor_pointer()
-                    .child(color_scheme)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let next = match this.manager.settings().terminal.color_scheme.as_str() {
-                            "default" => "monokai",
-                            "monokai" => "dracula",
-                            "dracula" => "solarized-dark",
-                            _ => "default",
-                        };
-                        this.manager.settings_mut().terminal.color_scheme = next.to_string();
-                        this.persist(cx);
-                    })),
+                self.select_box(
+                    "color-scheme-select",
+                    color_scheme_label(&color_scheme),
+                    self.is_dropdown_open("color-scheme-select"),
+                )
+                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.toggle_dropdown("color-scheme-select", event.position(), cx);
+                })),
             ))
+            .child(
+                div()
+                    .text_color(palette.text_dim)
+                    .text_xs()
+                    .child("终端设置会立即应用到所有已打开的标签页。"),
+            )
     }
 
     fn render_ssh(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let palette = self.palette;
         let default_port = self.manager.settings().ssh.default_port;
         let default_username = self.manager.settings().ssh.default_username.clone();
         let known_hosts = self.manager.settings().ssh.known_hosts_path.clone();
@@ -508,18 +540,18 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(Self::section_title("SSH"))
-            .child(Self::row(
+            .child(self.section_title("SSH"))
+            .child(self.row(
                 "默认端口",
                 div()
-                    .text_color(rgb(0xcccccc))
+                    .text_color(palette.text_secondary)
                     .text_sm()
                     .child(format!("{}", default_port)),
             ))
-            .child(Self::row(
+            .child(self.row(
                 "默认用户名",
                 div()
-                    .text_color(rgb(0x858585))
+                    .text_color(palette.text_muted)
                     .text_sm()
                     .child(if default_username.is_empty() {
                         "（未设置）".to_string()
@@ -527,15 +559,15 @@ impl SettingsView {
                         default_username
                     }),
             ))
-            .child(Self::row(
+            .child(self.row(
                 "known_hosts",
-                div().text_color(rgb(0x858585)).text_sm().child(known_hosts),
+                div().text_color(palette.text_muted).text_sm().child(known_hosts),
             ))
-            .child(Self::row(
+            .child(self.row(
                 "私钥路径",
-                div().text_color(rgb(0x858585)).text_sm().child(private_key),
+                div().text_color(palette.text_muted).text_sm().child(private_key),
             ))
-            .child(Self::toggle_row(
+            .child(self.toggle_row(
                 "压缩",
                 compression,
                 cx.listener(move |this, _, _, cx| {
@@ -556,31 +588,20 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(Self::section_title("通用"))
-            .child(Self::row(
+            .child(self.section_title("通用"))
+            .child(self.row(
                 "语言",
-                div()
-                    .id("language-select")
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .bg(rgb(0x252526))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(rgb(0x3e3e42))
-                    .text_color(rgb(0xcccccc))
-                    .text_sm()
-                    .cursor_pointer()
-                    .child(language)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let next = match this.manager.settings().general.language.as_str() {
-                            "en" => "zh",
-                            _ => "en",
-                        };
-                        this.manager.settings_mut().general.language = next.to_string();
-                        this.persist(cx);
-                    })),
+                self.select_box(
+                    "language-select",
+                    language,
+                    self.is_dropdown_open("language-select"),
+                )
+                .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.toggle_dropdown("language-select", event.position(), cx);
+                })),
             ))
-            .child(Self::toggle_row(
+            .child(self.toggle_row(
                 "自动更新",
                 auto_update,
                 cx.listener(move |this, _, _, cx| {
@@ -589,7 +610,7 @@ impl SettingsView {
                     this.persist(cx);
                 }),
             ))
-            .child(Self::toggle_row(
+            .child(self.toggle_row(
                 "启动时检查更新",
                 check_updates,
                 cx.listener(move |this, _, _, cx| {
@@ -598,7 +619,7 @@ impl SettingsView {
                     this.persist(cx);
                 }),
             ))
-            .child(Self::toggle_row(
+            .child(self.toggle_row(
                 "遥测",
                 telemetry,
                 cx.listener(move |this, _, _, cx| {
@@ -886,15 +907,20 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn render_accounts(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_accounts(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let palette = self.palette;
         let unlocked = self.account_vault.is_unlocked();
         let vault_exists = self.account_vault.file_exists();
         let accounts = self.account_vault.accounts().to_vec();
         let status_view = self.account_status.as_ref().map(|(message, is_error)| {
             let color = if *is_error {
-                rgb(0xf14c4c)
+                palette.error
             } else {
-                rgb(0x4ec9b0)
+                palette.success
             };
             let message = message.clone();
             div()
@@ -905,11 +931,13 @@ impl SettingsView {
         });
 
         if !unlocked {
-            let masked = if self.account_vault_password.is_empty() {
+            let vault_empty = self.account_vault_password.is_empty();
+            let masked = if vault_empty {
                 "输入主密码".to_string()
             } else {
                 "•".repeat(self.account_vault_password.chars().count().min(24))
             };
+            let vault_field_focused = self.focus_handle.is_focused(window);
             let button_label = if vault_exists {
                 "解锁账号保险箱"
             } else {
@@ -929,10 +957,10 @@ impl SettingsView {
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(Self::section_title("账号"))
+                .child(self.section_title("账号"))
                 .child(
                     div()
-                        .text_color(rgb(0x858585))
+                        .text_color(palette.text_muted)
                         .text_xs()
                         .child("账号与密码使用 Argon2id + XChaCha20-Poly1305 加密存储在本地保险箱，不会明文写入配置文件。"),
                 )
@@ -943,20 +971,20 @@ impl SettingsView {
                         .flex_col()
                         .gap(px(8.0))
                         .p(px(12.0))
-                        .bg(rgb(0x252526))
+                        .bg(palette.surface)
                         .rounded(px(6.0))
                         .border_1()
-                        .border_color(rgb(0x3e3e42))
+                        .border_color(palette.border)
                         .child(
                             div()
-                                .text_color(rgb(0xffffff))
+                                .text_color(palette.text_strong)
                                 .text_base()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(title),
                         )
                         .child(
                             div()
-                                .text_color(rgb(0xaaaaaa))
+                                .text_color(palette.text_muted)
                                 .text_xs()
                                 .child(hint),
                         )
@@ -966,14 +994,24 @@ impl SettingsView {
                                 .w_full()
                                 .px(px(8.0))
                                 .py(px(6.0))
-                                .bg(rgb(0x1e1e1e))
+                                .bg(palette.background)
                                 .rounded(px(4.0))
                                 .border_1()
-                                .border_color(rgb(0x007acc))
-                                .text_color(rgb(0xdddddd))
+                                .border_color(if vault_field_focused {
+                                    palette.accent
+                                } else {
+                                    palette.border
+                                })
+                                .text_color(palette.text)
                                 .text_sm()
                                 .cursor_text()
-                                .child(masked)
+                                .child(crate::ui::input_text(
+                                    masked,
+                                    vault_empty,
+                                    vault_field_focused,
+                                    "vault-password-caret",
+                                    palette.text,
+                                ))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     window.focus(&this.focus_handle, cx);
                                     cx.notify();
@@ -986,10 +1024,10 @@ impl SettingsView {
                                 .py(px(6.0))
                                 .rounded(px(4.0))
                                 .cursor_pointer()
-                                .bg(rgb(0x007acc))
-                                .text_color(rgb(0xffffff))
+                                .bg(palette.accent)
+                                .text_color(palette.on_accent)
                                 .text_sm()
-                                .hover(|style| style.bg(rgb(0x1a8ad4)))
+                                .hover(|style| style.bg(palette.accent_hover))
                                 .child(button_label)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.unlock_account_vault(cx);
@@ -997,7 +1035,7 @@ impl SettingsView {
                         )
                         .child(
                             div()
-                                .text_color(rgb(0x6a6a6a))
+                                .text_color(palette.text_dim)
                                 .text_xs()
                                 .child("按 Enter 解锁 · 建议这里的主密码与设置 → 同步 中的主密码保持一致"),
                         ),
@@ -1006,7 +1044,7 @@ impl SettingsView {
 
         let list_view: gpui::AnyElement = if accounts.is_empty() {
             div()
-                .text_color(rgb(0x858585))
+                .text_color(palette.text_muted)
                 .text_sm()
                 .child("还没有保存的账号。点击「＋ 新建账号」添加，之后可在新建 SSH 连接时选择。")
                 .into_any_element()
@@ -1026,10 +1064,10 @@ impl SettingsView {
                         .gap(px(10.0))
                         .px(px(10.0))
                         .py(px(8.0))
-                        .bg(rgb(0x252526))
+                        .bg(palette.surface)
                         .rounded(px(4.0))
                         .border_1()
-                        .border_color(rgb(0x3e3e42))
+                        .border_color(palette.border)
                         .child(
                             div()
                                 .flex()
@@ -1038,14 +1076,14 @@ impl SettingsView {
                                 .gap(px(2.0))
                                 .child(
                                     div()
-                                        .text_color(rgb(0xdddddd))
+                                        .text_color(palette.text)
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .child(account.name.clone()),
                                 )
                                 .child(
                                     div()
-                                        .text_color(rgb(0x858585))
+                                        .text_color(palette.text_muted)
                                         .text_xs()
                                         .child(summary),
                                 ),
@@ -1057,9 +1095,9 @@ impl SettingsView {
                                 .py(px(3.0))
                                 .rounded(px(3.0))
                                 .cursor_pointer()
-                                .text_color(rgb(0x9cdcfe))
+                                .text_color(palette.accent_text)
                                 .text_xs()
-                                .hover(|style| style.bg(rgb(0x3e3e42)))
+                                .hover(|style| style.bg(palette.border))
                                 .child("编辑")
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.begin_edit_account(account_id, window, cx);
@@ -1072,9 +1110,9 @@ impl SettingsView {
                                 .py(px(3.0))
                                 .rounded(px(3.0))
                                 .cursor_pointer()
-                                .text_color(rgb(0xf14c4c))
+                                .text_color(palette.error)
                                 .text_xs()
-                                .hover(|style| style.bg(rgb(0x3a2020)))
+                                .hover(|style| style.bg(palette.danger_bg))
                                 .child("删除")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.delete_account(account_id, cx);
@@ -1084,6 +1122,7 @@ impl SettingsView {
                 .into_any_element()
         };
 
+        let view_focused = self.focus_handle.is_focused(window);
         let form_view: Option<gpui::AnyElement> = self.account_form.clone().map(|form| {
             let count = form.field_count();
             let focused = form.focused.min(count - 1);
@@ -1107,17 +1146,38 @@ impl SettingsView {
                     raw.clone()
                 };
                 let text_color = if raw.is_empty() && !is_auth_type {
-                    rgb(0x6a6a6a)
+                    palette.text_dim
                 } else {
-                    rgb(0xdddddd)
+                    palette.text
                 };
+                let show_caret = is_focused && !is_auth_type && view_focused;
+                let content = if is_auth_type {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .child(display)
+                        .child(div().text_color(palette.text_muted).child("▾"))
+                } else {
+                    crate::ui::input_text(
+                        display,
+                        raw.is_empty(),
+                        show_caret,
+                        ("account-form-caret", idx),
+                        palette.text,
+                    )
+                };
+                let select_open = is_auth_type
+                    && self.is_dropdown_open("account-auth-type-select");
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_color(rgb(0xaaaaaa))
+                            .text_color(palette.text_muted)
                             .text_xs()
                             .child(label),
                     )
@@ -1127,27 +1187,32 @@ impl SettingsView {
                             .w_full()
                             .px(px(8.0))
                             .py(px(5.0))
-                            .bg(rgb(0x1e1e1e))
+                            .bg(palette.background)
                             .rounded(px(4.0))
                             .border_1()
-                            .border_color(if is_focused {
-                                rgb(0x007acc)
+                            .border_color(if is_focused || select_open {
+                                palette.accent
                             } else {
-                                rgb(0x3e3e42)
+                                palette.border
                             })
                             .text_color(text_color)
                             .text_sm()
                             .cursor_pointer()
-                            .child(display)
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .child(content)
+                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                                 if let Some(active) = this.account_form.as_mut() {
                                     active.focused = idx;
                                     active.error = None;
                                 }
                                 window.focus(&this.focus_handle, cx);
                                 if idx == 2 {
-                                    this.toggle_account_auth_type(cx);
+                                    this.toggle_dropdown(
+                                        "account-auth-type-select",
+                                        event.position(),
+                                        cx,
+                                    );
                                 } else {
+                                    this.open_dropdown = None;
                                     cx.notify();
                                 }
                             })),
@@ -1158,13 +1223,13 @@ impl SettingsView {
                 .flex_col()
                 .gap(px(8.0))
                 .p(px(12.0))
-                .bg(rgb(0x252526))
+                .bg(palette.surface)
                 .rounded(px(6.0))
                 .border_1()
-                .border_color(rgb(0x4a4a4e))
+                .border_color(palette.border_strong)
                 .child(
                     div()
-                        .text_color(rgb(0xffffff))
+                        .text_color(palette.text_strong)
                         .text_base()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(title),
@@ -1172,13 +1237,13 @@ impl SettingsView {
                 .children(fields)
                 .children(form.error.as_ref().map(|error| {
                     div()
-                        .text_color(rgb(0xf14c4c))
+                        .text_color(palette.error)
                         .text_xs()
                         .child(error.clone())
                 }))
                 .child(
                     div()
-                        .text_color(rgb(0x858585))
+                        .text_color(palette.text_muted)
                         .text_xs()
                         .child("Tab/↑↓ 切换字段 · ←/→ 切换认证方式 · Enter 保存 · Esc 取消"),
                 )
@@ -1195,10 +1260,10 @@ impl SettingsView {
                                 .py(px(6.0))
                                 .rounded(px(4.0))
                                 .cursor_pointer()
-                                .bg(rgb(0x3a3a3d))
-                                .text_color(rgb(0xcccccc))
+                                .bg(palette.button)
+                                .text_color(palette.text_secondary)
                                 .text_sm()
-                                .hover(|style| style.bg(rgb(0x4a4a4e)))
+                                .hover(|style| style.bg(palette.hover))
                                 .child("取消")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.account_form = None;
@@ -1212,10 +1277,10 @@ impl SettingsView {
                                 .py(px(6.0))
                                 .rounded(px(4.0))
                                 .cursor_pointer()
-                                .bg(rgb(0x007acc))
-                                .text_color(rgb(0xffffff))
+                                .bg(palette.accent)
+                                .text_color(palette.on_accent)
                                 .text_sm()
-                                .hover(|style| style.bg(rgb(0x1a8ad4)))
+                                .hover(|style| style.bg(palette.accent_hover))
                                 .child("保存")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.save_account_form(cx);
@@ -1229,10 +1294,10 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(Self::section_title("账号"))
+            .child(self.section_title("账号"))
             .child(
                 div()
-                    .text_color(rgb(0x858585))
+                    .text_color(palette.text_muted)
                     .text_xs()
                     .child("账号与密码使用主密码加密保存在本地保险箱，并随同步包加密后通过 WebDAV / S3 同步；可在新建/编辑 SSH 连接时选择。"),
             )
@@ -1248,10 +1313,10 @@ impl SettingsView {
                             .py(px(6.0))
                             .rounded(px(4.0))
                             .cursor_pointer()
-                            .bg(rgb(0x007acc))
-                            .text_color(rgb(0xffffff))
+                            .bg(palette.accent)
+                            .text_color(palette.on_accent)
                             .text_sm()
-                            .hover(|style| style.bg(rgb(0x1a8ad4)))
+                            .hover(|style| style.bg(palette.accent_hover))
                             .child("＋ 新建账号")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.begin_new_account(window, cx);
@@ -1264,10 +1329,10 @@ impl SettingsView {
                             .py(px(6.0))
                             .rounded(px(4.0))
                             .cursor_pointer()
-                            .bg(rgb(0x3a3a3d))
-                            .text_color(rgb(0xcccccc))
+                            .bg(palette.button)
+                            .text_color(palette.text_secondary)
                             .text_sm()
-                            .hover(|style| style.bg(rgb(0x4a4a4e)))
+                            .hover(|style| style.bg(palette.hover))
                             .child("锁定保险箱")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.lock_account_vault(cx);
@@ -1551,6 +1616,13 @@ impl SettingsView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.open_dropdown.is_some() {
+            if event.keystroke.key == "escape" {
+                self.open_dropdown = None;
+                cx.notify();
+            }
+            return;
+        }
         if self.active_section == SettingsSection::Accounts {
             if self.account_form.is_some() {
                 self.handle_account_form_key_down(event, cx);
@@ -1682,7 +1754,12 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn render_sync(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render_sync(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let palette = self.palette;
         let backend = self.manager.settings().sync.backend.clone();
         let enabled = self.manager.settings().sync.enabled;
         let auto_sync = self.manager.settings().sync.auto_sync;
@@ -1690,6 +1767,7 @@ impl SettingsView {
         let field_count = self.sync_field_count();
         let focused = self.sync_focused.min(field_count.saturating_sub(1));
         let busy = self.sync_busy;
+        let view_focused = self.focus_handle.is_focused(window);
 
         let backend_button = |value: &'static str, label: &'static str| {
             let active = backend == value;
@@ -1699,10 +1777,10 @@ impl SettingsView {
                 .py(px(5.0))
                 .rounded(px(4.0))
                 .cursor_pointer()
-                .bg(if active { rgb(0x007acc) } else { rgb(0x3a3a3d) })
-                .text_color(if active { rgb(0xffffff) } else { rgb(0xdddddd) })
+                .bg(if active { palette.accent } else { palette.button })
+                .text_color(if active { palette.on_accent } else { palette.text })
                 .text_sm()
-                .hover(|style| style.bg(rgb(0x1a8ad4)))
+                .hover(|style| style.bg(palette.accent_hover))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.manager.settings_mut().sync.backend = value.to_string();
@@ -1730,33 +1808,39 @@ impl SettingsView {
                 masked
             };
             let text_color = if is_empty {
-                rgb(0x6a6a6a)
+                palette.text_dim
             } else {
-                rgb(0xdddddd)
+                palette.text
             };
             div()
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(div().text_color(rgb(0xaaaaaa)).text_xs().child(label))
+                .child(div().text_color(palette.text_muted).text_xs().child(label))
                 .child(
                     div()
                         .id(SharedString::new(format!("sync-field-{index}")))
                         .w_full()
                         .px(px(8.0))
                         .py(px(5.0))
-                        .bg(rgb(0x252526))
+                        .bg(palette.surface)
                         .rounded(px(4.0))
                         .border_1()
                         .border_color(if is_focused {
-                            rgb(0x007acc)
+                            palette.accent
                         } else {
-                            rgb(0x3e3e42)
+                            palette.border
                         })
                         .text_color(text_color)
                         .text_sm()
                         .cursor_text()
-                        .child(display)
+                        .child(crate::ui::input_text(
+                            display,
+                            is_empty,
+                            is_focused && view_focused,
+                            ("sync-field-caret", index),
+                            palette.text,
+                        ))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             window.focus(&this.focus_handle, cx);
                             this.sync_focused = index;
@@ -1774,15 +1858,15 @@ impl SettingsView {
                 .rounded(px(4.0))
                 .cursor_pointer()
                 .bg(if enabled_style {
-                    rgb(0x007acc)
+                    palette.accent
                 } else {
-                    rgb(0x3e3e42)
+                    palette.border
                 })
-                .text_color(rgb(0xffffff))
+                .text_color(palette.on_accent)
                 .text_sm()
                 .hover(move |style| {
                     if enabled_style {
-                        style.bg(rgb(0x1a8ad4))
+                        style.bg(palette.accent_hover)
                     } else {
                         style
                     }
@@ -1795,9 +1879,9 @@ impl SettingsView {
 
         let status_view = self.sync_status.as_ref().map(|(message, is_error)| {
             let color = if *is_error {
-                rgb(0xf14c4c)
+                palette.error
             } else {
-                rgb(0x4ec9b0)
+                palette.success
             };
             let message = message.clone();
             div()
@@ -1810,7 +1894,7 @@ impl SettingsView {
         let warning_view = self.sync_warning.as_ref().map(|warning| {
             let warning = warning.clone();
             div()
-                .text_color(rgb(0xd7ba7d))
+                .text_color(palette.warning)
                 .text_xs()
                 .child(warning)
                 .into_any_element()
@@ -1820,10 +1904,10 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(Self::section_title("同步（WebDAV / S3）"))
+            .child(self.section_title("同步（WebDAV / S3）"))
             .child(
                 div()
-                    .text_color(rgb(0x858585))
+                    .text_color(palette.text_muted)
                     .text_xs()
                     .child("配置在本地加密后上传，远端只保存密文；同一时刻使用选中的后端。"),
             )
@@ -1838,7 +1922,7 @@ impl SettingsView {
             )
             .child(div().flex().flex_col().gap(px(8.0)).children(fields))
             .children(if backend == "s3" {
-                Some(Self::toggle_row(
+                Some(self.toggle_row(
                     "S3 Path-style 寻址（MinIO / R2 / B2）",
                     s3_path_style,
                     cx.listener(move |this, _, _, cx| {
@@ -1850,7 +1934,7 @@ impl SettingsView {
             } else {
                 None
             })
-            .child(Self::toggle_row(
+            .child(self.toggle_row(
                 "启用同步（底部状态栏显示状态）",
                 enabled,
                 cx.listener(move |this, _, _, cx| {
@@ -1859,7 +1943,7 @@ impl SettingsView {
                     this.persist(cx);
                 }),
             ))
-            .child(Self::toggle_row(
+            .child(self.toggle_row(
                 "配置变更后自动同步",
                 auto_sync,
                 cx.listener(move |this, _, _, cx| {
@@ -1887,7 +1971,7 @@ impl SettingsView {
                     ))
                     .child(if busy {
                         div()
-                            .text_color(rgb(0x9cdcfe))
+                            .text_color(palette.accent_text)
                             .text_xs()
                             .child("处理中…")
                             .into_any_element()
@@ -1898,21 +1982,215 @@ impl SettingsView {
             .children(status_view)
             .children(warning_view)
             .child(
-                div().text_color(rgb(0x6a6a6a)).text_xs().child(
+                div().text_color(palette.text_dim).text_xs().child(
                     "后端凭据保存在系统钥匙串；主密码仅保存在内存中，不会写入配置或同步包。",
                 ),
             )
     }
 
-    fn section_title(title: &str) -> impl gpui::IntoElement {
+    fn close_dropdown(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dropdown = None;
+        cx.notify();
+    }
+
+    fn render_dropdown_menu(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self
+            .open_dropdown
+            .is_some_and(|_| !self.focus_handle.is_focused(window))
+        {
+            self.open_dropdown = None;
+        }
+        let Some(state) = self.open_dropdown else {
+            return div().into_any_element();
+        };
+        match state.id {
+            "theme-select" => {
+                let current = self.manager.settings().appearance.theme.clone();
+                let values = ["dark", "light", "high-contrast"];
+                let options = values
+                    .iter()
+                    .map(|value| (theme_label(value).to_string(), current == *value))
+                    .collect();
+                crate::ui::render_dropdown(
+                    cx,
+                    state,
+                    180.0,
+                    options,
+                    move |this, index, _window, cx| {
+                        this.manager.settings_mut().appearance.theme = values[index].to_string();
+                        this.open_dropdown = None;
+                        this.persist(cx);
+                    },
+                    Self::close_dropdown,
+                )
+            }
+            "tab-position-select" => {
+                let current = self.manager.settings().appearance.tab_position.clone();
+                let values = ["top", "bottom", "left", "right"];
+                let options = values
+                    .iter()
+                    .map(|value| (tab_position_label(value).to_string(), current == *value))
+                    .collect();
+                crate::ui::render_dropdown(
+                    cx,
+                    state,
+                    180.0,
+                    options,
+                    move |this, index, _window, cx| {
+                        this.manager.settings_mut().appearance.tab_position =
+                            values[index].to_string();
+                        this.open_dropdown = None;
+                        this.persist(cx);
+                    },
+                    Self::close_dropdown,
+                )
+            }
+            "font-family-select" => {
+                let current = self.manager.settings().terminal.font_family.clone();
+                let values = ["Monospace", "Menlo", "Monaco", "Courier New"];
+                let options = values
+                    .iter()
+                    .map(|value| (value.to_string(), current == *value))
+                    .collect();
+                crate::ui::render_dropdown(
+                    cx,
+                    state,
+                    200.0,
+                    options,
+                    move |this, index, _window, cx| {
+                        this.manager.settings_mut().terminal.font_family =
+                            values[index].to_string();
+                        this.open_dropdown = None;
+                        this.persist(cx);
+                    },
+                    Self::close_dropdown,
+                )
+            }
+            "cursor-shape-select" => {
+                let current = self.manager.settings().terminal.cursor_shape.clone();
+                let values = ["block", "underline", "bar"];
+                let options = values
+                    .iter()
+                    .map(|value| (cursor_shape_label(value).to_string(), current == *value))
+                    .collect();
+                crate::ui::render_dropdown(
+                    cx,
+                    state,
+                    180.0,
+                    options,
+                    move |this, index, _window, cx| {
+                        this.manager.settings_mut().terminal.cursor_shape =
+                            values[index].to_string();
+                        this.open_dropdown = None;
+                        this.persist(cx);
+                    },
+                    Self::close_dropdown,
+                )
+            }
+            "color-scheme-select" => {
+                let current = self.manager.settings().terminal.color_scheme.clone();
+                let values = ["default", "monokai", "dracula", "solarized-dark"];
+                let options = values
+                    .iter()
+                    .map(|value| (color_scheme_label(value).to_string(), current == *value))
+                    .collect();
+                crate::ui::render_dropdown(
+                    cx,
+                    state,
+                    200.0,
+                    options,
+                    move |this, index, _window, cx| {
+                        this.manager.settings_mut().terminal.color_scheme =
+                            values[index].to_string();
+                        this.open_dropdown = None;
+                        this.persist(cx);
+                    },
+                    Self::close_dropdown,
+                )
+            }
+            "language-select" => {
+                let current = self.manager.settings().general.language.clone();
+                let values = ["en", "zh"];
+                let options = values
+                    .iter()
+                    .map(|value| (value.to_string(), current == *value))
+                    .collect();
+                crate::ui::render_dropdown(
+                    cx,
+                    state,
+                    160.0,
+                    options,
+                    move |this, index, _window, cx| {
+                        this.manager.settings_mut().general.language = values[index].to_string();
+                        this.open_dropdown = None;
+                        this.persist(cx);
+                    },
+                    Self::close_dropdown,
+                )
+            }
+            "account-auth-type-select" => {
+                let selected = self
+                    .account_form
+                    .as_ref()
+                    .map(|form| form.auth_type)
+                    .unwrap_or(AccountAuthType::Password);
+                let options = vec![
+                    (
+                        "密码".to_string(),
+                        selected == AccountAuthType::Password,
+                    ),
+                    (
+                        "私钥".to_string(),
+                        selected == AccountAuthType::PrivateKey,
+                    ),
+                ];
+                crate::ui::render_dropdown(
+                    cx,
+                    state,
+                    180.0,
+                    options,
+                    |this, index, _window, cx| {
+                        let next = if index == 0 {
+                            AccountAuthType::Password
+                        } else {
+                            AccountAuthType::PrivateKey
+                        };
+                        if let Some(form) = this.account_form.as_mut() {
+                            if form.auth_type != next {
+                                form.auth_type = next;
+                                // Password and key passphrase are different credentials;
+                                // do not carry one over when switching auth type.
+                                form.secret.clear();
+                                let count = form.field_count();
+                                if form.focused >= count {
+                                    form.focused = count - 1;
+                                }
+                                form.error = None;
+                            }
+                        }
+                        this.open_dropdown = None;
+                        cx.notify();
+                    },
+                    Self::close_dropdown,
+                )
+            }
+            _ => div().into_any_element(),
+        }
+    }
+
+    fn section_title(&self, title: &str) -> impl gpui::IntoElement {
         div()
-            .text_color(rgb(0xffffff))
+            .text_color(self.palette.text_strong)
             .text_lg()
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .child(title.to_string())
     }
 
-    fn row(label: &str, value: impl gpui::IntoElement) -> impl gpui::IntoElement {
+    fn row(&self, label: &str, value: impl gpui::IntoElement) -> impl gpui::IntoElement {
         div()
             .flex()
             .flex_row()
@@ -1920,7 +2198,7 @@ impl SettingsView {
             .justify_between()
             .child(
                 div()
-                    .text_color(rgb(0xcccccc))
+                    .text_color(self.palette.text_secondary)
                     .text_sm()
                     .child(label.to_string()),
             )
@@ -1928,10 +2206,12 @@ impl SettingsView {
     }
 
     fn toggle_row(
+        &self,
         label: &str,
         enabled: bool,
         listener: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     ) -> impl gpui::IntoElement {
+        let palette = self.palette;
         div()
             .flex()
             .flex_row()
@@ -1939,7 +2219,7 @@ impl SettingsView {
             .justify_between()
             .child(
                 div()
-                    .text_color(rgb(0xcccccc))
+                    .text_color(palette.text_secondary)
                     .text_sm()
                     .child(label.to_string()),
             )
@@ -1952,9 +2232,9 @@ impl SettingsView {
                     .rounded_full()
                     .cursor_pointer()
                     .bg(if enabled {
-                        rgb(0x007acc)
+                        palette.accent
                     } else {
-                        rgb(0x3e3e42)
+                        palette.border
                     })
                     .flex()
                     .items_center()
@@ -1966,9 +2246,125 @@ impl SettingsView {
                             .w(px(16.0))
                             .h(px(16.0))
                             .rounded_full()
-                            .bg(rgb(0xffffff)),
+                            .bg(palette.on_accent),
                     )
             })
+    }
+
+    fn stepper_row(
+        &self,
+        label: &str,
+        value: String,
+        dec_id: &'static str,
+        inc_id: &'static str,
+        on_dec: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+        on_inc: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl gpui::IntoElement {
+        let palette = self.palette;
+        let step_button = |id: &'static str,
+                           glyph: &'static str,
+                           listener: Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>| {
+            div()
+                .id(id)
+                .w(px(24.0))
+                .h(px(24.0))
+                .rounded(px(4.0))
+                .bg(palette.button)
+                .text_color(palette.text)
+                .text_sm()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|style| style.bg(palette.hover))
+                .on_click(listener)
+                .child(glyph)
+        };
+        self.row(
+            label,
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(step_button(dec_id, "−", Box::new(on_dec)))
+                .child(
+                    div()
+                        .min_w(px(56.0))
+                        .text_center()
+                        .text_color(palette.text_secondary)
+                        .text_sm()
+                        .child(value),
+                )
+                .child(step_button(inc_id, "+", Box::new(on_inc))),
+        )
+    }
+
+    /// Render a select control box (value + chevron). Clicking it opens a dropdown.
+    fn select_box(
+        &self,
+        id: &'static str,
+        value: impl Into<SharedString>,
+        open: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let palette = self.palette;
+        div()
+            .id(id)
+            .min_w(px(150.0))
+            .px(px(8.0))
+            .py(px(4.0))
+            .bg(palette.surface)
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(if open {
+                palette.accent
+            } else {
+                palette.border
+            })
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .text_color(palette.text_secondary)
+            .text_sm()
+            .cursor_pointer()
+            .child(value.into())
+            .child(div().text_color(palette.text_muted).child("▾"))
+    }
+}
+
+fn theme_label(value: &str) -> &'static str {
+    match value {
+        "light" => "浅色",
+        "high-contrast" => "高对比度",
+        _ => "深色",
+    }
+}
+
+fn tab_position_label(value: &str) -> &'static str {
+    match value {
+        "bottom" => "底部",
+        "left" => "左侧",
+        "right" => "右侧",
+        _ => "顶部",
+    }
+}
+
+fn cursor_shape_label(value: &str) -> &'static str {
+    match value {
+        "underline" => "下划线",
+        "bar" => "竖线",
+        _ => "方块",
+    }
+}
+
+fn color_scheme_label(value: &str) -> &str {
+    match value {
+        "monokai" => "Monokai",
+        "dracula" => "Dracula",
+        "solarized-dark" => "Solarized Dark",
+        _ => "Default",
     }
 }
 
@@ -1990,12 +2386,14 @@ impl Focusable for SettingsView {
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let palette = self.palette;
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_row()
-            .bg(rgb(0x1e1e1e))
+            .bg(palette.background)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
             .child(self.render_sidebar(cx))
@@ -2013,11 +2411,14 @@ impl Render for SettingsView {
                         }
                         SettingsSection::Terminal => self.render_terminal(cx).into_any_element(),
                         SettingsSection::Ssh => self.render_ssh(cx).into_any_element(),
-                        SettingsSection::Accounts => self.render_accounts(cx).into_any_element(),
-                        SettingsSection::Sync => self.render_sync(cx).into_any_element(),
+                        SettingsSection::Accounts => {
+                            self.render_accounts(window, cx).into_any_element()
+                        }
+                        SettingsSection::Sync => self.render_sync(window, cx).into_any_element(),
                         SettingsSection::General => self.render_general(cx).into_any_element(),
                     }),
             )
+            .child(self.render_dropdown_menu(window, cx))
     }
 }
 

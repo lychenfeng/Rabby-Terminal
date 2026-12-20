@@ -1,5 +1,5 @@
 use gpui::{
-    prelude::*, div, px, rgb, rgba, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable,
+    prelude::*, div, px, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, Window,
 };
@@ -7,6 +7,8 @@ use std::collections::HashSet;
 use tabby_core::profile::{Profile, ProfileOptions, ProfileType};
 use tabby_core::Account;
 use tabby_sync::models::Group;
+
+use crate::theme::Palette;
 
 /// Events emitted by the Home page.
 #[derive(Debug, Clone)]
@@ -210,7 +212,7 @@ impl ConnectionForm {
             3 => "用户",
             4 => "私钥路径（可选）",
             5 => "密码（可选）",
-            CONNECTION_ACCOUNT_FIELD => "已保存账号（可选，←/→ 或点击切换）",
+            CONNECTION_ACCOUNT_FIELD => "已保存账号（可选，点击选择）",
             _ => "分组（可选）",
         }
     }
@@ -294,6 +296,8 @@ fn profile_key(profile: &Profile) -> String {
 pub struct HomeView {
     state: HomeState,
     focus_handle: FocusHandle,
+    /// Focus handle for the search input, separate from the view's main handle.
+    search_focus: FocusHandle,
     /// Callback invoked when a connection is activated (one-click connect).
     on_connect: Option<Box<dyn Fn(&Profile) + 'static>>,
     /// Right-click context menu state (FR-A02).
@@ -311,6 +315,8 @@ pub struct HomeView {
     group_dialog: Option<GroupDialog>,
     /// "Move to group" picker.
     group_picker: Option<GroupPicker>,
+    /// Open account dropdown in the connection form.
+    account_dropdown: Option<crate::ui::DropdownState>,
     /// Transient status/error message shown under the search bar.
     status_message: Option<String>,
 }
@@ -351,6 +357,7 @@ impl HomeView {
         Self {
             state: HomeState::new(),
             focus_handle: cx.focus_handle(),
+            search_focus: cx.focus_handle(),
             on_connect: None,
             context_menu: None,
             sync_status: None,
@@ -360,6 +367,7 @@ impl HomeView {
             editing_profile_id: None,
             group_dialog: None,
             group_picker: None,
+            account_dropdown: None,
             status_message: None,
         }
     }
@@ -544,6 +552,7 @@ impl HomeView {
         self.connection_form = ConnectionForm::default();
         self.group_dialog = None;
         self.group_picker = None;
+        self.account_dropdown = None;
         self.show_connection_form = true;
         window.focus(&self.focus_handle, cx);
         cx.notify();
@@ -595,6 +604,7 @@ impl HomeView {
         self.show_connection_form = true;
         self.group_dialog = None;
         self.group_picker = None;
+        self.account_dropdown = None;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -603,6 +613,7 @@ impl HomeView {
         self.show_connection_form = false;
         self.editing_profile_id = None;
         self.connection_form.error = None;
+        self.account_dropdown = None;
         cx.notify();
     }
 
@@ -653,7 +664,39 @@ impl HomeView {
             }
             return;
         }
+        if self.account_dropdown.is_some() {
+            if keystroke.key == "escape" {
+                self.account_dropdown = None;
+                cx.notify();
+            }
+            return;
+        }
         if !self.show_connection_form {
+            if self.search_focus.is_focused(window) {
+                match keystroke.key.as_str() {
+                    "escape" | "enter" => {
+                        window.focus(&self.focus_handle, cx);
+                        cx.notify();
+                    }
+                    "backspace" => {
+                        self.state.search_query.pop();
+                        cx.notify();
+                    }
+                    _ => {
+                        if keystroke.modifiers.platform || keystroke.modifiers.control {
+                            return;
+                        }
+                        let Some(text) = keystroke.key_char.as_ref() else {
+                            return;
+                        };
+                        if text.is_empty() || text.chars().any(|c| c.is_control()) {
+                            return;
+                        }
+                        self.state.search_query.push_str(text);
+                        cx.notify();
+                    }
+                }
+            }
             return;
         }
         match keystroke.key.as_str() {
@@ -1045,7 +1088,8 @@ impl Focusable for HomeView {
 }
 
 impl Render for HomeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let palette = Palette::current(cx);
         let connections: Vec<(ConnectionItem, usize)> = self
             .state
             .filtered_connections()
@@ -1062,13 +1106,25 @@ impl Render for HomeView {
             .collect();
         let view_mode = self.state.view_mode;
         let total = self.state.connections.len();
+        let search_focused = self.search_focus.is_focused(window);
+        let search_empty = self.state.search_query.is_empty();
+        let search_display = if search_empty {
+            "搜索连接...".to_string()
+        } else {
+            self.state.search_query.clone()
+        };
+        let search_text_color = if search_empty {
+            palette.text_muted
+        } else {
+            palette.text
+        };
         let has_groups = !self.state.groups.is_empty();
         let sections = Self::build_sections(&self.state.groups, &connections);
 
         let content: gpui::AnyElement = if connections.is_empty() {
-            Self::render_empty_state().into_any_element()
+            self.render_empty_state(cx).into_any_element()
         } else {
-            Self::render_sections(&sections, view_mode, has_groups, cx).into_any_element()
+            self.render_sections(&sections, view_mode, has_groups, cx).into_any_element()
         };
 
         div()
@@ -1076,7 +1132,7 @@ impl Render for HomeView {
             .relative()
             .flex()
             .flex_col()
-            .bg(rgb(0x1e1e1e))
+            .bg(palette.background)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
             // Header
@@ -1084,17 +1140,17 @@ impl Render for HomeView {
                 div()
                     .h(px(48.0))
                     .flex_none()
-                    .bg(rgb(0x2d2d30))
+                    .bg(palette.panel)
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
                     .px(px(16.0))
                     .border_b_1()
-                    .border_color(rgb(0x3e3e42))
+                    .border_color(palette.border)
                     .child(
                         div()
-                            .text_color(rgb(0x007acc))
+                            .text_color(palette.accent)
                             .text_lg()
                             .font_weight(gpui::FontWeight::BOLD)
                             .child("⚡ Tabby-Rust"),
@@ -1107,10 +1163,10 @@ impl Render for HomeView {
                             .py(px(5.0))
                             .rounded(px(4.0))
                             .cursor_pointer()
-                            .bg(rgb(0x3a3a3d))
-                            .text_color(rgb(0xdddddd))
+                            .bg(palette.button)
+                            .text_color(palette.text)
                             .text_sm()
-                            .hover(|style| style.bg(rgb(0x4a4a4e)))
+                            .hover(|style| style.bg(palette.hover))
                             .child("⌨ 本地终端")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let profile = Profile::new_local("本地终端".to_string());
@@ -1124,10 +1180,10 @@ impl Render for HomeView {
                             .py(px(5.0))
                             .rounded(px(4.0))
                             .cursor_pointer()
-                            .bg(rgb(0x3a3a3d))
-                            .text_color(rgb(0xdddddd))
+                            .bg(palette.button)
+                            .text_color(palette.text)
                             .text_sm()
-                            .hover(|style| style.bg(rgb(0x4a4a4e)))
+                            .hover(|style| style.bg(palette.hover))
                             .child("导入 SSH 配置")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.import_openssh_config(cx);
@@ -1140,10 +1196,10 @@ impl Render for HomeView {
                             .py(px(5.0))
                             .rounded(px(4.0))
                             .cursor_pointer()
-                            .bg(rgb(0x007acc))
-                            .text_color(rgb(0xffffff))
+                            .bg(palette.accent)
+                            .text_color(palette.on_accent)
                             .text_sm()
-                            .hover(|style| style.bg(rgb(0x1a8ad4)))
+                            .hover(|style| style.bg(palette.accent_hover))
                             .child("＋ 新建连接")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_connection_form(window, cx);
@@ -1156,10 +1212,10 @@ impl Render for HomeView {
                             .py(px(5.0))
                             .rounded(px(4.0))
                             .cursor_pointer()
-                            .bg(rgb(0x3a3a3d))
-                            .text_color(rgb(0xdddddd))
+                            .bg(palette.button)
+                            .text_color(palette.text)
                             .text_sm()
-                            .hover(|style| style.bg(rgb(0x4a4a4e)))
+                            .hover(|style| style.bg(palette.hover))
                             .child("⚙ 设置")
                             .on_click(cx.listener(|_this, _, _, cx| {
                                 cx.emit(HomeEvent::OpenSettings);
@@ -1177,19 +1233,32 @@ impl Render for HomeView {
                     .gap(px(6.0))
                     .child(
                         div()
+                            .id("home-search")
+                            .track_focus(&self.search_focus)
                             .w_full()
                             .p(px(8.0))
-                            .bg(rgb(0x252526))
+                            .bg(palette.surface)
                             .rounded(px(4.0))
                             .border_1()
-                            .border_color(rgb(0x3e3e42))
-                            .text_color(rgb(0x858585))
-                            .text_sm()
-                            .child(if self.state.search_query.is_empty() {
-                                "搜索连接...".to_string()
+                            .border_color(if search_focused {
+                                palette.accent
                             } else {
-                                self.state.search_query.clone()
-                            }),
+                                palette.border
+                            })
+                            .text_color(search_text_color)
+                            .text_sm()
+                            .cursor_text()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                window.focus(&this.search_focus, cx);
+                                cx.notify();
+                            }))
+                            .child(crate::ui::input_text(
+                                search_display,
+                                search_empty,
+                                search_focused,
+                                "home-search-caret",
+                                palette.text,
+                            )),
                     )
                     .child(
                         div()
@@ -1199,7 +1268,7 @@ impl Render for HomeView {
                             .gap(px(8.0))
                             .child(
                                 div()
-                                    .text_color(rgb(0x858585))
+                                    .text_color(palette.text_muted)
                                     .text_xs()
                                     .child(format!("{total} 个连接")),
                             )
@@ -1210,9 +1279,9 @@ impl Render for HomeView {
                                     .py(px(2.0))
                                     .rounded(px(3.0))
                                     .cursor_pointer()
-                                    .text_color(rgb(0x9cdcfe))
+                                    .text_color(palette.accent_text)
                                     .text_xs()
-                                    .hover(|style| style.bg(rgb(0x2d2d30)))
+                                    .hover(|style| style.bg(palette.panel))
                                     .child("＋ 新建分组")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.begin_new_group(window, cx);
@@ -1225,9 +1294,9 @@ impl Render for HomeView {
                                     .py(px(2.0))
                                     .rounded(px(3.0))
                                     .cursor_pointer()
-                                    .text_color(rgb(0x9cdcfe))
+                                    .text_color(palette.accent_text)
                                     .text_xs()
-                                    .hover(|style| style.bg(rgb(0x2d2d30)))
+                                    .hover(|style| style.bg(palette.panel))
                                     .child(match view_mode {
                                         HomeViewMode::Grid => "切换为列表视图",
                                         HomeViewMode::List => "切换为网格视图",
@@ -1242,7 +1311,7 @@ impl Render for HomeView {
                             )
                             .child(if let Some(message) = &self.status_message {
                                 div()
-                                    .text_color(rgb(0x9cdcfe))
+                                    .text_color(palette.accent_text)
                                     .text_xs()
                                     .child(message.clone())
                             } else {
@@ -1261,31 +1330,34 @@ impl Render for HomeView {
                     .child(content),
             )
             // Sync status bar (FR-F17)
-            .child(self.render_sync_status())
+            .child(self.render_sync_status(cx))
             // Context menu overlay (FR-A02)
             .child(self.render_context_menu(cx))
             // Move-to-group picker
             .child(self.render_group_picker(cx))
             // Group create/rename dialog
-            .child(self.render_group_dialog(cx))
+            .child(self.render_group_dialog(window, cx))
             // New/edit connection dialog
-            .child(self.render_connection_form(cx))
+            .child(self.render_connection_form(window, cx))
+            // Account select dropdown in the connection form
+            .child(self.render_account_dropdown(window, cx))
     }
 }
 
 impl HomeView {
     /// Render the sync status bar at the bottom (FR-F17).
-    fn render_sync_status(&self) -> impl gpui::IntoElement {
+    fn render_sync_status(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let palette = Palette::current(cx);
         let Some(status) = self.sync_status.as_ref() else {
             return div().into_any_element();
         };
 
         let (dot_color, text_color) = if status.is_error {
-            (rgb(0xf14c4c), rgb(0xf14c4c))
+            (palette.error, palette.error)
         } else if status.enabled {
-            (rgb(0x4ec9b0), rgb(0x4ec9b0))
+            (palette.success, palette.success)
         } else {
-            (rgb(0x858585), rgb(0x858585))
+            (palette.text_muted, palette.text_muted)
         };
 
         let label = if status.enabled {
@@ -1296,14 +1368,14 @@ impl HomeView {
 
         div()
             .h(px(24.0))
-            .bg(rgb(0x252526))
+            .bg(palette.surface)
             .flex()
             .flex_row()
             .items_center()
             .px(px(12.0))
             .gap(px(6.0))
             .border_t_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(dot_color))
             .child(div().text_color(text_color).text_xs().child(label))
             .into_any_element()
@@ -1311,6 +1383,7 @@ impl HomeView {
 
     /// Render the context menu overlay when visible (FR-A02).
     fn render_context_menu(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let palette = Palette::current(cx);
         let Some(menu) = self.context_menu.as_ref() else {
             return div().into_any_element();
         };
@@ -1339,10 +1412,10 @@ impl HomeView {
             .left(menu.position.x)
             .top(menu.position.y)
             .w(px(160.0))
-            .bg(rgb(0x2d2d30))
+            .bg(palette.panel)
             .rounded(px(6.0))
             .border_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .flex()
             .flex_col()
             .py(px(4.0))
@@ -1355,9 +1428,9 @@ impl HomeView {
                     .px(px(12.0))
                     .py(px(6.0))
                     .cursor_pointer()
-                    .text_color(rgb(0xcccccc))
+                    .text_color(palette.text_secondary)
                     .text_sm()
-                    .hover(|style| style.bg(rgb(0x007acc)))
+                    .hover(|style| style.bg(palette.accent))
                     .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.execute_context_action(action, window, cx);
@@ -1368,7 +1441,8 @@ impl HomeView {
 }
 
 impl HomeView {
-    fn render_empty_state() -> impl gpui::IntoElement {
+    fn render_empty_state(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let palette = Palette::current(cx);
         div()
             .w_full()
             .py(px(80.0))
@@ -1379,16 +1453,16 @@ impl HomeView {
             .gap(px(8.0))
             .child(
                 div()
-                    .text_color(rgb(0xcccccc))
+                    .text_color(palette.text_secondary)
                     .text_lg()
                     .child("还没有连接"),
             )
-            .child(div().text_color(rgb(0x858585)).text_sm().child(
+            .child(div().text_color(palette.text_muted).text_sm().child(
                 "点击右上角「＋ 新建连接」添加 SSH 连接，或「导入 SSH 配置」从 ~/.ssh/config 导入",
             ))
             .child(
                 div()
-                    .text_color(rgb(0x858585))
+                    .text_color(palette.text_muted)
                     .text_sm()
                     .child("也可以直接点击「⌨ 本地终端」打开本地 shell"),
             )
@@ -1428,11 +1502,13 @@ impl HomeView {
     }
 
     fn render_sections(
+        &self,
         sections: &[(Option<Group>, Vec<(ConnectionItem, usize)>)],
         view_mode: HomeViewMode,
         has_groups: bool,
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
+        let palette = Palette::current(cx);
         div()
             .flex()
             .flex_col()
@@ -1451,14 +1527,14 @@ impl HomeView {
                             .mb(px(8.0))
                             .child(
                                 div()
-                                    .text_color(rgb(0x9cdcfe))
+                                    .text_color(palette.accent_text)
                                     .text_base()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(format!("▾ {name}")),
                             )
                             .child(
                                 div()
-                                    .text_color(rgb(0x858585))
+                                    .text_color(palette.text_muted)
                                     .text_xs()
                                     .child(format!("{count} 个连接")),
                             )
@@ -1470,9 +1546,9 @@ impl HomeView {
                                     .py(px(2.0))
                                     .rounded(px(3.0))
                                     .cursor_pointer()
-                                    .text_color(rgb(0x9cdcfe))
+                                    .text_color(palette.accent_text)
                                     .text_xs()
-                                    .hover(|style| style.bg(rgb(0x2d2d30)))
+                                    .hover(|style| style.bg(palette.panel))
                                     .child("重命名")
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.begin_rename_group(group_id, window, cx);
@@ -1485,9 +1561,9 @@ impl HomeView {
                                     .py(px(2.0))
                                     .rounded(px(3.0))
                                     .cursor_pointer()
-                                    .text_color(rgb(0xf14c4c))
+                                    .text_color(palette.error)
                                     .text_xs()
-                                    .hover(|style| style.bg(rgb(0x3a2020)))
+                                    .hover(|style| style.bg(palette.danger_bg))
                                     .child("删除")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.delete_group(group_id, cx);
@@ -1505,14 +1581,14 @@ impl HomeView {
                                 .mb(px(8.0))
                                 .child(
                                     div()
-                                        .text_color(rgb(0xaaaaaa))
+                                        .text_color(palette.text_muted)
                                         .text_base()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .child("未分组"),
                                 )
                                 .child(
                                     div()
-                                        .text_color(rgb(0x858585))
+                                        .text_color(palette.text_muted)
                                         .text_xs()
                                         .child(format!("{} 个连接", items.len())),
                                 )
@@ -1525,14 +1601,14 @@ impl HomeView {
 
                 let body: AnyElement = if items.is_empty() {
                     div()
-                        .text_color(rgb(0x6f6f6f))
+                        .text_color(palette.text_dim)
                         .text_xs()
                         .child("（空分组，可通过右键「移动到分组」或编辑连接加入）")
                         .into_any_element()
                 } else {
                     match view_mode {
-                        HomeViewMode::Grid => Self::render_grid(items, cx).into_any_element(),
-                        HomeViewMode::List => Self::render_list(items, cx).into_any_element(),
+                        HomeViewMode::Grid => self.render_grid(items, cx).into_any_element(),
+                        HomeViewMode::List => self.render_list(items, cx).into_any_element(),
                     }
                 };
 
@@ -1541,44 +1617,48 @@ impl HomeView {
     }
 
     fn render_grid(
+        &self,
         connections: &[(ConnectionItem, usize)],
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
         div().flex().flex_row().flex_wrap().gap(px(12.0)).children(
             connections
                 .iter()
-                .map(|(conn, index)| Self::render_card(conn, *index, cx)),
+                .map(|(conn, index)| self.render_card(conn, *index, cx)),
         )
     }
 
     fn render_list(
+        &self,
         connections: &[(ConnectionItem, usize)],
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
         div().flex().flex_col().gap(px(4.0)).children(
             connections
                 .iter()
-                .map(|(conn, index)| Self::render_row(conn, *index, cx)),
+                .map(|(conn, index)| self.render_row(conn, *index, cx)),
         )
     }
 
     fn render_card(
+        &self,
         conn: &ConnectionItem,
         index: usize,
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
+        let palette = Palette::current(cx);
         let profile = conn.profile.clone();
         let profile_id = conn.profile.id;
         div()
             .id(SharedString::new(format!("conn-card-{}", conn.profile.id)))
             .w(px(220.0))
             .p(px(12.0))
-            .bg(rgb(0x252526))
+            .bg(palette.surface)
             .rounded(px(6.0))
             .border_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x2d2d30)).border_color(rgb(0x007acc)))
+            .hover(|style| style.bg(palette.panel).border_color(palette.accent))
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -1599,13 +1679,13 @@ impl HomeView {
                     .gap(px(6.0))
                     .child(
                         div()
-                            .text_color(rgb(0x007acc))
+                            .text_color(palette.accent)
                             .text_lg()
                             .child(conn.type_icon()),
                     )
                     .child(
                         div()
-                            .text_color(rgb(0xdddddd))
+                            .text_color(palette.text)
                             .text_base()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(conn.profile.name.clone()),
@@ -1622,9 +1702,9 @@ impl HomeView {
                                     .py(px(2.0))
                                     .rounded(px(3.0))
                                     .cursor_pointer()
-                                    .text_color(rgb(0x9cdcfe))
+                                    .text_color(palette.accent_text)
                                     .text_xs()
-                                    .hover(|style| style.bg(rgb(0x3e3e42)))
+                                    .hover(|style| style.bg(palette.border))
                                     .child("SFTP")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
@@ -1640,9 +1720,9 @@ impl HomeView {
                             .py(px(2.0))
                             .rounded(px(3.0))
                             .cursor_pointer()
-                            .text_color(rgb(0x9cdcfe))
+                            .text_color(palette.accent_text)
                             .text_xs()
-                            .hover(|style| style.bg(rgb(0x3e3e42)))
+                            .hover(|style| style.bg(palette.border))
                             .child("✎ 编辑")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -1652,27 +1732,29 @@ impl HomeView {
             )
             .child(
                 div()
-                    .text_color(rgb(0x969696))
+                    .text_color(palette.text_muted)
                     .text_sm()
                     .child(conn.summary()),
             )
     }
 
     fn render_row(
+        &self,
         conn: &ConnectionItem,
         index: usize,
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
+        let palette = Palette::current(cx);
         let profile = conn.profile.clone();
         let profile_id = conn.profile.id;
         div()
             .id(SharedString::new(format!("conn-row-{}", conn.profile.id)))
             .w_full()
             .p(px(8.0))
-            .bg(rgb(0x252526))
+            .bg(palette.surface)
             .rounded(px(4.0))
             .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x2d2d30)))
+            .hover(|style| style.bg(palette.panel))
             .flex()
             .flex_row()
             .items_center()
@@ -1686,16 +1768,16 @@ impl HomeView {
                     this.open_context_menu(index, event.position, cx);
                 }),
             )
-            .child(div().text_color(rgb(0x007acc)).child(conn.type_icon()))
+            .child(div().text_color(palette.accent).child(conn.type_icon()))
             .child(
                 div()
-                    .text_color(rgb(0xdddddd))
+                    .text_color(palette.text)
                     .text_base()
                     .child(conn.profile.name.clone()),
             )
             .child(
                 div()
-                    .text_color(rgb(0x969696))
+                    .text_color(palette.text_muted)
                     .text_sm()
                     .child(conn.summary()),
             )
@@ -1711,9 +1793,9 @@ impl HomeView {
                             .py(px(2.0))
                             .rounded(px(3.0))
                             .cursor_pointer()
-                            .text_color(rgb(0x9cdcfe))
+                            .text_color(palette.accent_text)
                             .text_xs()
-                            .hover(|style| style.bg(rgb(0x3e3e42)))
+                            .hover(|style| style.bg(palette.border))
                             .child("SFTP")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -1729,9 +1811,9 @@ impl HomeView {
                     .py(px(2.0))
                     .rounded(px(3.0))
                     .cursor_pointer()
-                    .text_color(rgb(0x9cdcfe))
+                    .text_color(palette.accent_text)
                     .text_xs()
-                    .hover(|style| style.bg(rgb(0x3e3e42)))
+                    .hover(|style| style.bg(palette.border))
                     .child("✎ 编辑")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -1740,7 +1822,55 @@ impl HomeView {
             )
     }
 
-    fn render_connection_form(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_account_dropdown(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self
+            .account_dropdown
+            .is_some_and(|_| !self.focus_handle.is_focused(window))
+        {
+            self.account_dropdown = None;
+        }
+        let Some(state) = self.account_dropdown else {
+            return div().into_any_element();
+        };
+        if state.id != "connection-account-select" {
+            return div().into_any_element();
+        }
+        let current_id = self.connection_form.account_id;
+        let mut options = vec![("不使用账号".to_string(), current_id.is_none())];
+        for account in &self.state.accounts {
+            options.push((
+                format!("{} (@{})", account.name, account.username),
+                current_id == Some(account.id),
+            ));
+        }
+        crate::ui::render_dropdown(
+            cx,
+            state,
+            260.0,
+            options,
+            |this, index, _window, cx| {
+                this.connection_form.account_id = if index == 0 {
+                    None
+                } else {
+                    this.state.accounts.get(index - 1).map(|account| account.id)
+                };
+                this.connection_form.error = None;
+                this.account_dropdown = None;
+                cx.notify();
+            },
+            |this, _window, cx| {
+                this.account_dropdown = None;
+                cx.notify();
+            },
+        )
+    }
+
+    fn render_connection_form(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
         if !self.show_connection_form {
             return div().into_any_element();
         }
@@ -1760,28 +1890,29 @@ impl HomeView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x000000aa))
+            .bg(palette.backdrop)
             .child(
                 div()
                     .w(px(440.0))
                     .p(px(18.0))
-                    .bg(rgb(0x252526))
+                    .bg(palette.surface)
                     .rounded(px(8.0))
                     .border_1()
-                    .border_color(rgb(0x4a4a4e))
+                    .border_color(palette.border_strong)
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
                     .child(
                         div()
-                            .text_color(rgb(0xffffff))
+                            .text_color(palette.text_strong)
                             .text_lg()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(title),
                     )
                     .children((0..CONNECTION_FORM_FIELDS).map(|idx| {
+                        let is_account_field = idx == CONNECTION_ACCOUNT_FIELD;
                         let is_focused = form.focused == idx;
-                        let raw: String = if idx == CONNECTION_ACCOUNT_FIELD {
+                        let raw: String = if is_account_field {
                             form.account_id
                                 .and_then(|id| {
                                     self.state.accounts.iter().find(|account| account.id == id)
@@ -1791,17 +1922,40 @@ impl HomeView {
                         } else {
                             form.field_value(idx).to_string()
                         };
-                        let display = if idx == 5 && !raw.is_empty() {
+                        let is_empty = raw.is_empty();
+                        let display = if is_account_field && is_empty {
+                            "不使用账号".to_string()
+                        } else if idx == 5 && !is_empty {
                             "•".repeat(raw.chars().count())
-                        } else if raw.is_empty() {
+                        } else if is_empty {
                             ConnectionForm::field_placeholder(idx).to_string()
                         } else {
                             raw.clone()
                         };
-                        let text_color = if raw.is_empty() {
-                            rgb(0x6f6f6f)
+                        let text_color = if is_empty {
+                            palette.text_dim
                         } else {
-                            rgb(0xeeeeee)
+                            palette.text_strong
+                        };
+                        let show_caret =
+                            is_focused && !is_account_field && self.focus_handle.is_focused(window);
+                        let input_content = if is_account_field {
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .w_full()
+                                .child(display)
+                                .child(div().text_color(palette.text_muted).child("▾"))
+                        } else {
+                            crate::ui::input_text(
+                                display,
+                                is_empty,
+                                show_caret,
+                                ("connection-form-caret", idx),
+                                palette.text_strong,
+                            )
                         };
                         div()
                             .id(SharedString::new(format!("form-field-{idx}")))
@@ -1809,19 +1963,33 @@ impl HomeView {
                             .flex_col()
                             .gap(px(4.0))
                             .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                                 this.connection_form.focused = idx;
                                 window.focus(&this.focus_handle, cx);
-                                if idx == CONNECTION_ACCOUNT_FIELD {
-                                    this.cycle_connection_account(1, cx);
+                                if is_account_field {
+                                    let already_open = this
+                                        .account_dropdown
+                                        .as_ref()
+                                        .is_some_and(|dropdown| {
+                                            dropdown.id == "connection-account-select"
+                                        });
+                                    this.account_dropdown = if already_open {
+                                        None
+                                    } else {
+                                        Some(crate::ui::DropdownState {
+                                            id: "connection-account-select",
+                                            position: event.position(),
+                                        })
+                                    };
                                 } else {
-                                    cx.notify();
+                                    this.account_dropdown = None;
                                 }
+                                cx.notify();
                             }))
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(0x9a9a9a))
+                                    .text_color(palette.text_muted)
                                     .child(ConnectionForm::field_label(idx)),
                             )
                             .child(
@@ -1829,22 +1997,22 @@ impl HomeView {
                                     .px(px(8.0))
                                     .py(px(6.0))
                                     .rounded(px(4.0))
-                                    .bg(rgb(0x1e1e1e))
+                                    .bg(palette.background)
                                     .border_1()
                                     .border_color(if is_focused {
-                                        rgb(0x007acc)
+                                        palette.accent
                                     } else {
-                                        rgb(0x3e3e42)
+                                        palette.border
                                     })
                                     .text_sm()
                                     .text_color(text_color)
-                                    .child(display),
+                                    .child(input_content),
                             )
                     }))
                     .child(if let Some(error) = &form.error {
                         div()
                             .text_xs()
-                            .text_color(rgb(0xf14c4c))
+                            .text_color(palette.error)
                             .child(error.clone())
                     } else {
                         div()
@@ -1852,7 +2020,7 @@ impl HomeView {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(0x858585))
+                            .text_color(palette.text_muted)
                             .child("Tab/↑↓ 切换字段 · Enter 保存 · Esc 取消"),
                     )
                     .child(
@@ -1868,10 +2036,10 @@ impl HomeView {
                                     .py(px(6.0))
                                     .rounded(px(4.0))
                                     .cursor_pointer()
-                                    .bg(rgb(0x3a3a3d))
+                                    .bg(palette.button)
                                     .text_sm()
-                                    .text_color(rgb(0xcccccc))
-                                    .hover(|style| style.bg(rgb(0x4a4a4e)))
+                                    .text_color(palette.text_secondary)
+                                    .hover(|style| style.bg(palette.hover))
                                     .child("取消")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.close_connection_form(cx);
@@ -1884,10 +2052,10 @@ impl HomeView {
                                     .py(px(6.0))
                                     .rounded(px(4.0))
                                     .cursor_pointer()
-                                    .bg(rgb(0x007acc))
+                                    .bg(palette.accent)
                                     .text_sm()
-                                    .text_color(rgb(0xffffff))
-                                    .hover(|style| style.bg(rgb(0x1a8ad4)))
+                                    .text_color(palette.on_accent)
+                                    .hover(|style| style.bg(palette.accent_hover))
                                     .child(if is_editing {
                                         "保存修改"
                                     } else {
@@ -1903,6 +2071,7 @@ impl HomeView {
     }
 
     fn render_group_picker(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
         let Some(picker) = self.group_picker.as_ref() else {
             return div().into_any_element();
         };
@@ -1922,10 +2091,10 @@ impl HomeView {
                     .py(px(6.0))
                     .rounded(px(4.0))
                     .cursor_pointer()
-                    .bg(rgb(0x1e1e1e))
-                    .text_color(rgb(0xcccccc))
+                    .bg(palette.background)
+                    .text_color(palette.text_secondary)
                     .text_sm()
-                    .hover(|style| style.bg(rgb(0x3e3e42)))
+                    .hover(|style| style.bg(palette.border))
                     .child(name)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.assign_profile_to_group(profile_id, Some(group_id), cx);
@@ -1942,21 +2111,21 @@ impl HomeView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x000000aa))
+            .bg(palette.backdrop)
             .child(
                 div()
                     .w(px(320.0))
                     .p(px(16.0))
-                    .bg(rgb(0x252526))
+                    .bg(palette.surface)
                     .rounded(px(8.0))
                     .border_1()
-                    .border_color(rgb(0x4a4a4e))
+                    .border_color(palette.border_strong)
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
                     .child(
                         div()
-                            .text_color(rgb(0xffffff))
+                            .text_color(palette.text_strong)
                             .text_lg()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("移动到分组"),
@@ -1968,10 +2137,10 @@ impl HomeView {
                             .py(px(6.0))
                             .rounded(px(4.0))
                             .cursor_pointer()
-                            .bg(rgb(0x1e1e1e))
-                            .text_color(rgb(0xcccccc))
+                            .bg(palette.background)
+                            .text_color(palette.text_secondary)
                             .text_sm()
-                            .hover(|style| style.bg(rgb(0x3e3e42)))
+                            .hover(|style| style.bg(palette.border))
                             .child("未分组")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.assign_profile_to_group(profile_id, None, cx);
@@ -1985,9 +2154,9 @@ impl HomeView {
                             .py(px(6.0))
                             .rounded(px(4.0))
                             .cursor_pointer()
-                            .text_color(rgb(0x9cdcfe))
+                            .text_color(palette.accent_text)
                             .text_sm()
-                            .hover(|style| style.bg(rgb(0x3e3e42)))
+                            .hover(|style| style.bg(palette.border))
                             .child("＋ 新建分组并移入")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_new_group_for_profile(profile_id, window, cx);
@@ -2001,10 +2170,10 @@ impl HomeView {
                                 .py(px(6.0))
                                 .rounded(px(4.0))
                                 .cursor_pointer()
-                                .bg(rgb(0x3a3a3d))
+                                .bg(palette.button)
                                 .text_sm()
-                                .text_color(rgb(0xcccccc))
-                                .hover(|style| style.bg(rgb(0x4a4a4e)))
+                                .text_color(palette.text_secondary)
+                                .hover(|style| style.bg(palette.hover))
                                 .child("取消")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.group_picker = None;
@@ -2016,7 +2185,8 @@ impl HomeView {
             .into_any_element()
     }
 
-    fn render_group_dialog(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_group_dialog(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
         let Some(dialog) = self.group_dialog.as_ref() else {
             return div().into_any_element();
         };
@@ -2026,16 +2196,18 @@ impl HomeView {
         } else {
             "新建分组"
         };
-        let display = if dialog.name.is_empty() {
+        let is_empty = dialog.name.is_empty();
+        let display = if is_empty {
             "输入分组名称".to_string()
         } else {
             dialog.name.clone()
         };
-        let text_color = if dialog.name.is_empty() {
-            rgb(0x6f6f6f)
+        let text_color = if is_empty {
+            palette.text_dim
         } else {
-            rgb(0xeeeeee)
+            palette.text_strong
         };
+        let show_caret = self.focus_handle.is_focused(window);
 
         div()
             .absolute()
@@ -2045,21 +2217,21 @@ impl HomeView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x000000aa))
+            .bg(palette.backdrop)
             .child(
                 div()
                     .w(px(340.0))
                     .p(px(16.0))
-                    .bg(rgb(0x252526))
+                    .bg(palette.surface)
                     .rounded(px(8.0))
                     .border_1()
-                    .border_color(rgb(0x4a4a4e))
+                    .border_color(palette.border_strong)
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
                     .child(
                         div()
-                            .text_color(rgb(0xffffff))
+                            .text_color(palette.text_strong)
                             .text_lg()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(title),
@@ -2070,12 +2242,18 @@ impl HomeView {
                             .px(px(8.0))
                             .py(px(6.0))
                             .rounded(px(4.0))
-                            .bg(rgb(0x1e1e1e))
+                            .bg(palette.background)
                             .border_1()
-                            .border_color(rgb(0x007acc))
+                            .border_color(palette.accent)
                             .text_sm()
                             .text_color(text_color)
-                            .child(display)
+                            .child(crate::ui::input_text(
+                                display,
+                                is_empty,
+                                show_caret,
+                                "group-dialog-caret",
+                                palette.text_strong,
+                            ))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 window.focus(&this.focus_handle, cx);
                                 cx.notify();
@@ -2084,7 +2262,7 @@ impl HomeView {
                     .child(if let Some(error) = &dialog.error {
                         div()
                             .text_xs()
-                            .text_color(rgb(0xf14c4c))
+                            .text_color(palette.error)
                             .child(error.clone())
                     } else {
                         div()
@@ -2092,7 +2270,7 @@ impl HomeView {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(0x858585))
+                            .text_color(palette.text_muted)
                             .child("Enter 保存 · Esc 取消"),
                     )
                     .child(
@@ -2108,10 +2286,10 @@ impl HomeView {
                                     .py(px(6.0))
                                     .rounded(px(4.0))
                                     .cursor_pointer()
-                                    .bg(rgb(0x3a3a3d))
+                                    .bg(palette.button)
                                     .text_sm()
-                                    .text_color(rgb(0xcccccc))
-                                    .hover(|style| style.bg(rgb(0x4a4a4e)))
+                                    .text_color(palette.text_secondary)
+                                    .hover(|style| style.bg(palette.hover))
                                     .child("取消")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.group_dialog = None;
@@ -2125,10 +2303,10 @@ impl HomeView {
                                     .py(px(6.0))
                                     .rounded(px(4.0))
                                     .cursor_pointer()
-                                    .bg(rgb(0x007acc))
+                                    .bg(palette.accent)
                                     .text_sm()
-                                    .text_color(rgb(0xffffff))
-                                    .hover(|style| style.bg(rgb(0x1a8ad4)))
+                                    .text_color(palette.on_accent)
+                                    .hover(|style| style.bg(palette.accent_hover))
                                     .child("保存")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.submit_group_dialog(cx);

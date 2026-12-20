@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use gpui::{
-    prelude::*, div, px, rgb, rgba, AnyElement, App, ClickEvent, Context, FocusHandle, Focusable,
+    prelude::*, div, px, AnyElement, App, ClickEvent, Context, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Window,
 };
@@ -11,6 +11,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::session;
 use crate::sftp_session::{SftpCommand, SftpRefresh, SftpResponse};
+use crate::theme::Palette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActivePane {
@@ -508,6 +509,7 @@ impl SftpView {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
+        let palette = Palette::current(cx);
         div()
             .id(id)
             .px(px(8.0))
@@ -515,19 +517,19 @@ impl SftpView {
             .rounded(px(4.0))
             .text_xs()
             .bg(if enabled {
-                rgb(0x3a3a3d)
+                palette.button
             } else {
-                rgb(0x2a2a2c)
+                palette.surface_alt
             })
             .text_color(if enabled {
-                rgb(0xdddddd)
+                palette.text
             } else {
-                rgb(0x6f6f6f)
+                palette.text_dim
             })
             .when(enabled, |style| {
                 style
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(0x4a4a4e)))
+                    .hover(|style| style.bg(palette.hover))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         on_click(this, window, cx);
                     }))
@@ -537,6 +539,7 @@ impl SftpView {
     }
 
     fn render_local_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
         let active = self.active_pane == ActivePane::Local;
         let can_go_up = self.local_path.parent().is_some();
         let selected_name = self.local_selected.as_deref();
@@ -545,14 +548,14 @@ impl SftpView {
             .id("sftp-local-header")
             .h(px(36.0))
             .flex_none()
-            .bg(rgb(0x2d2d30))
+            .bg(palette.panel)
             .flex()
             .flex_row()
             .items_center()
             .gap(px(6.0))
             .px(px(8.0))
             .border_b_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.active_pane = ActivePane::Local;
                 window.focus(&this.focus_handle, cx);
@@ -560,7 +563,7 @@ impl SftpView {
             }))
             .child(
                 div()
-                    .text_color(rgb(0x4ec9b0))
+                    .text_color(palette.success)
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("💻 本地计算机"),
@@ -601,13 +604,13 @@ impl SftpView {
             .flex_none()
             .px(px(10.0))
             .py(px(5.0))
-            .bg(rgb(0x252526))
+            .bg(palette.surface)
             .border_b_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .flex()
             .items_center()
             .text_xs()
-            .text_color(rgb(0xdddddd))
+            .text_color(palette.text)
             .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| {
                 this.active_pane = ActivePane::Local;
@@ -630,11 +633,11 @@ impl SftpView {
             .gap(px(6.0))
             .px(px(10.0))
             .py(px(4.0))
-            .bg(rgb(0x2a2a2c))
+            .bg(palette.surface_alt)
             .border_b_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .text_xs()
-            .text_color(rgb(0x969696))
+            .text_color(palette.text_muted)
             .child(div().w(px(18.0)))
             .child(div().flex_1().child("名称"))
             .child(div().w(px(72.0)).text_right().child("大小"))
@@ -646,7 +649,7 @@ impl SftpView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(rgb(0x858585))
+                .text_color(palette.text_muted)
                 .text_sm()
                 .child("正在加载本地目录...")
                 .into_any_element()
@@ -656,7 +659,7 @@ impl SftpView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(rgb(0x858585))
+                .text_color(palette.text_muted)
                 .text_sm()
                 .child("（空目录）")
                 .into_any_element()
@@ -673,9 +676,9 @@ impl SftpView {
                     let permissions = format_permissions(entry.permissions);
                     let click_name = name.clone();
                     let row_bg = if selected {
-                        if active { rgb(0x094771) } else { rgb(0x2d2d30) }
+                        if active { palette.selection } else { palette.panel }
                     } else {
-                        rgb(0x1e1e1e)
+                        palette.background
                     };
                     div()
                         .id(SharedString::new(format!("sftp-local-entry-{name}")))
@@ -686,7 +689,7 @@ impl SftpView {
                         .px(px(10.0))
                         .py(px(4.0))
                         .bg(row_bg)
-                        .hover(|style| style.bg(rgb(0x2d2d30)))
+                        .hover(|style| style.bg(palette.panel))
                         .cursor_pointer()
                         .text_sm()
                         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -712,9 +715,9 @@ impl SftpView {
                                 .min_w(px(0.0))
                                 .truncate()
                                 .text_color(if is_dir {
-                                    rgb(0x9cdcfe)
+                                    palette.accent_text
                                 } else {
-                                    rgb(0xdddddd)
+                                    palette.text
                                 })
                                 .child(name),
                         )
@@ -723,14 +726,14 @@ impl SftpView {
                                 .w(px(72.0))
                                 .text_right()
                                 .text_xs()
-                                .text_color(rgb(0x969696))
+                                .text_color(palette.text_muted)
                                 .child(size),
                         )
                         .child(
                             div()
                                 .w(px(72.0))
                                 .text_xs()
-                                .text_color(rgb(0x969696))
+                                .text_color(palette.text_muted)
                                 .child(permissions),
                         )
                         .into_any_element()
@@ -752,12 +755,12 @@ impl SftpView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x1e1e1e))
+            .bg(palette.background)
             .border_1()
             .border_color(if active {
-                rgb(0x007acc)
+                palette.accent
             } else {
-                rgb(0x2d2d30)
+                palette.panel
             })
             .child(header)
             .child(path_bar)
@@ -767,6 +770,7 @@ impl SftpView {
     }
 
     fn render_remote_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
         let active = self.active_pane == ActivePane::Remote;
         let can_home = self.remote_connected && !self.remote_home.is_empty();
         let can_go_up = self.remote_connected && self.remote_path != "/";
@@ -777,14 +781,14 @@ impl SftpView {
             .id("sftp-remote-header")
             .h(px(36.0))
             .flex_none()
-            .bg(rgb(0x2d2d30))
+            .bg(palette.panel)
             .flex()
             .flex_row()
             .items_center()
             .gap(px(6.0))
             .px(px(8.0))
             .border_b_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.active_pane = ActivePane::Remote;
                 window.focus(&this.focus_handle, cx);
@@ -792,7 +796,7 @@ impl SftpView {
             }))
             .child(
                 div()
-                    .text_color(rgb(0x007acc))
+                    .text_color(palette.accent)
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(format!("🌐 SSH · {}", self.title)),
@@ -870,13 +874,13 @@ impl SftpView {
             .flex_none()
             .px(px(10.0))
             .py(px(5.0))
-            .bg(rgb(0x252526))
+            .bg(palette.surface)
             .border_b_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .flex()
             .items_center()
             .text_xs()
-            .text_color(rgb(0xdddddd))
+            .text_color(palette.text)
             .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| {
                 this.active_pane = ActivePane::Remote;
@@ -903,11 +907,11 @@ impl SftpView {
             .gap(px(6.0))
             .px(px(10.0))
             .py(px(4.0))
-            .bg(rgb(0x2a2a2c))
+            .bg(palette.surface_alt)
             .border_b_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .text_xs()
-            .text_color(rgb(0x969696))
+            .text_color(palette.text_muted)
             .child(div().w(px(18.0)))
             .child(div().flex_1().child("名称"))
             .child(div().w(px(72.0)).text_right().child("大小"))
@@ -919,7 +923,7 @@ impl SftpView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(rgb(0x858585))
+                .text_color(palette.text_muted)
                 .text_sm()
                 .child(if self.remote_loading {
                     "正在连接并打开 SFTP ...".to_string()
@@ -933,7 +937,7 @@ impl SftpView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(rgb(0x858585))
+                .text_color(palette.text_muted)
                 .text_sm()
                 .child("正在加载目录...")
                 .into_any_element()
@@ -943,7 +947,7 @@ impl SftpView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(rgb(0x858585))
+                .text_color(palette.text_muted)
                 .text_sm()
                 .child("（空目录）")
                 .into_any_element()
@@ -960,9 +964,9 @@ impl SftpView {
                     let permissions = format_permissions(entry.permissions);
                     let click_name = name.clone();
                     let row_bg = if selected {
-                        if active { rgb(0x094771) } else { rgb(0x2d2d30) }
+                        if active { palette.selection } else { palette.panel }
                     } else {
-                        rgb(0x1e1e1e)
+                        palette.background
                     };
                     div()
                         .id(SharedString::new(format!("sftp-remote-entry-{name}")))
@@ -973,7 +977,7 @@ impl SftpView {
                         .px(px(10.0))
                         .py(px(4.0))
                         .bg(row_bg)
-                        .hover(|style| style.bg(rgb(0x2d2d30)))
+                        .hover(|style| style.bg(palette.panel))
                         .cursor_pointer()
                         .text_sm()
                         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -999,9 +1003,9 @@ impl SftpView {
                                 .min_w(px(0.0))
                                 .truncate()
                                 .text_color(if is_dir {
-                                    rgb(0x9cdcfe)
+                                    palette.accent_text
                                 } else {
-                                    rgb(0xdddddd)
+                                    palette.text
                                 })
                                 .child(name),
                         )
@@ -1010,14 +1014,14 @@ impl SftpView {
                                 .w(px(72.0))
                                 .text_right()
                                 .text_xs()
-                                .text_color(rgb(0x969696))
+                                .text_color(palette.text_muted)
                                 .child(size),
                         )
                         .child(
                             div()
                                 .w(px(72.0))
                                 .text_xs()
-                                .text_color(rgb(0x969696))
+                                .text_color(palette.text_muted)
                                 .child(permissions),
                         )
                         .into_any_element()
@@ -1039,12 +1043,12 @@ impl SftpView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x1e1e1e))
+            .bg(palette.background)
             .border_1()
             .border_color(if active {
-                rgb(0x007acc)
+                palette.accent
             } else {
-                rgb(0x2d2d30)
+                palette.panel
             })
             .child(header)
             .child(path_bar)
@@ -1053,27 +1057,30 @@ impl SftpView {
             .into_any_element()
     }
 
-    fn render_dialog(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_dialog(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let palette = Palette::current(cx);
         let Some(dialog) = self.dialog.as_ref() else {
             return div().into_any_element();
         };
         let kind = dialog.kind;
-        let display = if dialog.input.is_empty() {
+        let is_empty = dialog.input.is_empty();
+        let display = if is_empty {
             kind.placeholder().to_string()
         } else {
             dialog.input.clone()
         };
-        let text_color = if dialog.input.is_empty() {
-            rgb(0x6f6f6f)
+        let text_color = if is_empty {
+            palette.text_dim
         } else {
-            rgb(0xeeeeee)
+            palette.text_strong
         };
         let selected_name = self.remote_selected.clone().unwrap_or_default();
+        let show_caret = kind != SftpDialogKind::Delete && self.focus_handle.is_focused(window);
 
         let body: AnyElement = if kind == SftpDialogKind::Delete {
             div()
                 .text_sm()
-                .text_color(rgb(0xdddddd))
+                .text_color(palette.text)
                 .child(format!("确定要永久删除「{selected_name}」吗？此操作不可撤销。"))
                 .into_any_element()
         } else {
@@ -1082,12 +1089,22 @@ impl SftpView {
                 .px(px(8.0))
                 .py(px(6.0))
                 .rounded(px(4.0))
-                .bg(rgb(0x1e1e1e))
+                .bg(palette.background)
                 .border_1()
-                .border_color(rgb(0x007acc))
+                .border_color(if show_caret {
+                    palette.accent
+                } else {
+                    palette.border
+                })
                 .text_sm()
                 .text_color(text_color)
-                .child(display)
+                .child(crate::ui::input_text(
+                    display,
+                    is_empty,
+                    show_caret,
+                    "sftp-dialog-caret",
+                    palette.text_strong,
+                ))
                 .on_click(cx.listener(|this, _, window, cx| {
                     window.focus(&this.focus_handle, cx);
                     cx.notify();
@@ -1103,21 +1120,21 @@ impl SftpView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgba(0x000000aa))
+            .bg(palette.backdrop)
             .child(
                 div()
                     .w(px(460.0))
                     .p(px(16.0))
-                    .bg(rgb(0x252526))
+                    .bg(palette.surface)
                     .rounded(px(8.0))
                     .border_1()
-                    .border_color(rgb(0x4a4a4e))
+                    .border_color(palette.border_strong)
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
                     .child(
                         div()
-                            .text_color(rgb(0xffffff))
+                            .text_color(palette.text_strong)
                             .text_lg()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(kind.title()),
@@ -1126,7 +1143,7 @@ impl SftpView {
                     .child(if let Some(error) = &dialog.error {
                         div()
                             .text_xs()
-                            .text_color(rgb(0xf14c4c))
+                            .text_color(palette.error)
                             .child(error.clone())
                     } else {
                         div()
@@ -1134,7 +1151,7 @@ impl SftpView {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(0x858585))
+                            .text_color(palette.text_muted)
                             .child("Enter 确认 · Esc 取消"),
                     )
                     .child(
@@ -1150,10 +1167,10 @@ impl SftpView {
                                     .py(px(6.0))
                                     .rounded(px(4.0))
                                     .cursor_pointer()
-                                    .bg(rgb(0x3a3a3d))
+                                    .bg(palette.button)
                                     .text_sm()
-                                    .text_color(rgb(0xcccccc))
-                                    .hover(|style| style.bg(rgb(0x4a4a4e)))
+                                    .text_color(palette.text_secondary)
+                                    .hover(|style| style.bg(palette.hover))
                                     .child("取消")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.dialog = None;
@@ -1168,13 +1185,13 @@ impl SftpView {
                                     .rounded(px(4.0))
                                     .cursor_pointer()
                                     .bg(if kind == SftpDialogKind::Delete {
-                                        rgb(0xc42b1c)
+                                        palette.danger
                                     } else {
-                                        rgb(0x007acc)
+                                        palette.accent
                                     })
                                     .text_sm()
-                                    .text_color(rgb(0xffffff))
-                                    .hover(|style| style.bg(rgb(0x1a8ad4)))
+                                    .text_color(palette.on_accent)
+                                    .hover(|style| style.bg(palette.accent_hover))
                                     .child(kind.confirm_label())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.submit_dialog(cx);
@@ -1193,7 +1210,8 @@ impl Focusable for SftpView {
 }
 
 impl Render for SftpView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::current(cx);
         let can_upload = self.remote_connected && self.local_selected_entry().is_some();
         let can_download = self.remote_connected && self.remote_selected_entry().is_some();
 
@@ -1201,30 +1219,30 @@ impl Render for SftpView {
             .id("sftp-header")
             .h(px(44.0))
             .flex_none()
-            .bg(rgb(0x2d2d30))
+            .bg(palette.panel)
             .flex()
             .flex_row()
             .items_center()
             .gap(px(8.0))
             .px(px(12.0))
             .border_b_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .child(
                 div()
-                    .text_color(rgb(0x007acc))
+                    .text_color(palette.accent)
                     .text_base()
                     .font_weight(gpui::FontWeight::BOLD)
                     .child("📁 SFTP"),
             )
             .child(
                 div()
-                    .text_color(rgb(0xdddddd))
+                    .text_color(palette.text)
                     .text_sm()
                     .child(self.title.clone()),
             )
             .child(
                 div()
-                    .text_color(rgb(0x858585))
+                    .text_color(palette.text_muted)
                     .text_xs()
                     .child(self.host_label.clone()),
             )
@@ -1258,7 +1276,7 @@ impl Render for SftpView {
                     .h_full()
                     .child(local_pane),
             )
-            .child(div().w(px(1.0)).h_full().bg(rgb(0x3e3e42)))
+            .child(div().w(px(1.0)).h_full().bg(palette.border))
             .child(
                 div()
                     .flex_1()
@@ -1270,9 +1288,9 @@ impl Render for SftpView {
         let status_bar = div()
             .h(px(26.0))
             .flex_none()
-            .bg(rgb(0x252526))
+            .bg(palette.surface)
             .border_t_1()
-            .border_color(rgb(0x3e3e42))
+            .border_color(palette.border)
             .flex()
             .flex_row()
             .items_center()
@@ -1282,18 +1300,18 @@ impl Render for SftpView {
             .child(if let Some((message, is_error)) = &self.status {
                 div()
                     .text_color(if *is_error {
-                        rgb(0xf14c4c)
+                        palette.error
                     } else {
-                        rgb(0x9cdcfe)
+                        palette.accent_text
                     })
                     .child(message.clone())
             } else {
-                div().text_color(rgb(0x858585)).child("就绪")
+                div().text_color(palette.text_muted).child("就绪")
             })
             .child(div().flex_1())
             .child(
                 div()
-                    .text_color(rgb(0x6f6f6f))
+                    .text_color(palette.text_dim)
                     .child("双击文件夹进入 · Tab 切换左右面板 · Backspace 返回上级"),
             );
 
@@ -1302,13 +1320,13 @@ impl Render for SftpView {
             .relative()
             .flex()
             .flex_col()
-            .bg(rgb(0x1e1e1e))
+            .bg(palette.background)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
             .child(header)
             .child(body)
             .child(status_bar)
-            .child(self.render_dialog(cx))
+            .child(self.render_dialog(window, cx))
     }
 }
 

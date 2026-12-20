@@ -2,10 +2,11 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, FocusHandle, Focusable, Hsla, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
     Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement,
-    Styled, TextAlign, TextRun, UnderlineStyle, Window, canvas, div, fill, font, hsla, point, px,
-    rgb, size,
+    Styled, Task, TextAlign, TextRun, UnderlineStyle, Window, canvas, div, fill, font, hsla, point,
+    px, rgb, size,
 };
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::ansi_color::ColorValue;
 use crate::color::Rgb as SchemeRgb;
@@ -20,6 +21,7 @@ pub struct TerminalViewConfig {
     pub font_size: f32,
     pub line_height: f32,
     pub padding: f32,
+    pub cursor_shape: CursorShapeKind,
     pub cursor_blink: bool,
     pub scrollback_lines: usize,
 }
@@ -29,8 +31,9 @@ impl Default for TerminalViewConfig {
         Self {
             font_family: SharedString::new_static("Menlo"),
             font_size: 14.0,
-            line_height: 1.2,
+            line_height: 1.4,
             padding: 4.0,
+            cursor_shape: CursorShapeKind::Block,
             cursor_blink: true,
             scrollback_lines: 10_000,
         }
@@ -57,6 +60,7 @@ pub struct TerminalView {
     input_writer: Option<Arc<Mutex<dyn InputWriter>>>,
     /// Cursor blink state.
     cursor_visible: bool,
+    blink_task: Option<Task<()>>,
 }
 
 /// Trait for writing input bytes to the underlying session (PTY/SSH).
@@ -67,6 +71,9 @@ pub trait InputWriter: Send + Sync {
 
 impl TerminalView {
     pub fn new(core: TerminalCore, config: TerminalViewConfig, cx: &mut Context<Self>) -> Self {
+        let blink_task = config
+            .cursor_blink
+            .then(|| Self::spawn_blink_task(cx));
         Self {
             core,
             config,
@@ -80,7 +87,40 @@ impl TerminalView {
             measured: false,
             input_writer: None,
             cursor_visible: true,
+            blink_task,
         }
+    }
+
+    fn spawn_blink_task(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(530))
+                .await;
+            let updated = this.update(cx, |view, cx| {
+                if view.config.cursor_blink {
+                    view.cursor_visible = !view.cursor_visible;
+                    cx.notify();
+                } else if !view.cursor_visible {
+                    view.cursor_visible = true;
+                    cx.notify();
+                }
+            });
+            if updated.is_err() {
+                break;
+            }
+        })
+    }
+
+    /// Replace the view configuration (font, metrics, cursor) at runtime.
+    pub fn set_config(&mut self, config: TerminalViewConfig, cx: &mut Context<Self>) {
+        if config.cursor_blink && self.blink_task.is_none() {
+            self.blink_task = Some(Self::spawn_blink_task(cx));
+        } else if !config.cursor_blink {
+            self.blink_task = None;
+            self.cursor_visible = true;
+        }
+        self.config = config;
+        cx.notify();
     }
 
     pub fn with_input_writer(mut self, writer: Arc<Mutex<dyn InputWriter>>) -> Self {
@@ -250,6 +290,7 @@ impl Render for TerminalView {
         let config = self.config.clone();
         let focus_handle = self.focus_handle.clone();
         let entity = cx.entity();
+        let cursor_visible = self.cursor_visible;
 
         div()
             .size_full()
@@ -318,9 +359,20 @@ impl Render for TerminalView {
 
                         // Take a snapshot for painting.
                         let snapshot = entity.read(cx).core.snapshot();
-                        (bounds, snapshot, cell_width, cell_height, config.clone())
+                        (
+                            bounds,
+                            snapshot,
+                            cell_width,
+                            cell_height,
+                            config.clone(),
+                            cursor_visible,
+                        )
                     },
-                    move |_bounds, (bounds, snapshot, cell_width, cell_height, config), window, cx| {
+                    move |_bounds,
+                          (bounds, snapshot, cell_width, cell_height, config, cursor_visible),
+                          window,
+                          cx| {
+                        let cursor_shape = config.cursor_shape;
                         let palette = &snapshot.colors;
                         let bg = scheme_rgb_to_hsla(palette.background);
                         let fg = scheme_rgb_to_hsla(palette.foreground);
@@ -364,20 +416,15 @@ impl Render for TerminalView {
                                 // Cursor.
                                 let is_cursor = snapshot.cursor.line == row_idx
                                     && snapshot.cursor.column == col_idx
-                                    && snapshot.cursor.visible;
-                                if is_cursor && snapshot.cursor.shape != CursorShapeKind::Hidden {
-                                    let cursor_bg = match snapshot.cursor.shape {
-                                        CursorShapeKind::Block | CursorShapeKind::HollowBlock => {
-                                            cell_bg
-                                        }
-                                        _ => cell_bg,
-                                    };
+                                    && snapshot.cursor.visible
+                                    && cursor_visible;
+                                if is_cursor && cursor_shape != CursorShapeKind::Hidden {
                                     // Draw cursor as an inverted cell or outline.
-                                    if snapshot.cursor.shape == CursorShapeKind::Block {
+                                    if cursor_shape == CursorShapeKind::Block {
                                         window.paint_quad(fill(cell_bounds, cursor_color));
                                     } else {
                                         // Underline/Beam: draw a thin rect.
-                                        let cursor_rect = match snapshot.cursor.shape {
+                                        let cursor_rect = match cursor_shape {
                                             CursorShapeKind::Underline => Bounds::new(
                                                 point(x, y + cell_height - px(2.0)),
                                                 size(cell_width, px(2.0)),
@@ -394,7 +441,7 @@ impl Render for TerminalView {
                                 // Glyph.
                                 if cell.ch != ' ' && !cell.flags.hidden {
                                     let glyph_color = if is_cursor
-                                        && snapshot.cursor.shape == CursorShapeKind::Block
+                                        && cursor_shape == CursorShapeKind::Block
                                     {
                                         // Invert: use background color as fg.
                                         bg
