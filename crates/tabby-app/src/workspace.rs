@@ -3,7 +3,7 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::tty;
 use gpui::{
-    div, px, rgb, AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable,
+    prelude::*, div, px, rgb, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, Window,
 };
@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::home::HomeView;
 use crate::session::{self, SshCommand, SshLaunchConfig};
 use crate::settings::{SettingsEvent, SettingsView};
-use crate::sftp_session::{self, SftpCommand, SftpResponse};
+use crate::sftp_session::{self, SftpCommand, SftpRefresh, SftpResponse};
 use crate::sftp_view::SftpView;
 
 /// A local PTY session backed by alacritty_terminal's EventLoop.
@@ -187,8 +187,16 @@ struct TabEntry {
     title: SharedString,
     content: TabContent,
     session: TabSession,
+    /// Resolved SSH profile for SSH terminal tabs (used by the tab menu to open SFTP).
+    ssh_profile: Option<Profile>,
     /// Keeps the output-forwarding task alive for as long as the tab exists.
     _output_task: Option<Task<()>>,
+}
+
+/// Open dropdown menu state for the tab bar "⋯" button.
+struct TabMenuState {
+    tab_id: Uuid,
+    x: gpui::Pixels,
 }
 
 /// Which tab is currently shown.
@@ -210,6 +218,8 @@ pub struct WorkspaceView {
     split_tree: SplitTree,
     /// The terminal id of the currently focused leaf.
     focused_leaf: Option<Uuid>,
+    /// Tab bar "⋯" dropdown menu.
+    tab_menu: Option<TabMenuState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -236,6 +246,7 @@ impl WorkspaceView {
             active: ActiveTab::Home,
             split_tree: SplitTree::new(),
             focused_leaf: None,
+            tab_menu: None,
             _subscriptions: vec![settings_subscription],
         }
     }
@@ -244,6 +255,7 @@ impl WorkspaceView {
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.active = ActiveTab::Home;
         self.show_settings = true;
+        self.tab_menu = None;
         cx.notify();
     }
 
@@ -295,6 +307,7 @@ impl WorkspaceView {
         self.tabs.push(tab);
         self.active = ActiveTab::Tab(id);
         self.show_settings = false;
+        self.tab_menu = None;
         cx.notify();
     }
 
@@ -369,6 +382,7 @@ impl WorkspaceView {
                     title: SharedString::new(title),
                     content: TabContent::Terminal(terminal),
                     session: TabSession::Local { session },
+                    ssh_profile: None,
                     _output_task: Some(output_task),
                 }
             }
@@ -436,6 +450,7 @@ impl WorkspaceView {
             session: TabSession::Ssh {
                 commands: command_tx,
             },
+            ssh_profile: Some(profile.clone()),
             _output_task: Some(output_task),
         }
     }
@@ -457,6 +472,7 @@ impl WorkspaceView {
         let sftp_view = cx.new(|cx| {
             SftpView::new(title.clone(), host_label, command_tx.clone(), cx)
         });
+        sftp_view.update(cx, |view, cx| view.start(cx));
 
         let worker_output = output_tx.clone();
         if let Err(error) = std::thread::Builder::new()
@@ -466,7 +482,7 @@ impl WorkspaceView {
             let _ = worker_output.send(SftpResponse::Error {
                 context: "无法启动 SFTP 线程".to_string(),
                 message: error.to_string(),
-                refresh: false,
+                refresh: SftpRefresh::None,
             });
         }
 
@@ -489,6 +505,7 @@ impl WorkspaceView {
             session: TabSession::Sftp {
                 commands: command_tx,
             },
+            ssh_profile: None,
             _output_task: Some(output_task),
         }
     }
@@ -510,6 +527,7 @@ impl WorkspaceView {
             title: SharedString::new(title),
             content: TabContent::Terminal(terminal),
             session: TabSession::None,
+            ssh_profile: None,
             _output_task: None,
         }
     }
@@ -517,12 +535,14 @@ impl WorkspaceView {
     pub fn switch_to_home(&mut self, cx: &mut Context<Self>) {
         self.active = ActiveTab::Home;
         self.show_settings = false;
+        self.tab_menu = None;
         cx.notify();
     }
 
     pub fn switch_tab(&mut self, id: Uuid, cx: &mut Context<Self>) {
         if self.tabs.iter().any(|tab| tab.id == id) {
             self.active = ActiveTab::Tab(id);
+            self.tab_menu = None;
             cx.notify();
         }
     }
@@ -533,6 +553,7 @@ impl WorkspaceView {
         };
         let tab = self.tabs.remove(index);
         tab.session.shutdown();
+        self.tab_menu = None;
 
         if self.active == ActiveTab::Tab(id) {
             self.active = if self.tabs.is_empty() {
@@ -612,7 +633,7 @@ impl WorkspaceView {
 
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let home_active = self.active == ActiveTab::Home;
-        let tabs: Vec<(Uuid, SharedString, bool)> = self
+        let tabs: Vec<(Uuid, SharedString, bool, bool)> = self
             .tabs
             .iter()
             .map(|tab| {
@@ -620,6 +641,7 @@ impl WorkspaceView {
                     tab.id,
                     tab.title.clone(),
                     self.active == ActiveTab::Tab(tab.id),
+                    tab.ssh_profile.is_some(),
                 )
             })
             .collect();
@@ -679,7 +701,7 @@ impl WorkspaceView {
                             }))
                             .child("⌂ 首页"),
                     )
-                    .children(tabs.into_iter().map(|(id, title, is_active)| {
+                    .children(tabs.into_iter().map(|(id, title, is_active, can_sftp)| {
                         div()
                             .id(SharedString::new(format!("tab-{id}")))
                             .flex()
@@ -706,6 +728,26 @@ impl WorkspaceView {
                                 this.switch_tab(id, cx);
                             }))
                             .child(title)
+                            .when(can_sftp, |el| {
+                                el.child(
+                                    div()
+                                        .id(SharedString::new(format!("tab-menu-{id}")))
+                                        .px(px(4.0))
+                                        .rounded(px(3.0))
+                                        .cursor_pointer()
+                                        .text_color(rgb(0x999999))
+                                        .hover(|style| {
+                                            style.bg(rgb(0x4a4a4e)).text_color(rgb(0xffffff))
+                                        })
+                                        .child("⋯")
+                                        .on_click(cx.listener(
+                                            move |this, event: &ClickEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                this.toggle_tab_menu(id, event.position().x, cx);
+                                            },
+                                        )),
+                                )
+                            })
                             .child(
                                 div()
                                     .id(SharedString::new(format!("tab-close-{id}")))
@@ -748,6 +790,64 @@ impl WorkspaceView {
             )
             .into_any_element()
     }
+
+    fn toggle_tab_menu(&mut self, tab_id: Uuid, click_x: gpui::Pixels, cx: &mut Context<Self>) {
+        if self
+            .tab_menu
+            .as_ref()
+            .is_some_and(|menu| menu.tab_id == tab_id)
+        {
+            self.tab_menu = None;
+        } else {
+            let x = click_x - px(140.0);
+            let x = if x < px(8.0) { px(8.0) } else { x };
+            self.tab_menu = Some(TabMenuState { tab_id, x });
+        }
+        cx.notify();
+    }
+
+    fn render_tab_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(menu) = self.tab_menu.as_ref() else {
+            return div().into_any_element();
+        };
+        let Some(profile) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.id == menu.tab_id)
+            .and_then(|tab| tab.ssh_profile.clone())
+        else {
+            return div().into_any_element();
+        };
+        div()
+            .absolute()
+            .left(menu.x)
+            .top(px(38.0))
+            .w(px(150.0))
+            .bg(rgb(0x2d2d30))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(rgb(0x3e3e42))
+            .flex()
+            .flex_col()
+            .py(px(4.0))
+            .shadow_lg()
+            .child(
+                div()
+                    .id("tab-menu-sftp")
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .cursor_pointer()
+                    .text_color(rgb(0xcccccc))
+                    .text_sm()
+                    .hover(|style| style.bg(rgb(0x007acc)))
+                    .child("SFTP")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tab_menu = None;
+                        this.open_sftp_profile(&profile, cx);
+                    })),
+            )
+            .into_any_element()
+    }
 }
 
 impl Focusable for WorkspaceView {
@@ -782,6 +882,7 @@ impl Render for WorkspaceView {
 
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(rgb(0x1e1e1e))
@@ -790,5 +891,7 @@ impl Render for WorkspaceView {
             .child(tab_bar)
             // Content area
             .child(div().flex_1().min_h(px(0.0)).child(content))
+            // Tab dropdown menu
+            .child(self.render_tab_menu(cx))
     }
 }

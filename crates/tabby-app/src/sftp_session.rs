@@ -1,18 +1,42 @@
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use anyhow::{Context, Result};
 use tabby_ssh::{KnownHosts, SftpClient, SftpEntry, SshSession};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::session::{resolve_credentials, SshLaunchConfig};
 
+/// Which file pane should be refreshed after an operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SftpRefresh {
+    None,
+    Remote,
+    Local,
+}
+
 /// Commands sent from the SFTP tab to its background session.
 pub enum SftpCommand {
     List(String),
-    Download { remote: String, local: String },
-    Upload { local: String, remote: String },
+    Download {
+        remote: String,
+        local: String,
+        is_dir: bool,
+    },
+    Upload {
+        local: String,
+        remote: String,
+        is_dir: bool,
+    },
     CreateDir(String),
-    Remove { path: String, is_dir: bool },
-    Rename { old: String, new: String },
+    Remove {
+        path: String,
+        is_dir: bool,
+    },
+    Rename {
+        old: String,
+        new: String,
+    },
     Shutdown,
 }
 
@@ -24,12 +48,12 @@ pub enum SftpResponse {
     },
     OperationDone {
         message: String,
-        refresh: bool,
+        refresh: SftpRefresh,
     },
     Error {
         context: String,
         message: String,
-        refresh: bool,
+        refresh: SftpRefresh,
     },
 }
 
@@ -45,7 +69,12 @@ pub fn run_sftp_session(
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            send_error(&output, "无法启动 SFTP 运行时", &format!("{error:#}"), false);
+            send_error(
+                &output,
+                "无法启动 SFTP 运行时",
+                &format!("{error:#}"),
+                SftpRefresh::None,
+            );
             return;
         }
     };
@@ -54,7 +83,7 @@ pub fn run_sftp_session(
         let credentials = match resolve_credentials(&config) {
             Ok(credentials) => credentials,
             Err(error) => {
-                send_error(&output, "连接失败", &format!("{error:#}"), false);
+                send_error(&output, "连接失败", &format!("{error:#}"), SftpRefresh::None);
                 return;
             }
         };
@@ -71,7 +100,7 @@ pub fn run_sftp_session(
         {
             Ok(session) => session,
             Err(error) => {
-                send_error(&output, "连接失败", &format!("{error:#}"), false);
+                send_error(&output, "连接失败", &format!("{error:#}"), SftpRefresh::None);
                 return;
             }
         };
@@ -79,7 +108,12 @@ pub fn run_sftp_session(
         let sftp = match session.open_sftp().await {
             Ok(sftp) => sftp,
             Err(error) => {
-                send_error(&output, "打开 SFTP 失败", &format!("{error:#}"), false);
+                send_error(
+                    &output,
+                    "打开 SFTP 失败",
+                    &format!("{error:#}"),
+                    SftpRefresh::None,
+                );
                 let _ = session.disconnect().await;
                 return;
             }
@@ -88,7 +122,12 @@ pub fn run_sftp_session(
         let initial_path = match sftp.canonicalize(".").await {
             Ok(path) => path,
             Err(error) => {
-                send_error(&output, "无法获取远程主目录", &format!("{error:#}"), false);
+                send_error(
+                    &output,
+                    "无法获取远程主目录",
+                    &format!("{error:#}"),
+                    SftpRefresh::None,
+                );
                 let _ = sftp.close().await;
                 let _ = session.disconnect().await;
                 return;
@@ -110,43 +149,66 @@ pub fn run_sftp_session(
                         current_path = resolved;
                     }
                 }
-                SftpCommand::Download { remote, local } => match sftp.download(&remote, &local).await {
+                SftpCommand::Download {
+                    remote,
+                    local,
+                    is_dir,
+                } => match download_path(&sftp, &remote, &local, is_dir).await {
                     Ok(()) => {
                         let _ = output.send(SftpResponse::OperationDone {
                             message: format!("已下载到 {local}"),
-                            refresh: false,
+                            refresh: SftpRefresh::Local,
                         });
                     }
                     Err(error) => {
-                        send_error(&output, "下载失败", &format!("{error:#}"), false);
+                        send_error(
+                            &output,
+                            "下载失败",
+                            &format!("{error:#}"),
+                            SftpRefresh::Local,
+                        );
                     }
                 },
-                SftpCommand::Upload { local, remote } => match sftp.upload(&local, &remote).await {
+                SftpCommand::Upload {
+                    local,
+                    remote,
+                    is_dir,
+                } => match upload_path(&sftp, &local, &remote, is_dir).await {
                     Ok(()) => {
                         let _ = output.send(SftpResponse::OperationDone {
-                            message: format!("已上传 {remote}"),
-                            refresh: true,
+                            message: format!("已上传到 {remote}"),
+                            refresh: SftpRefresh::Remote,
                         });
                         if let Ok(resolved) = list_and_send(&sftp, &current_path, &output).await {
                             current_path = resolved;
                         }
                     }
                     Err(error) => {
-                        send_error(&output, "上传失败", &format!("{error:#}"), false);
+                        send_error(
+                            &output,
+                            "上传失败",
+                            &format!("{error:#}"),
+                            SftpRefresh::Remote,
+                        );
                     }
                 },
                 SftpCommand::CreateDir(path) => match sftp.create_dir(&path).await {
                     Ok(()) => {
                         let _ = output.send(SftpResponse::OperationDone {
                             message: format!("已创建文件夹 {path}"),
-                            refresh: true,
+                            refresh: SftpRefresh::Remote,
                         });
                         if let Ok(resolved) = list_and_send(&sftp, &current_path, &output).await {
                             current_path = resolved;
                         }
                     }
                     Err(error) => {
-                        send_error(&output, "创建文件夹失败", &format!("{error:#}"), true);
+                        send_error(
+                            &output,
+                            "创建文件夹失败",
+                            &format!("{error:#}"),
+                            SftpRefresh::Remote,
+                        );
                     }
                 },
                 SftpCommand::Remove { path, is_dir } => {
@@ -159,7 +221,7 @@ pub fn run_sftp_session(
                         Ok(()) => {
                             let _ = output.send(SftpResponse::OperationDone {
                                 message: format!("已删除 {path}"),
-                                refresh: true,
+                                refresh: SftpRefresh::Remote,
                             });
                             if let Ok(resolved) = list_and_send(&sftp, &current_path, &output).await
                             {
@@ -167,7 +229,12 @@ pub fn run_sftp_session(
                             }
                         }
                         Err(error) => {
-                            send_error(&output, "删除失败", &format!("{error:#}"), true);
+                            send_error(
+                                &output,
+                                "删除失败",
+                                &format!("{error:#}"),
+                                SftpRefresh::Remote,
+                            );
                         }
                     }
                 }
@@ -175,14 +242,19 @@ pub fn run_sftp_session(
                     Ok(()) => {
                         let _ = output.send(SftpResponse::OperationDone {
                             message: format!("已重命名为 {new}"),
-                            refresh: true,
+                            refresh: SftpRefresh::Remote,
                         });
                         if let Ok(resolved) = list_and_send(&sftp, &current_path, &output).await {
                             current_path = resolved;
                         }
                     }
                     Err(error) => {
-                        send_error(&output, "重命名失败", &format!("{error:#}"), true);
+                        send_error(
+                            &output,
+                            "重命名失败",
+                            &format!("{error:#}"),
+                            SftpRefresh::Remote,
+                        );
                     }
                 },
                 SftpCommand::Shutdown => break,
@@ -192,6 +264,71 @@ pub fn run_sftp_session(
         let _ = sftp.close().await;
         let _ = session.disconnect().await;
     });
+}
+
+async fn upload_path(sftp: &SftpClient, local: &str, remote: &str, is_dir: bool) -> Result<()> {
+    if !is_dir {
+        return sftp.upload(local, remote).await;
+    }
+    let mut stack = vec![(PathBuf::from(local), remote.to_string())];
+    while let Some((local_dir, remote_dir)) = stack.pop() {
+        let _ = sftp.create_dir(&remote_dir).await;
+        let read_dir = std::fs::read_dir(&local_dir)
+            .with_context(|| format!("Failed to read local directory {}", local_dir.display()))?;
+        for entry in read_dir {
+            let entry = entry.context("Failed to read local directory entry")?;
+            let file_type = entry.file_type().context("Failed to read local entry type")?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let remote_child = join_remote(&remote_dir, &name);
+            if file_type.is_dir() {
+                stack.push((entry.path(), remote_child));
+            } else if file_type.is_file() {
+                let local_child = entry.path().to_string_lossy().into_owned();
+                sftp.upload(&local_child, &remote_child).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn download_path(sftp: &SftpClient, remote: &str, local: &str, is_dir: bool) -> Result<()> {
+    if !is_dir {
+        return sftp.download(remote, local).await;
+    }
+    let mut stack = vec![(remote.to_string(), PathBuf::from(local))];
+    while let Some((remote_dir, local_dir)) = stack.pop() {
+        tokio::fs::create_dir_all(&local_dir)
+            .await
+            .with_context(|| format!("Failed to create local directory {}", local_dir.display()))?;
+        let entries = sftp.list(&remote_dir).await?;
+        for entry in entries {
+            if entry.is_symlink {
+                continue;
+            }
+            let remote_child = join_remote(&remote_dir, &entry.name);
+            let local_child = local_dir.join(&entry.name);
+            if entry.is_dir {
+                stack.push((remote_child, local_child));
+            } else {
+                let local_child = local_child.to_string_lossy().into_owned();
+                sftp.download(&remote_child, &local_child).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn join_remote(base: &str, name: &str) -> String {
+    if base == "/" {
+        format!("/{name}")
+    } else if base.ends_with('/') {
+        format!("{base}{name}")
+    } else {
+        format!("{base}/{name}")
+    }
 }
 
 async fn list_and_send(
@@ -216,7 +353,7 @@ async fn list_and_send(
                 output,
                 &format!("无法读取目录 {path}"),
                 &format!("{error:#}"),
-                false,
+                SftpRefresh::None,
             );
             Err(error)
         }
@@ -227,7 +364,7 @@ fn send_error(
     output: &UnboundedSender<SftpResponse>,
     context: &str,
     message: &str,
-    refresh: bool,
+    refresh: SftpRefresh,
 ) {
     let _ = output.send(SftpResponse::Error {
         context: context.to_string(),
