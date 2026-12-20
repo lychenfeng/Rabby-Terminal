@@ -3,8 +3,8 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::tty;
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, Render, Window, div, px, rgb,
-    InteractiveElement, ParentElement, Styled,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 use std::sync::{Arc, Mutex};
 use tabby_terminal::color::ColorScheme;
@@ -231,6 +231,21 @@ impl Render for WorkspaceView {
                                     .text_sm()
                                     .child(self.tab_title.clone())
                             )
+                    )
+                    .child(
+                        div()
+                            .id("new-tab-button")
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .mx(px(4.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .text_color(rgb(0xcccccc))
+                            .text_sm()
+                            .child("+ 新建标签")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.new_tab(cx);
+                            }))
                     )
                     .child(
                         div()
