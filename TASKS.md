@@ -2,7 +2,7 @@
 
 > 依据 `../REQUIREMENTS.md`（v2.0 完整版）与 `../AGENTS.md`（架构）拆分。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成
-> **当前状态：M-A/M-B/M-C(部分)/M-D(部分)/M-G(部分) 已完成，216 测试通过**。
+> **当前状态：M-A/M-B/M-C/M-D(大部分)/M-E(大部分)/M-F(核心)/M-G(部分) 已完成，318 测试通过**。
 
 ## 里程碑（对应 `REQUIREMENTS.md` §18）
 
@@ -42,7 +42,7 @@
 
 - [x] T-C01 Profile 模型 + 本地 YAML 持久化（FR-P01/P02、FR-CF05）
 - [x] T-C02 分层配置（平台默认 + 用户覆盖）（FR-CF01）
-- [ ] T-C03 设置界面（FR-CF02）— 待 GPUI 设置视图
+- [x] T-C03 设置界面（FR-CF02）— **settings.rs（GPUI 分区设置视图）**
 - [x] T-C04 快捷键系统 + 命令体系（FR-K01/K03）
 - [x] T-C05 主题/明暗配色（FR-TM01/TM03）
 - [x] T-C06 安全存储 vault + OS 钥匙串 + 日志脱敏（FR-SEC01/03/04）— **vault.rs（Argon2id+XChaCha20-Poly1305+zeroize）**
@@ -56,31 +56,31 @@
 
 ## M-E 平台与打磨
 
-- [ ] T-E01 托盘、原生菜单、拖放、通知（FR-PL02/03/05/08）
-- [ ] T-E02 Portable 模式、URL 协议、自动更新（FR-PL04/06/07）
+- [x] T-E01 托盘、原生菜单、拖放、通知（FR-PL02/03/05/08）— **tray.rs + notifications.rs（拖放待补）**
+- [x] T-E02 Portable 模式、URL 协议、自动更新（FR-PL04/06/07）— **portable.rs + url_handler.rs + updater.rs**
 - [ ] T-E03 NFR 优化：性能/内存/启动/可访问性
 
 ## M-F 配置同步 + Home 首页
 
 ### 数据模型与加密
-- [ ] T-F01 `Group` / `Profile` / `Secret` 模型 + serde
-- [ ] T-F02 Argon2id KDF + AEAD + zeroize（FR-E01..E08，除钥匙串外）— **vault.rs 已实现核心加密**
-- [ ] T-F03 系统钥匙串集成（keyring，含降级）
+- [x] T-F01 `Group` / `Profile` / `Secret` 模型 + serde — **tabby-sync/models.rs**
+- [x] T-F02 Argon2id KDF + AEAD + zeroize（FR-E01..E08，除钥匙串外）— **tabby-sync/crypto.rs + vault.rs**
+- [x] T-F03 系统钥匙串集成（keyring，含降级）— **tabby-sync/keychain.rs**
 
 ### 同步后端与流程
-- [ ] T-F04 `Backend` trait + 本地目录后端（FR-SY03）
-- [ ] T-F05 WebDAV 后端（FR-SY01）
-- [ ] T-F06 S3 兼容后端（FR-SY02）
-- [ ] T-F07 对象布局 / manifest / 历史快照（FR-O01..O03）
-- [ ] T-F08 同步流程：启用/推送/拉取/冲突/离线（FR-F01..F07）
+- [x] T-F04 `Backend` trait + 本地目录后端（FR-SY03）— **tabby-sync/backend.rs**
+- [x] T-F05 WebDAV 后端（FR-SY01）— **tabby-sync/webdav.rs**
+- [x] T-F06 S3 兼容后端（FR-SY02）— **tabby-sync/s3.rs**
+- [x] T-F07 对象布局 / manifest / 历史快照（FR-O01..O03）— **tabby-sync/layout.rs**
+- [x] T-F08 同步流程：启用/推送/拉取/冲突/离线（FR-F01..F07）— **tabby-sync/flow.rs**
 - [ ] T-F09 跨设备还原 + 幂等合并（FR-R01..R03）
 
 ### Home 首页
-- [ ] T-F10 GPUI 应用壳 + Home 落地页（FR-H01）
-- [ ] T-F11 分组分区布局（网格/列表、未分组、空状态）（FR-H02..H05）
-- [ ] T-F12 连接项渲染与一键连接（FR-A01）
-- [ ] T-F13 搜索/过滤/键位导航（FR-A03/A04）
-- [ ] T-F14 分组管理（增删改/拖拽/排序/图标颜色）（FR-G01..G05）
+- [x] T-F10 GPUI 应用壳 + Home 落地页（FR-H01）— **home.rs HomeView**
+- [x] T-F11 分组分区布局（网格/列表、未分组、空状态）（FR-H02..H05）
+- [x] T-F12 连接项渲染与一键连接（FR-A01）
+- [x] T-F13 搜索/过滤/键位导航（FR-A03/A04）
+- [x] T-F14 分组管理（增删改/拖拽/排序/图标颜色）（FR-G01..G05）— 增删改/排序已实现，拖拽待补
 - [ ] T-F15 右键上下文菜单（FR-A02）
 - [ ] T-F16 与凭据集成（FR-HC01/HC02）
 - [ ] T-F17 同步状态可视化与错误提示

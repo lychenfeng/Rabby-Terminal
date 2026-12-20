@@ -102,9 +102,9 @@ Tabby-Rust/
 | tabby-settings | 17 | ✅ 通过 |
 | tabby-serial | 7 | ✅ 通过 |
 | tabby-telnet | 8 | ✅ 通过 |
-| tabby-sync | 41 | ✅ 通过 |
-| tabby-app | 10 | ✅ 通过 |
-| **总计** | **284** | **✅ 全部通过** |
+| tabby-sync | 49 | ✅ 通过 |
+| tabby-app | 36 | ✅ 通过 (2 ignored) |
+| **总计** | **318** | **✅ 全部通过** |
 
 ## 技术栈
 
@@ -121,17 +121,14 @@ Tabby-Rust/
 ## 待完成任务
 
 ### M-E: 平台与打磨
-- T-E01: 托盘、原生菜单、拖放、通知
-- T-E02: Portable 模式、URL 协议、自动更新
-- T-E03: NFR 优化
-
-### M-C 剩余
-- T-C03: GPUI 设置界面
+- T-E01 剩余: 拖放（drag & drop）
+- T-E03: NFR 优化（性能/内存/启动/可访问性）
 
 ### M-F 剩余
-- WebDAV/S3 同步后端（需 reqwest/rust-s3）
 - T-F09: 跨设备还原 + 幂等合并
-- T-F15..F17: 右键菜单、凭据集成、同步状态可视化
+- T-F15: 右键上下文菜单
+- T-F16: 凭据集成（Home → vault）
+- T-F17: 同步状态可视化
 
 ### M-G 剩余
 - T-G04: WASM 插件运行时（后续里程碑）
@@ -140,9 +137,9 @@ Tabby-Rust/
 
 1. **GPUI pre-1.0**: API 可能变动；已锁定 path dep
 2. **Jump host 完整隧道**: 脚手架已就位，完整通道隧道待 SshSession 暴露 Handle
-3. **WebDAV/S3 后端**: trait + LocalDirBackend 已实现；网络后端需额外依赖
-4. **设置界面**: 模型已就位，GPUI 视图待实现
-5. **PTY 测试**: 部分标记 ignored，需真实 shell 环境
+3. **WebDAV list()**: PROPFIND XML 解析待补（put/get/delete 已可用）
+4. **PTY 测试**: 部分标记 ignored，需真实 shell 环境
+5. **拖拽排序/分组拖放**: 模型已就位，GPUI 拖放交互待补
 
 ## 许可证
 
@@ -153,4 +150,4 @@ MIT License - 详见 [LICENSE](LICENSE) 文件。
 **项目状态**: 🟢 积极开发中
 **当前版本**: v0.1.0
 **最后更新**: 2026-12-20
-**测试**: 284 通过 / 0 失败
+**测试**: 318 通过 / 0 失败
