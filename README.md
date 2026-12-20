@@ -13,17 +13,21 @@ Rabby Terminal is a native rewrite of [Tabby](https://github.com/Eugeny/tabby) (
 
 ## Features
 
-- Terminal emulator with VT220/xterm compatibility
+- Terminal emulator with VT220/xterm compatibility (search, bracketed paste, copy-on-select, right/middle-click paste, double-click word selection, application cursor mode)
 - Local shell support (bash, zsh, pwsh, cmd)
-- SSH client with password and public key authentication
-- **SFTP dual-pane file browser**: local computer on the left, SSH remote host on the right, with file/folder upload and download, remote directory management, and a shortcut from open SSH tabs via the `⋯` tab menu
+- SSH client with password and public key authentication, keyboard-interactive fallback, jump hosts, port forwarding and SFTP
+- Sudo prompt helper: when the remote prints a sudo password prompt, press Enter to paste the saved SSH password
+- **SFTP dual-pane file browser**: local computer on the left, SSH remote host on the right, with file/folder upload and download (progress, cancel, drag-and-drop, size-based resume and skipping of completed files), directory management in both panes, and a shortcut from open SSH tabs via the `⋯` tab menu
+- Serial and Telnet connections with interactive terminal tabs
 - Multi-tab and split-pane support
 - Tab bar placement (top / bottom / left / right) and show/hide toggle
 - Appearance themes (dark / light / high contrast)
 - Configurable terminal font, font size, line height, scrollback, cursor and color schemes
-- Configurable profiles and settings
+- English / Chinese UI localization (settings language selector, applied live)
+- Connection icon picker with built-in OS icons (Linux distributions, macOS, Windows, Android, FreeBSD)
+- Configurable profiles and settings, encrypted account vault
 - Configuration sync (WebDAV/S3) with client-side encryption
-- Home page with grouped connections
+- Home page with grouped connections, search, keyboard navigation and drag-and-drop reordering
 
 ## SFTP File Browser
 
@@ -31,8 +35,9 @@ SFTP opens in its own tab, separate from terminal tabs:
 
 - **Left pane**: local computer file system (starts at the user home directory).
 - **Right pane**: remote SSH host file system over the SFTP subsystem.
-- **Transfers**: select a file or folder in one pane and click `上传 →` (upload to remote) or `← 下载` (download to local). Folder transfers are recursive; symlinks are skipped.
-- **Remote management**: create folder, rename and delete (with confirmation).
+- **Transfers**: select a file or folder in one pane and click `上传 →` (upload to remote) or `← 下载` (download to local), or drag it onto the other pane. Folder transfers are recursive; symlinks are skipped.
+- **Progress and resume**: transfers show progress in the status bar and can be cancelled. Re-running a transfer skips files whose destination already has the same size, and resumes partially transferred files from the existing byte offset (size-based, no content hash).
+- **Directory management**: create folder, rename and delete (with confirmation) in both the local and remote panes. Local directory deletion only works on empty folders.
 - **Entry points**: the `SFTP` button on SSH cards/rows on the Home page, the right-click menu item `打开 SFTP`, or the `⋯` dropdown menu on an already-open SSH terminal tab.
 - **Keyboard**: `Tab` switches panes, `↑/↓` moves selection, `Enter` enters a directory, `Backspace` goes to the parent directory, double-click enters a directory.
 
@@ -41,6 +46,8 @@ See [docs/sftp.md](docs/sftp.md) for the detailed design, architecture and known
 ## Documentation
 
 - [docs/sftp.md](docs/sftp.md) — SFTP dual-pane browser: usage, architecture and limitations
+- [docs/ci-cd.md](docs/ci-cd.md) — GitLab CI packaging, runners and release flow
+- [docs/adr/001-architecture.md](docs/adr/001-architecture.md) — architecture overview
 - [docs/adr/002-sftp-dual-pane.md](docs/adr/002-sftp-dual-pane.md) — ADR for the dual-pane SFTP design
 - [PROGRESS.md](PROGRESS.md) — milestone progress and test status
 - [TASKS.md](TASKS.md) — task breakdown
@@ -50,16 +57,16 @@ See [docs/sftp.md](docs/sftp.md) for the detailed design, architecture and known
 ```
 rabby-terminal/
 ├── crates/
-│   ├── tabby-app/          # Main application binary
-│   ├── tabby-core/         # Core models and configuration
-│   ├── tabby-terminal/     # Terminal emulation (future)
-│   ├── tabby-ssh/          # SSH client (future)
-│   ├── tabby-local/        # Local shell (future)
+│   ├── tabby-app/          # Main application binary (rabby-terminal)
+│   ├── tabby-core/         # Core models, configuration, vault, i18n, extensions
+│   ├── tabby-terminal/     # Terminal emulation and GPUI view
+│   ├── tabby-ssh/          # SSH / SFTP client, forwarding, jump hosts, sudo helper
+│   ├── tabby-local/        # Local shell PTY
 │   ├── tabby-serial/       # Serial port support
 │   ├── tabby-telnet/       # Telnet support
 │   ├── tabby-sync/         # Encrypted configuration sync (WebDAV/S3)
-│   └── tabby-settings/     # Settings UI
-├── assets/                 # Icons, fonts, themes
+│   └── tabby-settings/     # Settings models and persistence
+├── assets/                 # App icons, OS connection icons
 └── docs/                   # Documentation and ADRs
 ```
 
@@ -83,6 +90,14 @@ UI 依赖通过 [GPUI Kit](https://gitlab.chenfengly.com/opensource/gpui-kit)（
 - 图标使用 `gpui_kit::assets::IconName`，并以 `gpui_kit::assets::AllAssets` 注册完整图标目录。
 - 弹层（新建/编辑连接、分组、账号、SFTP 对话框、删除确认）通过 `WindowExt::open_dialog` /
   `open_alert_dialog` 由窗口 `Root` 托管。
+- 界面文案通过 `tabby_core::t!` 按键取词，语言包内嵌于 `crates/tabby-core/locales/`
+  （`en.json`、`zh.json`），在设置页「通用」中切换并立即生效。
+
+### 连接图标
+
+连接表单中的「图标」下拉提供 15 个内置操作系统图标（Linux 发行版、macOS、Windows、
+Android、FreeBSD，SVG 内嵌于 `assets/icons/os/`，采用 Simple Icons CC0 资源）。
+所选图标 id 保存在 `Profile.icon` 并随配置同步；未选择时回退为连接类型字形。
 
 ### 调试与 UI 驱动
 

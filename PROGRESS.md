@@ -1,6 +1,6 @@
 # Tabby-Rust 项目进度报告
 
-> 生成时间：2026-12-20（更新：SFTP 双栏文件管理与标签页 SFTP 菜单）
+> 生成时间：2026-12-20（更新：SFTP 断点续传、sudo 密码粘贴、i18n、连接图标选择、应用光标模式）
 > 版本：v0.1.0
 
 ## 项目概述
@@ -12,10 +12,10 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 ### ✅ M-A: 终端内核 (100% 完成)
 
 **真实实现**（非占位）：
-- `vterm.rs` TerminalCore：alacritty_terminal 0.25.1 包装，VT 解析、回滚、选中、搜索、颜色解析
-- `view.rs` TerminalView：GPUI canvas 渲染器，单元格网格、键盘输入编码、鼠标选中、滚轮、剪贴板；修复了绘制坐标未基于 canvas bounds origin 的问题；新增增量搜索（Cmd/Ctrl+F，高亮匹配、上下跳转）、括号粘贴（bracketed paste）、OSC 动态标题同步到标签页
-- `workspace.rs` WorkspaceView：多标签页 + 固定「首页」标签页 + 终端区域 + LocalPtySession（alacritty EventLoop），PTY Wakeup 事件驱动实时重绘
-- 91 个 tabby-terminal 测试（含 14 个 vterm、5 个 view、8 个 zmodem）
+- `vterm.rs` TerminalCore：alacritty_terminal 0.25.1 包装，VT 解析、回滚、选中、搜索、颜色解析；`word_selection_at` 支持双击选词（含 Unicode 宽字符）
+- `view.rs` TerminalView：GPUI canvas 渲染器，单元格网格、键盘输入编码、鼠标选中、滚轮、剪贴板；修复了绘制坐标未基于 canvas bounds origin 的问题；新增增量搜索（Cmd/Ctrl+F，高亮匹配、上下跳转）、括号粘贴（bracketed paste）、OSC 动态标题同步到标签页；选中即复制（copy-on-select）、右键 / 中键粘贴、双击选词、Tab / Shift-Tab 转发（`SendTab` / `SendBackTab` 动作）；按 `TermMode::APP_CURSOR`（DECCKM）编码方向键与 Home/End 为 SS3 序列，兼容 vim 等全屏程序
+- `workspace.rs` WorkspaceView：多标签页 + 固定「首页」标签页 + 终端区域 + LocalPtySession（alacritty EventLoop），PTY Wakeup 事件驱动实时重绘；新标签页标题使用本地化「本地终端」并可被 OSC 动态标题替换
+- 104 个 tabby-terminal 测试（含 17 个 vterm、11 个 view、8 个 zmodem）
 
 ### ✅ M-B: SSH 客户端 (100% 完成)
 
@@ -23,21 +23,22 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 - `client.rs` SshHandler/SshSession：russh::client::Handler、known_hosts 校验、密码/公钥/键盘交互认证、accept-new 未知主机信任并记录 known_hosts、密码认证失败时回退 keyboard-interactive
 - `session.rs`（tabby-app）：后台线程 + 独立 tokio runtime 运行交互式 SSH shell，远程输出/输入/resize 与 TerminalView 双向桥接；支持密码、私钥路径及 ~/.ssh 默认私钥自动探测
 - **SFTP 双栏文件管理**（详见 `docs/sftp.md`、ADR-002）：
-  - `sftp.rs` SftpClient：`russh-sftp` 包装，提供 `canonicalize` / `list` / `read_file` / `write_file` / `upload` / `download` / `create_dir` / `remove_file` / `remove_dir` / `rename` / `metadata` / `exists`；上传下载使用 `tokio::io::copy` 流式复制；`list` 对符号链接跟随目标判断是否为目录，并按目录优先、名称排序
+  - `sftp.rs` SftpClient：`russh-sftp` 包装，提供 `canonicalize` / `list` / `read_file` / `write_file` / `upload` / `download` / `upload_with_progress` / `download_with_progress` / `create_dir` / `remove_file` / `remove_dir` / `rename` / `metadata` / `exists`；上传下载使用流式分块复制；`list` 对符号链接跟随目标判断是否为目录，并按目录优先、名称排序；`plan_transfer` 按目标文件大小决定续传 / 跳过已完成 / 从头开始
   - `SshSession::open_sftp`：在 SSH 连接上打开 session 通道并请求 `sftp` 子系统，返回 `SftpClient`
-  - `sftp_session.rs`：每个 SFTP 标签页一个后台线程 + `current_thread` tokio runtime；通过 `SftpCommand` / `SftpResponse` 通道串行处理 List / Upload / Download / CreateDir / Remove / Rename / Shutdown；支持文件夹递归上传下载（跳过符号链接），按 `SftpRefresh` 精确刷新本地或远程面板
-  - `sftp_view.rs`：GPUI 双栏视图——左侧「💻 本地计算机」（默认主目录，后台线程池读取 `read_dir`，显示名称/大小/权限），右侧「🌐 SSH · 连接名」（目录浏览、新建文件夹、重命名、删除确认）；顶部 `上传 →` / `← 下载` 操作本地/远程选中项；激活面板蓝色边框、`Tab` 切换、`↑↓` 选择、`Enter` 进入、`Backspace` 上级、双击目录进入；底部状态栏显示成功/错误信息
+  - `sftp_session.rs`：每个 SFTP 标签页一个后台线程 + `current_thread` tokio runtime；通过 `SftpCommand` / `SftpResponse` 通道串行处理 List / Upload / Download / CreateDir / Remove / Rename / CancelTransfer / Shutdown，并返回 `Progress` / `Status`；支持文件夹递归上传下载（跳过符号链接，逐文件应用续传/跳过），按 `SftpRefresh` 精确刷新本地或远程面板；传输期间通过 `tokio::select!` 响应取消与关闭
+  - `sftp_view.rs`：GPUI 双栏视图——左侧「💻 本地计算机」（默认主目录，后台线程池读取 `read_dir`，显示名称/大小/权限，支持新建文件夹/重命名/删除），右侧「SSH · 连接名」（目录浏览、新建文件夹、重命名、删除确认）；顶部 `上传 →` / `← 下载` / `取消` 操作本地/远程选中项；左右列表项可拖到对侧面板触发传输；激活面板蓝色边框、`Tab` 切换、`↑↓` 选择、`Enter` 进入、`Backspace` 上级、双击目录进入；底部 `StatusBar` 显示传输进度与操作状态
   - 入口：Home 的 SSH 卡片/列表行 `SFTP` 按钮、右键菜单「打开 SFTP」、已打开 SSH 终端标签页的 `⋯` 下拉菜单 → `SFTP`（复用已解析的凭据）
-  - `workspace.rs`：`TabContent` 支持 Terminal / Sftp 两类标签页；`TabSession::Sftp` 关闭时发送 `Shutdown`；`TabMenuState` 与 `render_tab_menu` 实现可扩展的标签页下拉菜单（当前仅 SFTP 项）
-  - 传输进度与取消（`SftpClient::upload_with_progress` / `download_with_progress` + `TransferOutcome`，SFTP 状态栏百分比 + 取消按钮）、本地/远程拖拽传输、本地面板新建文件夹/重命名/删除已实现
-  - 已知限制：无断点续传、文件夹传输跳过符号链接、无过滤/隐藏文件切换、权限只读、终端与 SFTP 标签页未共享连接
+  - `workspace.rs`：`TabContent` 支持 Terminal / Sftp 两类标签页；`TabSession::Sftp` 关闭时发送 `Shutdown`；标签栏为 SSH 标签页渲染 `⋯` 按钮，经 gpui-kit `dropdown_menu` 提供 `SFTP` 菜单项
+  - 传输进度与取消（`upload_with_progress` / `download_with_progress` + `TransferOutcome`，SFTP 状态栏百分比 + 取消按钮）、本地↔远程拖拽传输、双栏本地/远程新建/重命名/删除已实现
+  - 已知限制：续传/跳过仅按文件大小判断（不校验内容哈希）；文件夹传输跳过符号链接；无过滤/隐藏文件切换、本地删除仅支持空目录；权限只读；终端与 SFTP 标签页未共享连接
+- **sudo 密码粘贴**（`sudo_password.rs` + `session.rs`）：`SudoPromptMatcher` 识别多语言 `[sudo] password for ...` 提示（支持逐字节分片与行边界重置），远程提示时在终端显示「Tabby · Press Enter to paste saved password」提示；用户按 Enter 即改为发送已保存的 SSH 密码（仅当提示用户与连接用户一致时）
 - `forward.rs` PortForward/ForwardSession：本地端口转发（direct-tcpip 通道 + 双向 TCP 复制）
-- `jump.rs` JumpHost：跳板机脚手架（完整通道隧道文档为 TODO）
+- `jump.rs` JumpHost：跳板机 direct-tcpip 隧道（`connect_via_jumps` 多跳 / `connect_through_jump` 单跳）
 - `algorithms.rs` AlgorithmPrefs：KEX/cipher/MAC/host-key 常量 + russh::Preferred 转换
 - `login_script.rs` LoginScript：序列命令 + 延迟 + async execute
 - `importers.rs` OpenSSH config 解析器 → profiles
 - `x11.rs` X11Config + request_x11_forwarding + parse_x11_display
-- 54 个 SSH 测试
+- 69 个 SSH 测试（含 sudo prompt 匹配、`plan_transfer` 续传判定）
 
 ### ✅ M-C: 配置与设置 (100% 完成)
 
@@ -51,8 +52,10 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
   - 通用字体项 `Monospace` 会按平台映射为 Menlo / Consolas / DejaVu Sans Mono，避免字体缺失告警
   - `TerminalCore` 运行时支持切换配色方案与回滚历史，修复快照忽略配色方案的问题
 - `tabby-core`：`Group` 模型迁入 `group.rs`，`AppConfig` 持久化 `profiles` + `groups`
-- 10 个 vault 测试；账号模型 `account.rs`（密码/私钥认证）；tabby-core 共 69 个测试
+- 10 个 vault 测试；账号模型 `account.rs`（密码/私钥认证）；tabby-core 共 74 个测试
 - 设置页「账号」分区：账号列表、新建/编辑/删除；账号与密码整体经主密码派生密钥加密存入 `accounts.vault`（Argon2id + XChaCha20-Poly1305），`settings.yaml` 不保存账号明文；支持解锁/锁定保险箱
+- **多语言（FR-CF06）**：`tabby-core/i18n.rs` 按键取词的轻量本地化，语言包内嵌 `locales/en.json` / `zh.json`，缺失键回退英文；设置页「通用」提供语言选择，切换后 `i18n::set_language` 立即生效并刷新窗口；默认语言来自 `settings.yaml` 的 `general.language`
+- **连接图标选择**：连接表单新增「图标」下拉，内置 15 个 Simple Icons OS SVG（`assets/icons/os/`，`icons.rs` 内嵌并通过 gpui-kit `Icon` 渲染），保存到 `Profile.icon` 并随配置/同步包往返；未选择时回退为连接类型字形
 
 ### ✅ M-D: 扩展连接 (75% 完成)
 
@@ -81,7 +84,7 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
   - 跨设备还原 `restore_into` + 幂等合并（T-F09）
   - 设置页「同步」分区：WebDAV / S3 兼容 / 本地目录配置，测试连接、立即同步、从远端还原；后端凭据存钥匙串，主密码仅内存；首页状态栏同步状态联动（T-F18）
   - 账号同步：SyncPayload 新增 accounts + 账号密钥 SecretRecord（随包 AEAD 加密）；合并/还原幂等，还原后写回本地加密账号保险箱（新设备自动以主密码初始化）（T-F19）
-  - SSH 连接表单可选择已保存账号（点击或 ←/→ 切换），连接时从钥匙串解析用户名/密码或私钥及口令（T-F19）
+  - SSH 连接表单可选择已保存账号（点击或 ←/→ 切换），连接时从已解锁保险箱解析用户名/密码或私钥及口令（T-F19）
 - **UI 组件化迁移**：全部界面改用 `gpui-kit` 组件库（`Button`、`Input`/`InputState`、`Select`/`SelectState`、`Switch`、`Dialog`/`AlertDialog`、`PopupMenu`/`ContextMenu`、`TabBar`、`Sidebar`、`StatusBar`、`Empty`、`Alert`、`GroupBox`、`Label`、图标 `AllAssets`）：
   - 删除自绘输入框/光标/IME/下拉菜单实现（移除 `ui.rs`），由 `InputState`/`SelectState` 接管文本编辑、IME 与键盘交互
   - 新建连接、新建/重命名分组、移动到分组、账号表单、SFTP 新建目录/重命名/删除确认均改由窗口 `Root` 托管的对话框
@@ -90,10 +93,11 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 - `home.rs` HomeView/HomeState：
   - 默认启动落地页，作为标签栏固定「⌂ 首页」标签，与终端标签共存
   - 首次启动自动导入 `~/.ssh/config`；支持手动导入
-  - 新建/编辑/克隆/删除 SSH 连接，表单含名称、主机、端口、用户、私钥、密码、分组
+  - 新建/编辑/克隆/删除连接；连接类型支持 SSH / 串口 / Telnet，表单含名称、类型、图标、分组、账号、主机/端口/用户/私钥/密码/跳板机或串口参数
+  - 搜索框按名称/主机/IP/用户/分组实时过滤，`↑↓` 选择、`Enter` 连接、`Esc` 清空；选中项随过滤自动更新
   - 分组分区展示、未分组区、空状态引导；分组新建/重命名/删除、移动到分组选择器；分组与归属持久化到 `config.yaml`
-  - 网格/列表视图切换；右键上下文菜单（连接/打开 SFTP（仅 SSH）/编辑/克隆/移动到分组/删除）；SSH 卡片/行提供 SFTP 快捷按钮
-- tabby-sync 68 个测试（含 WebDAV / S3 本地模拟服务集成测试）+ tabby-app 64 个测试（2 ignored）+ tabby-core 69 个测试
+  - 网格/列表视图切换；连接卡片/行支持拖拽排序与拖入分组/未分组；右键上下文菜单（连接/打开 SFTP（仅 SSH）/编辑/克隆/移动到分组/删除）；SSH 卡片/行提供 SFTP 快捷按钮
+- tabby-sync 70 个测试（含 WebDAV / S3 本地模拟服务集成测试）+ tabby-app 75 个测试（2 ignored）+ tabby-core 74 个测试
 
 ### ✅ M-G: 扩展点 (60% 完成)
 
@@ -108,15 +112,15 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 ```
 Tabby-Rust/
 ├── crates/
-│   ├── tabby-core/          # 核心模型 + account + group/config + vault + extension (69 tests)
-│   ├── tabby-terminal/      # 终端模拟 + GPUI view + zmodem (91 tests)
-│   ├── tabby-local/         # 本地 shell PTY (3 tests)
-│   ├── tabby-ssh/           # SSH 客户端 (54 tests)
+│   ├── tabby-core/          # 核心模型 + account + group/config + vault + i18n + extension (74 tests)
+│   ├── tabby-terminal/      # 终端模拟 + GPUI view + zmodem (104 tests)
+│   ├── tabby-local/         # 本地 shell PTY (3 tests, 2 ignored)
+│   ├── tabby-ssh/           # SSH / SFTP 客户端 + sudo 密码助手 (69 tests)
 │   ├── tabby-settings/      # 设置管理 (21 tests)
 │   ├── tabby-serial/        # 串口 (7 tests)
 │   ├── tabby-telnet/        # Telnet (8 tests)
-│   ├── tabby-sync/          # 配置同步 (68 tests)
-│   └── tabby-app/           # 主应用 GPUI (72 tests, 2 ignored)
+│   ├── tabby-sync/          # 配置同步 (70 tests)
+│   └── tabby-app/           # 主应用 GPUI (75 tests, 2 ignored)
 ├── assets/
 ├── docs/adr/
 ├── Cargo.toml               # Workspace
@@ -130,19 +134,19 @@ Tabby-Rust/
 | Crate | 测试数 | 状态 |
 |-------|--------|------|
 | tabby-core | 74 | ✅ 通过 |
-| tabby-terminal | 103 | ✅ 通过 |
+| tabby-terminal | 104 | ✅ 通过 |
 | tabby-local | 3 | ✅ 通过 (2 ignored) |
-| tabby-ssh | 66 | ✅ 通过 |
+| tabby-ssh | 69 | ✅ 通过 |
 | tabby-settings | 21 | ✅ 通过 |
 | tabby-serial | 7 | ✅ 通过 |
 | tabby-telnet | 8 | ✅ 通过 |
 | tabby-sync | 70 | ✅ 通过 |
-| tabby-app | 74 | ✅ 通过 (2 ignored) |
-| **总计** | **426** | **✅ 全部通过 (4 ignored)** |
+| tabby-app | 75 | ✅ 通过 (2 ignored) |
+| **总计** | **431** | **✅ 全部通过 (4 ignored)** |
 
 ## 技术栈
 
-- **UI 框架**: GPUI (GPU 加速，本地 clone，path dep 锁定；`gpui_platform` 必须启用 `font-kit` feature 才能渲染文字)
+- **UI 框架**: GPUI Kit（`gpui-kit` crate，固定提交自自建 GitLab 镜像，统一再导出 GPUI、组件库与图标资源）
 - **终端模拟**: alacritty_terminal 0.25.1
 - **PTY**: portable-pty 0.9 + alacritty EventLoop
 - **SSH**: russh 0.48 + russh-keys + russh-sftp 2.4
@@ -151,20 +155,25 @@ Tabby-Rust/
 - **钥匙串**: keyring 4.2
 - **异步运行时**: tokio
 - **序列化**: serde + serde_yaml/serde_json
+- **本地化**: `tabby_core::i18n`（编译期内嵌 `en.json` / `zh.json`）
 
 ### 本轮新增实现
 - 串口/Telnet 应用内交互式标签页与 Home 表单
 - 终端搜索、括号粘贴、OSC 动态标题、窗口内边距
-- Home 搜索键盘导航（↑↓/Enter/Esc）、连接卡片/行拖拽排序、拖入分组/未分组
+- 终端选中即复制、右键/中键粘贴、双击选词、Tab/Shift-Tab 转发、应用光标模式（DECCKM）方向键编码
+- Home 搜索键盘导航（↑↓/Enter/Esc）与选中高亮、连接卡片/行拖拽排序、拖入分组/未分组
 - 跳板机 direct-tcpip 隧道与表单字段
-- SFTP 传输进度/取消、拖拽传输、本地新建/重命名/删除
+- SFTP 传输进度/取消、本地↔远程拖拽传输、双栏新建/重命名/删除、基于文件大小的续传与跳过已完成文件
+- sudo 提示自动粘贴已保存的 SSH 密码（按 Enter 触发）
+- 多语言 UI（英文 / 中文）与连接 OS 图标选择器
+- 品牌更名为 Rabby Terminal、应用图标与托盘图标、GitLab CI 打包发布流水线
 - 托盘菜单接入、启动 URL 分发、启动检查更新通知、Zmodem 检测提示
 
 ## 待完成任务
 
 ### M-A / M-F 体验打磨
-- T-F14: 分组/连接拖拽排序与拖拽移动、分组图标颜色
-- 本地终端新标签标题可自动编号；Tab 级动态标题（OSC）
+- T-F14: 分组拖拽排序、分组图标/颜色设置（连接的拖拽排序与拖入分组已实现）
+- 本地终端新标签标题自动编号
 
 
 ### M-E: 平台与打磨
@@ -176,21 +185,23 @@ Tabby-Rust/
 
 ## 已知限制
 
-1. **GPUI pre-1.0**: API 可能变动；已锁定 path dep
-2. **GPUI font-kit**: `gpui_platform` 未启用 `font-kit` 时文字不会渲染，已在 `tabby-app/Cargo.toml` 启用
+1. **GPUI pre-1.0**: API 可能变动；通过 `gpui-kit` 固定 git rev 锁定
+2. **UI 文本渲染**: 依赖 `gpui-kit` 内置的 GPUI 平台后端与字体系统（`font-kit`）；Linux 需安装对应系统库（见 `docs/ci-cd.md`）
 3. **Jump host**: 已实现多跳 direct-tcpip 隧道；跳板机复用目标连接凭据（暂不支持为每一跳单独配置凭据）
+4. **sudo 密码粘贴**: 仅当 sudo 提示的用户名与已保存 SSH 连接用户一致时提供粘贴；不适用于 `sudo -u` 其他用户或自定义提示格式
 5. **串口/Telnet UI**: 已接入交互式标签页与 Home 表单；Telnet NAWS 选项协商、串口 P2 功能（readline/hex/换行转换/自动重连）未实现
 6. **PTY 测试**: 部分标记 ignored，需真实 shell 环境
-7. **拖拽排序/分组拖放**: 模型已就位，GPUI 拖放交互待补
-8. **SSH 密码保存**: 当前连接表单保存的密码明文存储于 `config.yaml`，后续应接入 vault/钥匙串
-9. **同步范围**: 当前同步包包含 Profiles、Groups、加密账号保险箱中的账号（accounts）与账号密钥；独立旧 Vault 文件中的凭据尚未接入
+7. **拖拽排序**: 连接卡片/行可拖拽排序与拖入分组；分组本身的不支持拖拽排序，分组图标/颜色模型已存在但界面未提供
+8. **SSH 密码保存**: 连接表单直接输入的密码明文存储于 `config.yaml`；推荐使用设置页「账号」中的保险箱账号
+9. **同步范围**: 当前同步包包含 Profiles（含 `icon`）、Groups、加密账号保险箱中的账号（accounts）与账号密钥；独立旧 Vault 文件中的凭据尚未接入
 10. **同步后端凭据降级**: 系统钥匙串不可用时，WebDAV/S3 后端凭据降级为 0600 权限本地文件，后续应做本地加密
 11. **窗口内边距**: 已应用到工作区根布局
-12. **SFTP 传输能力**: 支持进度显示与取消；暂无速度统计与断点续传；命令在单标签页内串行执行，传输期间其他命令被忽略
+12. **SFTP 传输能力**: 支持进度显示、取消、基于文件大小的续传与跳过已完成文件；暂无速度统计；续传不校验内容哈希，同大小异内容会被跳过；命令在单标签页内串行执行，传输期间其他命令被忽略
 13. **SFTP 文件夹传输**: 递归传输会跳过符号链接，不保留权限/时间戳
 14. **SFTP 本地面板**: 已支持新建文件夹/重命名/删除（仅空目录删除）
 15. **SFTP 交互**: 已支持本地↔远程拖拽传输；暂无文件名过滤搜索、隐藏文件显隐切换；远程权限位只读展示，不展示 owner/group/mtime
 16. **SFTP 连接复用**: 每个 SFTP 标签页独立建立 SSH 连接，未与终端标签页共享连接
+17. **本地化**: 界面主要文案已本地化；终端搜索框占位符等少数位置仍为英文硬编码
 
 ## 许可证
 
@@ -201,4 +212,4 @@ MIT License - 详见 [LICENSE](LICENSE) 文件。
 **项目状态**: 🟢 积极开发中
 **当前版本**: v0.1.0
 **最后更新**: 2026-12-20
-**测试**: 426 通过 / 0 失败 / 4 ignored
+**测试**: 431 通过 / 0 失败 / 4 ignored

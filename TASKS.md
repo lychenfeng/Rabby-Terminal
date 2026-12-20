@@ -2,7 +2,7 @@
 
 > 依据 `../REQUIREMENTS.md`（v2.0 完整版）与 `../AGENTS.md`（架构）拆分。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成
-> **当前状态：M-A/M-B/M-C/M-D/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分) 已完成，426 测试通过（4 ignored）**。
+> **当前状态：M-A/M-B/M-C/M-D/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分) 已完成，431 测试通过（4 ignored）**。
 
 ## 里程碑（对应 `REQUIREMENTS.md` §18）
 
@@ -24,7 +24,7 @@
 - [x] T-A03 GPUI 自定义终端视图：网格自绘 + 等宽字体度量（FR-T10）— **view.rs TerminalView**；支持可配置行间距（默认 1.4×）、字号/字体实时更新
 - [x] T-A04 光标形态/闪烁、回滚缓冲、Unicode 宽字符（FR-T03/T04/T05）
 - [x] T-A05 高速输出流控（backpressure）、resize/SIGWINCH（FR-T06/T08）
-- [x] T-A06 选择/复制/粘贴、搜索（FR-T07/T11/T12）
+- [x] T-A06 选择/复制/粘贴、搜索（FR-T07/T11/T12）— **增量搜索、括号粘贴、选中即复制、右键/中键粘贴、双击选词；Tab/Shift-Tab 转发；按应用光标模式（DECCKM）编码方向键与 Home/End**
 - [x] T-A07 配色方案（ANSI 16/256/truecolor）（FR-T09）— **内置预设已接入设置页并运行时生效（Default / Monokai / Dracula / Solarized Dark）**
 - [x] T-A08 多标签页（FR-B01）— **workspace.rs 多标签 + 固定首页标签页，支持新建/切换/关闭**
 - [x] T-A09 嵌套分屏（FR-B02）
@@ -33,26 +33,28 @@
 ## M-B SSH 客户端
 
 - [x] T-B01 接入 `russh`：SSH 连接（host/port/user）（FR-SSH01）— **真实 russh 集成**（client.rs + session.rs 交互式 shell）
-- [x] T-B02 密码认证 + 公钥认证 + known_hosts 校验（FR-SSH02/03/04）— **含 accept-new 首次信任记录与 keyboard-interactive 回退**
-- [x] T-B03 SSH profile 字段与连接管理集成（FR-SSH05）— **Home 点击连接 → 新标签页交互式 SSH 会话**
+- [x] T-B02 密码认证 + 公钥认证 + known_hosts 校验（FR-SSH02/03/04）— **含 accept-new 首次信任记录、keyboard-interactive 回退，以及 sudo 提示时按 Enter 粘贴已保存 SSH 密码（`sudo_password.rs`）**
+- [x] T-B03 SSH profile 字段与连接管理集成（FR-SSH05）— **Home 点击连接 → 新标签页交互式 SSH 会话；表单支持跳板机与 OS 图标选择（`Profile.icon`）**
 - [x] T-B04 跳板机 / Agent 转发 / 端口转发 / SFTP（FR-SSH06/07/08/11）— **SFTP/转发/跳板已实现**（sftp.rs/forward.rs/jump.rs）
   - [x] SFTP 子系统通道与 `SftpClient`（流式上传/下载、符号链接目录识别、目录排序）
   - [x] 独立 SFTP 标签页 + 本地/远程双栏界面（`sftp_session.rs` + `sftp_view.rs`，详见 `docs/sftp.md`）
   - [x] 文件/文件夹递归上传下载（跳过符号链接），上传 / 下载按钮与目标面板自动刷新
-  - [x] 远程新建文件夹 / 重命名 / 删除（删除二次确认）
+  - [x] 远程新建文件夹 / 重命名 / 删除（删除二次确认）；本地面板同样支持新建/重命名/删除
   - [x] 入口：Home 卡片/行「SFTP」按钮、右键「打开 SFTP」、已连接 SSH 标签页 `⋯` 下拉菜单 → `SFTP`
-  - [ ] 断点续传、终端与 SFTP 连接共享（进度/取消、拖拽传输、本地面板新建/重命名/删除已完成）
+  - [x] 传输进度/取消、本地↔远程拖拽传输、基于文件大小的续传与跳过已完成文件（`plan_transfer`）
+  - [ ] 终端与 SFTP 连接共享（续传不校验内容哈希；暂无速度统计）
 - [x] T-B05 快速连接、会话保活（FR-SSH13/16）— **parse_ssh_url + keepalive**
 
 ## M-C 配置与设置
 
 - [x] T-C01 Profile 模型 + 本地 YAML 持久化（FR-P01/P02、FR-CF05）
 - [x] T-C02 分层配置（平台默认 + 用户覆盖）（FR-CF01）
-- [x] T-C03 设置界面（FR-CF02）— **settings.rs（GPUI 分区设置视图，首页「⚙ 设置」入口 + settings.yaml 持久化）**；外观（主题/标签页位置/显示标签栏）与终端（字体/字号/行间距/回滚/光标/配色）设置均已生效
+- [x] T-C03 设置界面（FR-CF02）— **settings.rs（GPUI 分区设置视图，首页「⚙ 设置」入口 + settings.yaml 持久化）**；外观（主题/标签页位置/显示标签栏）与终端（字体/字号/行间距/回滚/光标/配色）设置均已生效；通用分区支持语言选择（FR-CF06）
 - [x] T-C04 快捷键系统 + 命令体系（FR-K01/K03）
 - [x] T-C05 主题/明暗配色（FR-TM01/TM03）— **深色 / 浅色 / 高对比度映射到 gpui-kit `Theme`（app/theme.rs），组件与界面统一读取 `cx.theme()` token**
 - [x] T-C06 安全存储 vault + OS 钥匙串 + 日志脱敏（FR-SEC01/03/04）— **vault.rs（Argon2id+XChaCha20-Poly1305+zeroize）**
 - [x] T-C07 账号列表与管理 — **tabby-core/account.rs + account_service.rs AccountVault + settings.rs「账号」分区**：新建/编辑/删除账号，密码 / 私钥认证；账号与密码整体使用主密码加密保存在本地 `accounts.vault`（Argon2id + XChaCha20-Poly1305），支持解锁/锁定
+- [x] T-C08 多语言（FR-CF06）— **`tabby_core::i18n` 按键取词，内嵌 `locales/en.json` / `zh.json`，设置页通用分区切换语言并即时刷新；缺失键回退英文**
 
 ## M-D 扩展连接
 
@@ -87,7 +89,7 @@
 - [x] T-F11 分组分区布局（网格/列表、未分组、空状态）（FR-H02..H05）— **按分组分区展示，「未分组」区 + 空状态引导**
 - [x] T-F12 连接项渲染与一键连接（FR-A01）— **点击卡片/行新开标签页；SSH 卡片/行含「SFTP」快捷入口；含新建 SSH 连接表单、导入 SSH 配置、本地终端**
 - [x] T-F13 搜索/过滤/键位导航（FR-A03/A04）— 搜索框实时过滤 + ↑↓ 选择、Enter 连接、Esc 清空
-- [x] T-F14 分组管理（增删改/拖拽/排序/图标颜色）（FR-G01..G05）— 增删改/分组指派/图标选择/持久化 + 卡片/行拖拽排序与拖入分组已实现
+- [~] T-F14 分组管理（增删改/拖拽/排序/图标颜色）（FR-G01..G05）— 增删改/分组指派/持久化 + 连接卡片/行拖拽排序、拖入分组/未分组已实现；分组本身的拖拽排序与分组图标/颜色设置界面待补
 - [x] T-F15 右键上下文菜单（FR-A02）— **home.rs ContextMenuState + 连接/打开 SFTP（仅 SSH）/编辑/克隆/移动到分组/删除动作**
 - [x] T-F16 与凭据集成（FR-HC01/HC02）— **home.rs vault lookup/store；连接表单支持保存密码/私钥**
 - [x] T-F17 同步状态可视化与错误提示 — **home.rs SyncStatusInfo status bar**（设置页同步结果与首页状态栏联动）
