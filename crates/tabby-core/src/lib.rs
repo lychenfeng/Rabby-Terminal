@@ -6,6 +6,7 @@ pub mod shell_profile;
 pub mod vault;
 pub mod extension;
 pub mod extension_loader;
+pub mod redact;
 
 pub use tab::{Tab, TabManager, TabPosition, TabState};
 pub use split::{SplitDirection, SplitNode, SplitPane, SplitTree};
@@ -19,3 +20,4 @@ pub use extension_loader::{
     DiscoveredExtension, ExtensionManifest, default_extension_dir, discover_extensions,
     load_extensions,
 };
+pub use redact::{Redactor, RedactLayer, init_global_redactor, redact_message};
