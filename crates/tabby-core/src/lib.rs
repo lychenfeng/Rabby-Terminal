@@ -5,6 +5,7 @@ pub mod split;
 pub mod shell_profile;
 pub mod vault;
 pub mod extension;
+pub mod extension_loader;
 
 pub use tab::{Tab, TabManager, TabPosition, TabState};
 pub use split::{SplitDirection, SplitNode, SplitPane, SplitTree};
@@ -13,4 +14,8 @@ pub use vault::{KdfParams, Secret, Vault, VaultFile};
 pub use extension::{
     Extension, ExtensionCommand, ExtensionHost, ProfileProviderInfo, SemVer, SettingsPageInfo,
     ThemeInfo, EXTENSION_API_VERSION, check_compatibility,
+};
+pub use extension_loader::{
+    DiscoveredExtension, ExtensionManifest, default_extension_dir, discover_extensions,
+    load_extensions,
 };

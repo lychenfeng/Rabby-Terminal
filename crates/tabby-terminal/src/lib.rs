@@ -10,6 +10,7 @@ pub mod search;
 pub mod ansi_color;
 pub mod vterm;
 pub mod view;
+pub mod zmodem;
 
 pub use terminal::TerminalSession;
 pub use color::ColorScheme;
@@ -26,3 +27,4 @@ pub use vterm::{
     TerminalCore,
 };
 pub use view::{InputWriter, TerminalView, TerminalViewConfig};
+pub use zmodem::{ZmodemEvent, ZmodemMonitor, scan_for_zmodem};
