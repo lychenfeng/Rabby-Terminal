@@ -157,6 +157,8 @@ pub struct HomeView {
     context_menu: Option<ContextMenuState>,
     /// Sync status for the status bar (FR-F17).
     sync_status: Option<SyncStatusInfo>,
+    /// Vault for credential lookup (FR-HC01/HC02).
+    vault: Option<tabby_core::Vault>,
 }
 
 /// State for the right-click context menu (FR-A02).
@@ -197,6 +199,7 @@ impl HomeView {
             on_connect: None,
             context_menu: None,
             sync_status: None,
+            vault: None,
         }
     }
 
@@ -211,6 +214,47 @@ impl HomeView {
     pub fn with_on_connect(mut self, f: impl Fn(&Profile) + 'static) -> Self {
         self.on_connect = Some(Box::new(f));
         self
+    }
+
+    /// Attach a vault for credential lookup (FR-HC01/HC02).
+    pub fn with_vault(mut self, vault: tabby_core::Vault) -> Self {
+        self.vault = Some(vault);
+        self
+    }
+
+    /// Look up a stored credential for a profile (FR-HC01).
+    ///
+    /// Returns the secret if the vault is unlocked and contains an entry
+    /// for the profile's id. Credentials are never logged in plaintext.
+    pub fn lookup_credential(&self, profile: &Profile) -> Option<tabby_core::Secret> {
+        let vault = self.vault.as_ref()?;
+        if !vault.is_unlocked() {
+            return None;
+        }
+        // Credentials are stored under the profile's UUID string.
+        vault.get(&profile.id.to_string()).cloned()
+    }
+
+    /// Store a credential for a profile (FR-HC02).
+    pub fn store_credential(
+        &mut self,
+        profile: &Profile,
+        secret: tabby_core::Secret,
+    ) -> anyhow::Result<()> {
+        let vault = self
+            .vault
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("No vault configured"))?;
+        vault.put(&profile.id.to_string(), secret)?;
+        Ok(())
+    }
+
+    /// Whether a vault is attached and unlocked.
+    pub fn has_vault(&self) -> bool {
+        self.vault
+            .as_ref()
+            .map(|v| v.is_unlocked())
+            .unwrap_or(false)
     }
 
     /// Set the sync status shown in the status bar (FR-F17).
@@ -686,5 +730,79 @@ mod tests {
         assert_eq!(ssh.type_icon(), "🖥");
         let local = ConnectionItem::new(Profile::new_local("L".to_string()));
         assert_eq!(local.type_icon(), "⌨");
+    }
+
+    #[test]
+    fn test_context_menu_action_equality() {
+        assert_eq!(ContextMenuAction::Connect, ContextMenuAction::Connect);
+        assert_ne!(ContextMenuAction::Connect, ContextMenuAction::Delete);
+        assert_ne!(ContextMenuAction::Edit, ContextMenuAction::Clone);
+    }
+
+    #[test]
+    fn test_sync_status_info() {
+        let status = SyncStatusInfo {
+            enabled: true,
+            last_sync: Some("2026-12-20T12:00:00Z".to_string()),
+            message: "All synced".to_string(),
+            is_error: false,
+        };
+        assert!(status.enabled);
+        assert!(!status.is_error);
+    }
+
+    #[test]
+    fn test_vault_credential_lookup_without_vault() {
+        // HomeView without a vault: lookup returns None, store fails.
+        // We can't easily construct a HomeView without a GPUI context,
+        // so test the underlying logic via a minimal struct.
+        struct MinimalHome {
+            vault: Option<tabby_core::Vault>,
+        }
+        impl MinimalHome {
+            fn lookup(&self, profile: &Profile) -> Option<tabby_core::Secret> {
+                let vault = self.vault.as_ref()?;
+                if !vault.is_unlocked() {
+                    return None;
+                }
+                vault.get(&profile.id.to_string()).cloned()
+            }
+        }
+
+        let home = MinimalHome { vault: None };
+        let profile = Profile::new_local("Test".to_string());
+        assert!(home.lookup(&profile).is_none());
+    }
+
+    #[test]
+    fn test_vault_credential_store_and_lookup() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("vault.json");
+        let mut vault = tabby_core::Vault::new(path);
+        vault.initialize("master-pw").unwrap();
+
+        let profile = Profile::new_ssh("Test".to_string(), "example.com".to_string());
+        let secret = tabby_core::Secret::from_string("s3cret");
+
+        // Store.
+        vault.put(&profile.id.to_string(), secret).unwrap();
+
+        // Lookup.
+        let found = vault.get(&profile.id.to_string());
+        assert!(found.is_some());
+        assert_eq!(found.unwrap().as_string().unwrap(), "s3cret");
+    }
+
+    #[test]
+    fn test_vault_locked_lookup_returns_none() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("vault.json");
+        let mut vault = tabby_core::Vault::new(path);
+        vault.initialize("master-pw").unwrap();
+        vault.put("k", tabby_core::Secret::from_string("v")).unwrap();
+
+        // Lock clears secrets.
+        vault.lock();
+        assert!(vault.get("k").is_none());
     }
 }
