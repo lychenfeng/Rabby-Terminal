@@ -1,9 +1,11 @@
 use gpui::{
-    prelude::*, div, px, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    prelude::*, div, px, AnyElement, App, Bounds, Context, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
+    Styled, UTF16Selection, Window,
 };
 use std::collections::HashSet;
+use std::ops::Range;
 use tabby_core::profile::{Profile, ProfileOptions, ProfileType};
 use tabby_core::Account;
 use tabby_sync::models::Group;
@@ -181,7 +183,7 @@ struct ConnectionForm {
     key_path: String,
     password: String,
     account_id: Option<uuid::Uuid>,
-    group: String,
+    group_id: Option<uuid::Uuid>,
     focused: usize,
     error: Option<String>,
 }
@@ -196,7 +198,7 @@ impl Default for ConnectionForm {
             key_path: String::new(),
             password: String::new(),
             account_id: None,
-            group: String::new(),
+            group_id: None,
             focused: 0,
             error: None,
         }
@@ -213,7 +215,7 @@ impl ConnectionForm {
             4 => "私钥路径（可选）",
             5 => "密码（可选）",
             CONNECTION_ACCOUNT_FIELD => "已保存账号（可选，点击选择）",
-            _ => "分组（可选）",
+            _ => "分组（可选，点击选择）",
         }
     }
 
@@ -226,7 +228,7 @@ impl ConnectionForm {
             4 => "~/.ssh/id_ed25519",
             5 => "留空时会尝试 ~/.ssh 下的默认私钥",
             CONNECTION_ACCOUNT_FIELD => "不使用已保存账号",
-            _ => "输入分组名，留空表示未分组",
+            _ => "未分组",
         }
     }
 
@@ -238,8 +240,7 @@ impl ConnectionForm {
             3 => &self.user,
             4 => &self.key_path,
             5 => &self.password,
-            CONNECTION_ACCOUNT_FIELD => "",
-            _ => &self.group,
+            _ => "",
         }
     }
 
@@ -251,7 +252,6 @@ impl ConnectionForm {
             3 => Some(&mut self.user),
             4 => Some(&mut self.key_path),
             5 => Some(&mut self.password),
-            CONNECTION_GROUP_FIELD => Some(&mut self.group),
             _ => None,
         }
     }
@@ -319,6 +319,8 @@ pub struct HomeView {
     account_dropdown: Option<crate::ui::DropdownState>,
     /// Transient status/error message shown under the search bar.
     status_message: Option<String>,
+    /// UTF-8 byte range of the active IME composition (marked text) in the focused input.
+    ime_marked_range: Option<Range<usize>>,
 }
 
 /// State for the right-click context menu (FR-A02).
@@ -369,6 +371,7 @@ impl HomeView {
             group_picker: None,
             account_dropdown: None,
             status_message: None,
+            ime_marked_range: None,
         }
     }
 
@@ -399,6 +402,24 @@ impl HomeView {
             None
         } else {
             Some(self.state.accounts[next - 1].id)
+        };
+        self.connection_form.error = None;
+        cx.notify();
+    }
+
+    fn cycle_connection_group(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let total = self.state.groups.len() + 1;
+        let current = self
+            .connection_form
+            .group_id
+            .and_then(|id| self.state.groups.iter().position(|group| group.id == id))
+            .map(|position| position + 1)
+            .unwrap_or(0);
+        let next = (current as isize + delta).rem_euclid(total as isize) as usize;
+        self.connection_form.group_id = if next == 0 {
+            None
+        } else {
+            Some(self.state.groups[next - 1].id)
         };
         self.connection_form.error = None;
         cx.notify();
@@ -578,16 +599,9 @@ impl HomeView {
             cx.notify();
             return;
         };
-        let group_name = profile
+        let group_id = profile
             .group_id
-            .and_then(|gid| {
-                self.state
-                    .groups
-                    .iter()
-                    .find(|group| group.id == gid)
-                    .map(|group| group.name.clone())
-            })
-            .unwrap_or_default();
+            .filter(|gid| self.state.groups.iter().any(|group| group.id == *gid));
         self.connection_form = ConnectionForm {
             name: profile.name,
             host: ssh.host.clone(),
@@ -596,7 +610,7 @@ impl HomeView {
             key_path: ssh.private_key_path.clone().unwrap_or_default(),
             password: ssh.password.clone().unwrap_or_default(),
             account_id: ssh.account_id,
-            group: group_name,
+            group_id,
             focused: 0,
             error: None,
         };
@@ -605,6 +619,7 @@ impl HomeView {
         self.group_dialog = None;
         self.group_picker = None;
         self.account_dropdown = None;
+        self.ime_marked_range = None;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -614,6 +629,7 @@ impl HomeView {
         self.editing_profile_id = None;
         self.connection_form.error = None;
         self.account_dropdown = None;
+        self.ime_marked_range = None;
         cx.notify();
     }
 
@@ -628,10 +644,12 @@ impl HomeView {
             match keystroke.key.as_str() {
                 "escape" => {
                     self.group_dialog = None;
+                    self.ime_marked_range = None;
                     cx.notify();
                 }
                 "enter" => self.submit_group_dialog(cx),
                 "backspace" => {
+                    self.ime_marked_range = None;
                     if let Some(dialog) = &mut self.group_dialog {
                         dialog.name.pop();
                         dialog.error = None;
@@ -679,6 +697,7 @@ impl HomeView {
                         cx.notify();
                     }
                     "backspace" => {
+                        self.ime_marked_range = None;
                         self.state.search_query.pop();
                         cx.notify();
                     }
@@ -703,6 +722,7 @@ impl HomeView {
             "escape" => self.close_connection_form(cx),
             "enter" => self.submit_connection_form(window, cx),
             "tab" => {
+                self.ime_marked_range = None;
                 let delta = if keystroke.modifiers.shift { -1 } else { 1 };
                 let count = CONNECTION_FORM_FIELDS as isize;
                 let focused = self.connection_form.focused as isize;
@@ -710,23 +730,28 @@ impl HomeView {
                 cx.notify();
             }
             "up" => {
+                self.ime_marked_range = None;
                 let focused = self.connection_form.focused;
                 self.connection_form.focused =
                     (focused + CONNECTION_FORM_FIELDS - 1) % CONNECTION_FORM_FIELDS;
                 cx.notify();
             }
             "down" => {
+                self.ime_marked_range = None;
                 self.connection_form.focused =
                     (self.connection_form.focused + 1) % CONNECTION_FORM_FIELDS;
                 cx.notify();
             }
             "left" | "right" => {
-                if self.connection_form.focused == CONNECTION_ACCOUNT_FIELD {
-                    let delta = if keystroke.key == "left" { -1 } else { 1 };
-                    self.cycle_connection_account(delta, cx);
+                let delta = if keystroke.key == "left" { -1 } else { 1 };
+                match self.connection_form.focused {
+                    CONNECTION_ACCOUNT_FIELD => self.cycle_connection_account(delta, cx),
+                    CONNECTION_GROUP_FIELD => self.cycle_connection_group(delta, cx),
+                    _ => {}
                 }
             }
             "backspace" => {
+                self.ime_marked_range = None;
                 let focused = self.connection_form.focused;
                 if let Some(field) = self.connection_form.field_value_mut(focused) {
                     field.pop();
@@ -735,7 +760,8 @@ impl HomeView {
                 cx.notify();
             }
             _ => {
-                if self.connection_form.focused == CONNECTION_ACCOUNT_FIELD {
+                let focused = self.connection_form.focused;
+                if focused == CONNECTION_ACCOUNT_FIELD || focused == CONNECTION_GROUP_FIELD {
                     return;
                 }
                 if keystroke.modifiers.platform || keystroke.modifiers.control {
@@ -817,23 +843,19 @@ impl HomeView {
             self.connection_form.password.clone()
         };
         let account_id = selected_account.as_ref().map(|account| account.id);
-        let group_id = match self.connection_form.group.trim() {
-            "" => None,
-            group_name => {
-                if let Some(existing) = self
-                    .state
-                    .groups
-                    .iter()
-                    .find(|group| group.name.eq_ignore_ascii_case(group_name))
-                {
-                    Some(existing.id)
+        let group_id = match self.connection_form.group_id {
+            Some(group_id) => {
+                if self.state.groups.iter().any(|group| group.id == group_id) {
+                    Some(group_id)
                 } else {
-                    let group = Group::new(group_name);
-                    let id = group.id;
-                    self.state.add_group(group);
-                    Some(id)
+                    self.connection_form.error =
+                        Some("所选分组已不存在，请重新选择".to_string());
+                    self.connection_form.focused = CONNECTION_GROUP_FIELD;
+                    cx.notify();
+                    return;
                 }
             }
+            None => None,
         };
 
         if let Some(editing_id) = self.editing_profile_id {
@@ -899,6 +921,7 @@ impl HomeView {
             error: None,
             assign_profile_id: None,
         });
+        self.ime_marked_range = None;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -919,6 +942,7 @@ impl HomeView {
             error: None,
             assign_profile_id: None,
         });
+        self.ime_marked_range = None;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -936,7 +960,94 @@ impl HomeView {
             error: None,
             assign_profile_id: Some(profile_id),
         });
+        self.ime_marked_range = None;
         window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Focus handle of the text field currently handling IME input.
+    fn ime_focus_handle(&self, window: &Window) -> FocusHandle {
+        if self.focus_handle.is_focused(window) {
+            self.focus_handle.clone()
+        } else {
+            self.search_focus.clone()
+        }
+    }
+
+    /// The text value of the currently focused editable field, if any.
+    fn active_text(&self, window: &Window) -> Option<&String> {
+        if self.focus_handle.is_focused(window) {
+            if let Some(dialog) = &self.group_dialog {
+                return Some(&dialog.name);
+            }
+            if self.show_connection_form {
+                let focused = self.connection_form.focused;
+                if focused == CONNECTION_ACCOUNT_FIELD || focused == CONNECTION_GROUP_FIELD {
+                    return None;
+                }
+                return match focused {
+                    0 => Some(&self.connection_form.name),
+                    1 => Some(&self.connection_form.host),
+                    2 => Some(&self.connection_form.port),
+                    3 => Some(&self.connection_form.user),
+                    4 => Some(&self.connection_form.key_path),
+                    5 => Some(&self.connection_form.password),
+                    _ => None,
+                };
+            }
+        }
+        if self.search_focus.is_focused(window) {
+            return Some(&self.state.search_query);
+        }
+        None
+    }
+
+    fn active_text_mut(&mut self, window: &Window) -> Option<&mut String> {
+        let main_focused = self.focus_handle.is_focused(window);
+        if main_focused && self.group_dialog.is_some() {
+            return self.group_dialog.as_mut().map(|dialog| &mut dialog.name);
+        }
+        if main_focused && self.show_connection_form {
+            let focused = self.connection_form.focused;
+            if focused == CONNECTION_ACCOUNT_FIELD || focused == CONNECTION_GROUP_FIELD {
+                return None;
+            }
+            return self.connection_form.field_value_mut(focused);
+        }
+        if self.search_focus.is_focused(window) {
+            return Some(&mut self.state.search_query);
+        }
+        None
+    }
+
+    /// Apply an IME-driven edit (commit or marked composition) to the focused field.
+    fn ime_edit(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        mark: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus_handle = self.ime_focus_handle(window);
+        if self.active_text(window).is_none() {
+            return;
+        }
+        let mut marked = self.ime_marked_range.take();
+        if let Some(text) = self.active_text_mut(window) {
+            if mark {
+                crate::ui::ime_replace_and_mark_text(text, &mut marked, range_utf16, new_text);
+            } else {
+                crate::ui::ime_replace_text(text, &mut marked, range_utf16, new_text);
+            }
+        }
+        self.ime_marked_range = marked;
+        if let Some(dialog) = self.group_dialog.as_mut() {
+            dialog.error = None;
+        } else if self.show_connection_form {
+            self.connection_form.error = None;
+        }
+        window.notify_text_input_changed(&focus_handle);
         cx.notify();
     }
 
@@ -983,6 +1094,7 @@ impl HomeView {
             self.status_message = Some(format!("已创建分组「{name}」"));
         }
         self.group_dialog = None;
+        self.ime_marked_range = None;
         cx.emit(HomeEvent::ProfilesChanged);
         cx.notify();
     }
@@ -1118,6 +1230,11 @@ impl Render for HomeView {
         } else {
             palette.text
         };
+        let search_marked = if search_focused && !search_empty {
+            self.ime_marked_range.clone()
+        } else {
+            None
+        };
         let has_groups = !self.state.groups.is_empty();
         let sections = Self::build_sections(&self.state.groups, &connections);
 
@@ -1234,6 +1351,7 @@ impl Render for HomeView {
                     .child(
                         div()
                             .id("home-search")
+                            .relative()
                             .track_focus(&self.search_focus)
                             .w_full()
                             .p(px(8.0))
@@ -1256,8 +1374,13 @@ impl Render for HomeView {
                                 search_display,
                                 search_empty,
                                 search_focused,
+                                search_marked,
                                 "home-search-caret",
                                 palette.text,
+                            ))
+                            .child(crate::ui::ime_input_handler(
+                                cx.entity(),
+                                self.search_focus.clone(),
                             )),
                     )
                     .child(
@@ -1836,37 +1959,66 @@ impl HomeView {
         let Some(state) = self.account_dropdown else {
             return div().into_any_element();
         };
-        if state.id != "connection-account-select" {
-            return div().into_any_element();
+        match state.id {
+            "connection-account-select" => {
+                let current_id = self.connection_form.account_id;
+                let mut options = vec![("不使用账号".to_string(), current_id.is_none())];
+                for account in &self.state.accounts {
+                    options.push((
+                        format!("{} (@{})", account.name, account.username),
+                        current_id == Some(account.id),
+                    ));
+                }
+                crate::ui::render_dropdown(
+                    cx,
+                    state,
+                    260.0,
+                    options,
+                    |this, index, _window, cx| {
+                        this.connection_form.account_id = if index == 0 {
+                            None
+                        } else {
+                            this.state.accounts.get(index - 1).map(|account| account.id)
+                        };
+                        this.connection_form.error = None;
+                        this.account_dropdown = None;
+                        cx.notify();
+                    },
+                    |this, _window, cx| {
+                        this.account_dropdown = None;
+                        cx.notify();
+                    },
+                )
+            }
+            "connection-group-select" => {
+                let current_id = self.connection_form.group_id;
+                let mut options = vec![("未分组".to_string(), current_id.is_none())];
+                for group in &self.state.groups {
+                    options.push((group.name.clone(), current_id == Some(group.id)));
+                }
+                crate::ui::render_dropdown(
+                    cx,
+                    state,
+                    260.0,
+                    options,
+                    |this, index, _window, cx| {
+                        this.connection_form.group_id = if index == 0 {
+                            None
+                        } else {
+                            this.state.groups.get(index - 1).map(|group| group.id)
+                        };
+                        this.connection_form.error = None;
+                        this.account_dropdown = None;
+                        cx.notify();
+                    },
+                    |this, _window, cx| {
+                        this.account_dropdown = None;
+                        cx.notify();
+                    },
+                )
+            }
+            _ => div().into_any_element(),
         }
-        let current_id = self.connection_form.account_id;
-        let mut options = vec![("不使用账号".to_string(), current_id.is_none())];
-        for account in &self.state.accounts {
-            options.push((
-                format!("{} (@{})", account.name, account.username),
-                current_id == Some(account.id),
-            ));
-        }
-        crate::ui::render_dropdown(
-            cx,
-            state,
-            260.0,
-            options,
-            |this, index, _window, cx| {
-                this.connection_form.account_id = if index == 0 {
-                    None
-                } else {
-                    this.state.accounts.get(index - 1).map(|account| account.id)
-                };
-                this.connection_form.error = None;
-                this.account_dropdown = None;
-                cx.notify();
-            },
-            |this, _window, cx| {
-                this.account_dropdown = None;
-                cx.notify();
-            },
-        )
     }
 
     fn render_connection_form(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1911,6 +2063,8 @@ impl HomeView {
                     )
                     .children((0..CONNECTION_FORM_FIELDS).map(|idx| {
                         let is_account_field = idx == CONNECTION_ACCOUNT_FIELD;
+                        let is_group_field = idx == CONNECTION_GROUP_FIELD;
+                        let is_select_field = is_account_field || is_group_field;
                         let is_focused = form.focused == idx;
                         let raw: String = if is_account_field {
                             form.account_id
@@ -1919,12 +2073,19 @@ impl HomeView {
                                 })
                                 .map(|account| format!("{} (@{})", account.name, account.username))
                                 .unwrap_or_default()
+                        } else if is_group_field {
+                            form.group_id
+                                .and_then(|id| {
+                                    self.state.groups.iter().find(|group| group.id == id)
+                                })
+                                .map(|group| group.name.clone())
+                                .unwrap_or_default()
                         } else {
                             form.field_value(idx).to_string()
                         };
                         let is_empty = raw.is_empty();
-                        let display = if is_account_field && is_empty {
-                            "不使用账号".to_string()
+                        let display = if is_select_field && is_empty {
+                            ConnectionForm::field_placeholder(idx).to_string()
                         } else if idx == 5 && !is_empty {
                             "•".repeat(raw.chars().count())
                         } else if is_empty {
@@ -1937,9 +2098,15 @@ impl HomeView {
                         } else {
                             palette.text_strong
                         };
-                        let show_caret =
-                            is_focused && !is_account_field && self.focus_handle.is_focused(window);
-                        let input_content = if is_account_field {
+                        let show_caret = is_focused
+                            && !is_select_field
+                            && self.focus_handle.is_focused(window);
+                        let marked = if show_caret && idx != 5 {
+                            self.ime_marked_range.clone()
+                        } else {
+                            None
+                        };
+                        let input_content = if is_select_field {
                             div()
                                 .flex()
                                 .flex_row()
@@ -1953,9 +2120,17 @@ impl HomeView {
                                 display,
                                 is_empty,
                                 show_caret,
+                                marked,
                                 ("connection-form-caret", idx),
                                 palette.text_strong,
                             )
+                        };
+                        let select_id = if is_account_field {
+                            Some("connection-account-select")
+                        } else if is_group_field {
+                            Some("connection-group-select")
+                        } else {
+                            None
                         };
                         div()
                             .id(SharedString::new(format!("form-field-{idx}")))
@@ -1966,18 +2141,16 @@ impl HomeView {
                             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                                 this.connection_form.focused = idx;
                                 window.focus(&this.focus_handle, cx);
-                                if is_account_field {
+                                if let Some(select_id) = select_id {
                                     let already_open = this
                                         .account_dropdown
                                         .as_ref()
-                                        .is_some_and(|dropdown| {
-                                            dropdown.id == "connection-account-select"
-                                        });
+                                        .is_some_and(|dropdown| dropdown.id == select_id);
                                     this.account_dropdown = if already_open {
                                         None
                                     } else {
                                         Some(crate::ui::DropdownState {
-                                            id: "connection-account-select",
+                                            id: select_id,
                                             position: event.position(),
                                         })
                                     };
@@ -1994,6 +2167,7 @@ impl HomeView {
                             )
                             .child(
                                 div()
+                                    .relative()
                                     .px(px(8.0))
                                     .py(px(6.0))
                                     .rounded(px(4.0))
@@ -2006,7 +2180,13 @@ impl HomeView {
                                     })
                                     .text_sm()
                                     .text_color(text_color)
-                                    .child(input_content),
+                                    .child(input_content)
+                                    .children(show_caret.then(|| {
+                                        crate::ui::ime_input_handler(
+                                            cx.entity(),
+                                            self.focus_handle.clone(),
+                                        )
+                                    })),
                             )
                     }))
                     .child(if let Some(error) = &form.error {
@@ -2239,6 +2419,7 @@ impl HomeView {
                     .child(
                         div()
                             .id("group-dialog-input")
+                            .relative()
                             .px(px(8.0))
                             .py(px(6.0))
                             .rounded(px(4.0))
@@ -2251,12 +2432,21 @@ impl HomeView {
                                 display,
                                 is_empty,
                                 show_caret,
+                                show_caret
+                                    .then(|| self.ime_marked_range.clone())
+                                    .flatten(),
                                 "group-dialog-caret",
                                 palette.text_strong,
                             ))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 window.focus(&this.focus_handle, cx);
                                 cx.notify();
+                            }))
+                            .children(show_caret.then(|| {
+                                crate::ui::ime_input_handler(
+                                    cx.entity(),
+                                    self.focus_handle.clone(),
+                                )
                             })),
                     )
                     .child(if let Some(error) = &dialog.error {
@@ -2315,6 +2505,87 @@ impl HomeView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+
+impl EntityInputHandler for HomeView {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let text = self.active_text(window)?;
+        crate::ui::ime_text_for_range(text, range_utf16, adjusted_range)
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let text = self.active_text(window)?;
+        Some(crate::ui::ime_selected_text_range(text))
+    }
+
+    fn marked_text_range(
+        &self,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        let text = self.active_text(window)?;
+        crate::ui::ime_marked_text_range(text, &self.ime_marked_range)
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ime_marked_range = None;
+        let focus_handle = self.ime_focus_handle(window);
+        window.notify_text_input_changed(&focus_handle);
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_edit(range, text, false, window, cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        new_text: &str,
+        _new_selected_range: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_edit(range, new_text, true, window, cx);
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(crate::ui::ime_bounds(element_bounds))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: gpui::Point<Pixels>,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let text = self.active_text(window)?;
+        Some(crate::ui::text_len_utf16(text))
     }
 }
 

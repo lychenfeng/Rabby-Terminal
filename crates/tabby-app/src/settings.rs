@@ -1,8 +1,9 @@
 use gpui::{
-    div, px, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, Window,
+    div, px, AnyElement, App, Bounds, Context, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render,
+    SharedString, StatefulInteractiveElement, Styled, UTF16Selection, Window,
 };
+use std::ops::Range;
 use tabby_core::profile::{Profile, ProfileOptions};
 use tabby_core::{Account, AccountAuthType};
 use tabby_settings::{AppSettings, SettingsManager};
@@ -191,6 +192,8 @@ pub struct SettingsView {
     open_dropdown: Option<crate::ui::DropdownState>,
     /// Cached UI palette for the current appearance theme.
     palette: crate::theme::Palette,
+    /// UTF-8 byte range of the active IME composition in the focused input.
+    ime_marked_range: Option<Range<usize>>,
 }
 
 impl SettingsView {
@@ -225,6 +228,7 @@ impl SettingsView {
             account_status: None,
             open_dropdown: None,
             palette,
+            ime_marked_range: None,
         };
 
         if let Some(password) = dev_master_password {
@@ -879,6 +883,133 @@ impl SettingsView {
         Ok(())
     }
 
+    /// Text of the field currently accepting keyboard input, used to answer IME queries.
+    fn ime_active_text(&self, window: &Window) -> Option<String> {
+        if !self.focus_handle.is_focused(window) {
+            return None;
+        }
+        match self.active_section {
+            SettingsSection::Accounts => {
+                if let Some(form) = &self.account_form {
+                    let count = form.field_count();
+                    let focused = form.focused.min(count - 1);
+                    if focused == 2 {
+                        None
+                    } else {
+                        Some(form.field_text(focused))
+                    }
+                } else if !self.account_vault.is_unlocked() {
+                    Some(self.account_vault_password.clone())
+                } else {
+                    None
+                }
+            }
+            SettingsSection::Sync => {
+                let count = self.sync_field_count();
+                if count == 0 {
+                    return None;
+                }
+                let index = self.sync_focused.min(count - 1);
+                Some(self.sync_field_text(index))
+            }
+            _ => None,
+        }
+    }
+
+    /// Mutable access to the field currently accepting keyboard input.
+    fn ime_active_text_mut(&mut self, window: &Window) -> Option<&mut String> {
+        if !self.focus_handle.is_focused(window) {
+            return None;
+        }
+        match self.active_section {
+            SettingsSection::Accounts => {
+                if self.account_form.is_some() {
+                    let form = self.account_form.as_mut()?;
+                    let count = form.field_count();
+                    let focused = form.focused.min(count - 1);
+                    if focused == 2 {
+                        return None;
+                    }
+                    return form.field_mut(focused);
+                }
+                if !self.account_vault.is_unlocked() {
+                    return Some(&mut self.account_vault_password);
+                }
+                None
+            }
+            SettingsSection::Sync => {
+                let count = self.sync_field_count();
+                if count == 0 {
+                    return None;
+                }
+                let index = self.sync_focused.min(count - 1);
+                self.sync_field_mut(index)
+            }
+            _ => None,
+        }
+    }
+
+    /// Apply an IME-driven edit (commit or marked composition) to the focused field.
+    fn ime_edit(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        mark: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        let section = self.active_section;
+        let account_form_editing = section == SettingsSection::Accounts && self.account_form.is_some();
+        let vault_unlocking = section == SettingsSection::Accounts
+            && self.account_form.is_none()
+            && !self.account_vault.is_unlocked();
+
+        let sync_index = if section == SettingsSection::Sync {
+            let count = self.sync_field_count();
+            if count == 0 {
+                return;
+            }
+            let index = self.sync_focused.min(count - 1);
+            // Mirror the key-down validation: the history limit field only accepts ASCII digits.
+            if index == self.sync_history_field_index()
+                && !new_text.chars().all(|ch| ch.is_ascii_digit())
+            {
+                return;
+            }
+            Some(index)
+        } else {
+            None
+        };
+
+        let mut marked = self.ime_marked_range.take();
+        let Some(text) = self.ime_active_text_mut(window) else {
+            self.ime_marked_range = marked;
+            return;
+        };
+        if mark {
+            crate::ui::ime_replace_and_mark_text(text, &mut marked, range_utf16, new_text);
+        } else {
+            crate::ui::ime_replace_text(text, &mut marked, range_utf16, new_text);
+        }
+        self.ime_marked_range = marked;
+        if account_form_editing {
+            if let Some(form) = self.account_form.as_mut() {
+                form.error = None;
+            }
+        } else if vault_unlocking {
+            self.account_status = None;
+        }
+        window.notify_text_input_changed(&self.focus_handle);
+        if let Some(index) = sync_index {
+            self.after_sync_field_edit(index, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     fn handle_vault_unlock_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "enter" => {
@@ -886,6 +1017,7 @@ impl SettingsView {
                 return;
             }
             "backspace" => {
+                self.ime_marked_range = None;
                 self.account_vault_password.pop();
                 self.account_status = None;
                 cx.notify();
@@ -991,6 +1123,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .id("account-vault-password")
+                                .relative()
                                 .w_full()
                                 .px(px(8.0))
                                 .py(px(6.0))
@@ -1009,9 +1142,16 @@ impl SettingsView {
                                     masked,
                                     vault_empty,
                                     vault_field_focused,
+                                    None,
                                     "vault-password-caret",
                                     palette.text,
                                 ))
+                                .children(vault_field_focused.then(|| {
+                                    crate::ui::ime_input_handler(
+                                        cx.entity(),
+                                        self.focus_handle.clone(),
+                                    )
+                                }))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     window.focus(&this.focus_handle, cx);
                                     cx.notify();
@@ -1123,6 +1263,8 @@ impl SettingsView {
         };
 
         let view_focused = self.focus_handle.is_focused(window);
+        let ime_marked_range = self.ime_marked_range.clone();
+        let ime_focus_handle = self.focus_handle.clone();
         let form_view: Option<gpui::AnyElement> = self.account_form.clone().map(|form| {
             let count = form.field_count();
             let focused = form.focused.min(count - 1);
@@ -1151,6 +1293,12 @@ impl SettingsView {
                     palette.text
                 };
                 let show_caret = is_focused && !is_auth_type && view_focused;
+                let masked_secret = is_secret && !raw.is_empty();
+                let marked = if show_caret && !masked_secret {
+                    ime_marked_range.clone()
+                } else {
+                    None
+                };
                 let content = if is_auth_type {
                     div()
                         .flex()
@@ -1165,6 +1313,7 @@ impl SettingsView {
                         display,
                         raw.is_empty(),
                         show_caret,
+                        marked,
                         ("account-form-caret", idx),
                         palette.text,
                     )
@@ -1184,6 +1333,7 @@ impl SettingsView {
                     .child(
                         div()
                             .id(SharedString::new(format!("account-field-{idx}")))
+                            .relative()
                             .w_full()
                             .px(px(8.0))
                             .py(px(5.0))
@@ -1199,6 +1349,12 @@ impl SettingsView {
                             .text_sm()
                             .cursor_pointer()
                             .child(content)
+                            .children(show_caret.then(|| {
+                                crate::ui::ime_input_handler(
+                                    cx.entity(),
+                                    ime_focus_handle.clone(),
+                                )
+                            }))
                             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                                 if let Some(active) = this.account_form.as_mut() {
                                     active.focused = idx;
@@ -1533,6 +1689,7 @@ impl SettingsView {
         match event.keystroke.key.as_str() {
             "escape" => {
                 self.account_form = None;
+                self.ime_marked_range = None;
                 cx.notify();
                 return;
             }
@@ -1546,6 +1703,7 @@ impl SettingsView {
                 } else {
                     1
                 };
+                self.ime_marked_range = None;
                 if let Some(form) = self.account_form.as_mut() {
                     form.focused = ((focused as isize + delta) % count as isize) as usize;
                     form.error = None;
@@ -1554,6 +1712,7 @@ impl SettingsView {
                 return;
             }
             "up" => {
+                self.ime_marked_range = None;
                 if let Some(form) = self.account_form.as_mut() {
                     form.focused = (focused + count - 1) % count;
                     form.error = None;
@@ -1562,6 +1721,7 @@ impl SettingsView {
                 return;
             }
             "down" => {
+                self.ime_marked_range = None;
                 if let Some(form) = self.account_form.as_mut() {
                     form.focused = (focused + 1) % count;
                     form.error = None;
@@ -1577,6 +1737,7 @@ impl SettingsView {
             }
             "backspace" => {
                 if focused != 2 {
+                    self.ime_marked_range = None;
                     if let Some(form) = self.account_form.as_mut() {
                         if let Some(field) = form.field_mut(focused) {
                             field.pop();
@@ -1640,6 +1801,7 @@ impl SettingsView {
         }
         match event.keystroke.key.as_str() {
             "tab" => {
+                self.ime_marked_range = None;
                 let delta = if event.keystroke.modifiers.shift {
                     count as isize - 1
                 } else {
@@ -1651,16 +1813,19 @@ impl SettingsView {
                 return;
             }
             "up" => {
+                self.ime_marked_range = None;
                 self.sync_focused = (self.sync_focused + count - 1) % count;
                 cx.notify();
                 return;
             }
             "down" => {
+                self.ime_marked_range = None;
                 self.sync_focused = (self.sync_focused + 1) % count;
                 cx.notify();
                 return;
             }
             "backspace" => {
+                self.ime_marked_range = None;
                 let index = self.sync_focused.min(count - 1);
                 if let Some(field) = self.sync_field_mut(index) {
                     field.pop();
@@ -1790,6 +1955,8 @@ impl SettingsView {
                 }))
         };
 
+        let ime_marked_range = self.ime_marked_range.clone();
+        let ime_focus_handle = self.focus_handle.clone();
         let fields = (0..field_count).map(|index| {
             let label = self.sync_field_label(index);
             let value = self.sync_field_text(index);
@@ -1812,6 +1979,13 @@ impl SettingsView {
             } else {
                 palette.text
             };
+            let show_caret = is_focused && view_focused;
+            let masked_secret = is_secret && !value.is_empty();
+            let marked = if show_caret && !masked_secret {
+                ime_marked_range.clone()
+            } else {
+                None
+            };
             div()
                 .flex()
                 .flex_col()
@@ -1820,6 +1994,7 @@ impl SettingsView {
                 .child(
                     div()
                         .id(SharedString::new(format!("sync-field-{index}")))
+                        .relative()
                         .w_full()
                         .px(px(8.0))
                         .py(px(5.0))
@@ -1837,10 +2012,17 @@ impl SettingsView {
                         .child(crate::ui::input_text(
                             display,
                             is_empty,
-                            is_focused && view_focused,
+                            show_caret,
+                            marked,
                             ("sync-field-caret", index),
                             palette.text,
                         ))
+                        .children(show_caret.then(|| {
+                            crate::ui::ime_input_handler(
+                                cx.entity(),
+                                ime_focus_handle.clone(),
+                            )
+                        }))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             window.focus(&this.focus_handle, cx);
                             this.sync_focused = index;
@@ -2375,6 +2557,86 @@ fn index_check_history(value: &str) -> Result<usize, ()> {
         .ok()
         .filter(|limit| *limit > 0)
         .ok_or(())
+}
+
+
+impl EntityInputHandler for SettingsView {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let text = self.ime_active_text(window)?;
+        crate::ui::ime_text_for_range(&text, range_utf16, adjusted_range)
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let text = self.ime_active_text(window)?;
+        Some(crate::ui::ime_selected_text_range(&text))
+    }
+
+    fn marked_text_range(
+        &self,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        let text = self.ime_active_text(window)?;
+        crate::ui::ime_marked_text_range(&text, &self.ime_marked_range)
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ime_marked_range = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_edit(range, text, false, window, cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        new_text: &str,
+        _new_selected_range: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_edit(range, new_text, true, window, cx);
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(crate::ui::ime_bounds(element_bounds))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: gpui::Point<Pixels>,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let text = self.ime_active_text(window)?;
+        Some(crate::ui::text_len_utf16(&text))
+    }
 }
 
 impl Focusable for SettingsView {

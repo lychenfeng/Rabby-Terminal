@@ -2,10 +2,11 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use gpui::{
-    prelude::*, div, px, AnyElement, App, ClickEvent, Context, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window,
+    prelude::*, div, px, AnyElement, App, Bounds, ClickEvent, Context, EntityInputHandler,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels,
+    Render, SharedString, StatefulInteractiveElement, Styled, UTF16Selection, Window,
 };
+use std::ops::Range;
 use tabby_ssh::SftpEntry;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -76,6 +77,8 @@ pub struct SftpView {
     active_pane: ActivePane,
     status: Option<(String, bool)>,
     dialog: Option<SftpDialog>,
+    /// UTF-8 byte range of the active IME composition in the dialog input.
+    ime_marked_range: Option<Range<usize>>,
 }
 
 impl SftpView {
@@ -103,6 +106,7 @@ impl SftpView {
             active_pane: ActivePane::Remote,
             status: None,
             dialog: None,
+            ime_marked_range: None,
         }
     }
 
@@ -314,7 +318,42 @@ impl SftpView {
             input: prefill,
             error: None,
         });
+        self.ime_marked_range = None;
         window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn ime_edit(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        mark: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        let Some(dialog) = self.dialog.as_mut() else {
+            return;
+        };
+        if dialog.kind == SftpDialogKind::Delete {
+            return;
+        }
+        let mut marked = self.ime_marked_range.take();
+        if mark {
+            crate::ui::ime_replace_and_mark_text(
+                &mut dialog.input,
+                &mut marked,
+                range_utf16,
+                new_text,
+            );
+        } else {
+            crate::ui::ime_replace_text(&mut dialog.input, &mut marked, range_utf16, new_text);
+        }
+        dialog.error = None;
+        self.ime_marked_range = marked;
+        window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
 
@@ -322,6 +361,7 @@ impl SftpView {
         let Some(dialog) = self.dialog.take() else {
             return;
         };
+        self.ime_marked_range = None;
         let input = dialog.input.trim().to_string();
 
         let validation_error = match dialog.kind {
@@ -455,10 +495,12 @@ impl SftpView {
             match keystroke.key.as_str() {
                 "escape" => {
                     self.dialog = None;
+                    self.ime_marked_range = None;
                     cx.notify();
                 }
                 "enter" => self.submit_dialog(cx),
                 "backspace" => {
+                    self.ime_marked_range = None;
                     if let Some(dialog) = self.dialog.as_mut() {
                         dialog.input.pop();
                         dialog.error = None;
@@ -1076,6 +1118,11 @@ impl SftpView {
         };
         let selected_name = self.remote_selected.clone().unwrap_or_default();
         let show_caret = kind != SftpDialogKind::Delete && self.focus_handle.is_focused(window);
+        let marked = if show_caret {
+            self.ime_marked_range.clone()
+        } else {
+            None
+        };
 
         let body: AnyElement = if kind == SftpDialogKind::Delete {
             div()
@@ -1086,6 +1133,7 @@ impl SftpView {
         } else {
             div()
                 .id("sftp-dialog-input")
+                .relative()
                 .px(px(8.0))
                 .py(px(6.0))
                 .rounded(px(4.0))
@@ -1102,12 +1150,16 @@ impl SftpView {
                     display,
                     is_empty,
                     show_caret,
+                    marked,
                     "sftp-dialog-caret",
                     palette.text_strong,
                 ))
                 .on_click(cx.listener(|this, _, window, cx| {
                     window.focus(&this.focus_handle, cx);
                     cx.notify();
+                }))
+                .children(show_caret.then(|| {
+                    crate::ui::ime_input_handler(cx.entity(), self.focus_handle.clone())
                 }))
                 .into_any_element()
         };
@@ -1200,6 +1252,98 @@ impl SftpView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+
+impl EntityInputHandler for SftpView {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let dialog = self.dialog.as_ref()?;
+        if dialog.kind == SftpDialogKind::Delete {
+            return None;
+        }
+        crate::ui::ime_text_for_range(&dialog.input, range_utf16, adjusted_range)
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let dialog = self.dialog.as_ref()?;
+        if dialog.kind == SftpDialogKind::Delete {
+            return None;
+        }
+        Some(crate::ui::ime_selected_text_range(&dialog.input))
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        let dialog = self.dialog.as_ref()?;
+        if dialog.kind == SftpDialogKind::Delete {
+            return None;
+        }
+        crate::ui::ime_marked_text_range(&dialog.input, &self.ime_marked_range)
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ime_marked_range = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_edit(range, text, false, window, cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        new_text: &str,
+        _new_selected_range: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_edit(range, new_text, true, window, cx);
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(crate::ui::ime_bounds(element_bounds))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: gpui::Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let dialog = self.dialog.as_ref()?;
+        if dialog.kind == SftpDialogKind::Delete {
+            return None;
+        }
+        Some(crate::ui::text_len_utf16(&dialog.input))
     }
 }
 
