@@ -1,25 +1,27 @@
-pub mod profile;
-pub mod group;
+pub mod account;
 pub mod config;
-pub mod tab;
-pub mod split;
-pub mod shell_profile;
-pub mod vault;
 pub mod extension;
 pub mod extension_loader;
+pub mod group;
+pub mod profile;
 pub mod redact;
+pub mod shell_profile;
+pub mod split;
+pub mod tab;
+pub mod vault;
 
-pub use tab::{Tab, TabManager, TabPosition, TabState};
-pub use group::Group;
-pub use split::{SplitDirection, SplitNode, SplitPane, SplitTree};
-pub use shell_profile::{ShellProfile, ShellProfileManager, ShellType};
-pub use vault::{KdfParams, Secret, Vault, VaultFile};
+pub use account::{Account, AccountAuthType};
 pub use extension::{
-    Extension, ExtensionCommand, ExtensionHost, ProfileProviderInfo, SemVer, SettingsPageInfo,
-    ThemeInfo, EXTENSION_API_VERSION, check_compatibility,
+    check_compatibility, Extension, ExtensionCommand, ExtensionHost, ProfileProviderInfo, SemVer,
+    SettingsPageInfo, ThemeInfo, EXTENSION_API_VERSION,
 };
 pub use extension_loader::{
-    DiscoveredExtension, ExtensionManifest, default_extension_dir, discover_extensions,
-    load_extensions,
+    default_extension_dir, discover_extensions, load_extensions, DiscoveredExtension,
+    ExtensionManifest,
 };
-pub use redact::{Redactor, RedactLayer, init_global_redactor, redact_message};
+pub use group::Group;
+pub use redact::{init_global_redactor, redact_message, RedactLayer, Redactor};
+pub use shell_profile::{ShellProfile, ShellProfileManager, ShellType};
+pub use split::{SplitDirection, SplitNode, SplitPane, SplitTree};
+pub use tab::{Tab, TabManager, TabPosition, TabState};
+pub use vault::{KdfParams, Secret, Vault, VaultFile};

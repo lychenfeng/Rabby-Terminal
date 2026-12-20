@@ -25,6 +25,12 @@ pub struct SshOptions {
     pub password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jump_host: Option<String>,
+    /// Saved account used for authentication; resolved at connect time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<Uuid>,
+    /// Transient key passphrase resolved from a saved account. Never serialized.
+    #[serde(skip)]
+    pub private_key_passphrase: Option<String>,
 }
 
 /// Serial connection options
@@ -126,6 +132,25 @@ mod tests {
         let deserialized: Profile = serde_json::from_str(&json).unwrap();
         assert_eq!(profile.name, deserialized.name);
         assert_eq!(profile.profile_type(), ProfileType::Local);
+    }
+
+    #[test]
+    fn test_ssh_account_link_serializes_without_passphrase() {
+        let mut profile = Profile::new_ssh("Box".to_string(), "example.com".to_string());
+        let account_id = Uuid::new_v4();
+        if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
+            ssh.account_id = Some(account_id);
+            ssh.private_key_passphrase = Some("transient-passphrase".to_string());
+        }
+        let json = serde_json::to_string(&profile).unwrap();
+        assert!(json.contains(&account_id.to_string()));
+        assert!(!json.contains("transient-passphrase"));
+        let decoded: Profile = serde_json::from_str(&json).unwrap();
+        let ProfileOptions::Ssh(ssh) = decoded.options else {
+            panic!("expected ssh profile");
+        };
+        assert_eq!(ssh.account_id, Some(account_id));
+        assert!(ssh.private_key_passphrase.is_none());
     }
 
     #[test]

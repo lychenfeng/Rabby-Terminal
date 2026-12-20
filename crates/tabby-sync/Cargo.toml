@@ -22,6 +22,8 @@ keyring = "4.2"
 async-trait = "0.1"
 reqwest = "0.13.5"
 rust-s3 = "0.39.0"
+quick-xml = "0.41"
+urlencoding = "2"
 
 [dev-dependencies]
 serde_yaml = { workspace = true }

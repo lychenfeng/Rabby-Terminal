@@ -1,10 +1,11 @@
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px, rgb, rgba,
+    div, px, rgb, rgba, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use std::collections::HashSet;
 use tabby_core::profile::{Profile, ProfileOptions, ProfileType};
+use tabby_core::Account;
 use tabby_sync::models::Group;
 
 /// Events emitted by the Home page.
@@ -81,6 +82,7 @@ impl ConnectionItem {
 pub struct HomeState {
     pub connections: Vec<ConnectionItem>,
     pub groups: Vec<Group>,
+    pub accounts: Vec<Account>,
     pub search_query: String,
     pub view_mode: HomeViewMode,
 }
@@ -90,6 +92,7 @@ impl HomeState {
         Self {
             connections: Vec::new(),
             groups: Vec::new(),
+            accounts: Vec::new(),
             search_query: String::new(),
             view_mode: HomeViewMode::Grid,
         }
@@ -160,7 +163,9 @@ impl Default for HomeState {
     }
 }
 
-const CONNECTION_FORM_FIELDS: usize = 7;
+const CONNECTION_FORM_FIELDS: usize = 8;
+const CONNECTION_ACCOUNT_FIELD: usize = 6;
+const CONNECTION_GROUP_FIELD: usize = 7;
 
 /// Form state for creating or editing an SSH connection.
 #[derive(Debug, Clone)]
@@ -171,6 +176,7 @@ struct ConnectionForm {
     user: String,
     key_path: String,
     password: String,
+    account_id: Option<uuid::Uuid>,
     group: String,
     focused: usize,
     error: Option<String>,
@@ -185,6 +191,7 @@ impl Default for ConnectionForm {
             user: String::new(),
             key_path: String::new(),
             password: String::new(),
+            account_id: None,
             group: String::new(),
             focused: 0,
             error: None,
@@ -201,6 +208,7 @@ impl ConnectionForm {
             3 => "用户",
             4 => "私钥路径（可选）",
             5 => "密码（可选）",
+            CONNECTION_ACCOUNT_FIELD => "已保存账号（可选，←/→ 或点击切换）",
             _ => "分组（可选）",
         }
     }
@@ -213,6 +221,7 @@ impl ConnectionForm {
             3 => "默认当前系统用户",
             4 => "~/.ssh/id_ed25519",
             5 => "留空时会尝试 ~/.ssh 下的默认私钥",
+            CONNECTION_ACCOUNT_FIELD => "不使用已保存账号",
             _ => "输入分组名，留空表示未分组",
         }
     }
@@ -225,19 +234,21 @@ impl ConnectionForm {
             3 => &self.user,
             4 => &self.key_path,
             5 => &self.password,
+            CONNECTION_ACCOUNT_FIELD => "",
             _ => &self.group,
         }
     }
 
-    fn field_value_mut(&mut self, index: usize) -> &mut String {
+    fn field_value_mut(&mut self, index: usize) -> Option<&mut String> {
         match index {
-            0 => &mut self.name,
-            1 => &mut self.host,
-            2 => &mut self.port,
-            3 => &mut self.user,
-            4 => &mut self.key_path,
-            5 => &mut self.password,
-            _ => &mut self.group,
+            0 => Some(&mut self.name),
+            1 => Some(&mut self.host),
+            2 => Some(&mut self.port),
+            3 => Some(&mut self.user),
+            4 => Some(&mut self.key_path),
+            5 => Some(&mut self.password),
+            CONNECTION_GROUP_FIELD => Some(&mut self.group),
+            _ => None,
         }
     }
 }
@@ -358,6 +369,30 @@ impl HomeView {
         &mut self.state
     }
 
+    /// Replace the saved accounts available to the SSH connection form.
+    pub fn set_accounts(&mut self, accounts: Vec<Account>, cx: &mut Context<Self>) {
+        self.state.accounts = accounts;
+        cx.notify();
+    }
+
+    fn cycle_connection_account(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let total = self.state.accounts.len() + 1;
+        let current = self
+            .connection_form
+            .account_id
+            .and_then(|id| self.state.accounts.iter().position(|a| a.id == id))
+            .map(|position| position + 1)
+            .unwrap_or(0);
+        let next = (current as isize + delta).rem_euclid(total as isize) as usize;
+        self.connection_form.account_id = if next == 0 {
+            None
+        } else {
+            Some(self.state.accounts[next - 1].id)
+        };
+        self.connection_form.error = None;
+        cx.notify();
+    }
+
     pub fn with_on_connect(mut self, f: impl Fn(&Profile) + 'static) -> Self {
         self.on_connect = Some(Box::new(f));
         self
@@ -402,6 +437,12 @@ impl HomeView {
             .as_ref()
             .map(|v| v.is_unlocked())
             .unwrap_or(false)
+    }
+
+    /// Show a transient status message under the search bar.
+    pub fn set_status_message(&mut self, message: String, cx: &mut Context<Self>) {
+        self.status_message = Some(message);
+        cx.notify();
     }
 
     /// Set the sync status shown in the status bar (FR-F17).
@@ -534,6 +575,7 @@ impl HomeView {
             user: ssh.user.clone().unwrap_or_default(),
             key_path: ssh.private_key_path.clone().unwrap_or_default(),
             password: ssh.password.clone().unwrap_or_default(),
+            account_id: ssh.account_id,
             group: group_name,
             focused: 0,
             error: None,
@@ -615,8 +657,8 @@ impl HomeView {
             }
             "up" => {
                 let focused = self.connection_form.focused;
-                self.connection_form.focused = (focused + CONNECTION_FORM_FIELDS - 1)
-                    % CONNECTION_FORM_FIELDS;
+                self.connection_form.focused =
+                    (focused + CONNECTION_FORM_FIELDS - 1) % CONNECTION_FORM_FIELDS;
                 cx.notify();
             }
             "down" => {
@@ -624,14 +666,24 @@ impl HomeView {
                     (self.connection_form.focused + 1) % CONNECTION_FORM_FIELDS;
                 cx.notify();
             }
+            "left" | "right" => {
+                if self.connection_form.focused == CONNECTION_ACCOUNT_FIELD {
+                    let delta = if keystroke.key == "left" { -1 } else { 1 };
+                    self.cycle_connection_account(delta, cx);
+                }
+            }
             "backspace" => {
-                self.connection_form
-                    .field_value_mut(self.connection_form.focused)
-                    .pop();
+                let focused = self.connection_form.focused;
+                if let Some(field) = self.connection_form.field_value_mut(focused) {
+                    field.pop();
+                }
                 self.connection_form.error = None;
                 cx.notify();
             }
             _ => {
+                if self.connection_form.focused == CONNECTION_ACCOUNT_FIELD {
+                    return;
+                }
                 if keystroke.modifiers.platform || keystroke.modifiers.control {
                     return;
                 }
@@ -642,7 +694,9 @@ impl HomeView {
                     return;
                 }
                 let focused = self.connection_form.focused;
-                self.connection_form.field_value_mut(focused).push_str(text);
+                if let Some(field) = self.connection_form.field_value_mut(focused) {
+                    field.push_str(text);
+                }
                 self.connection_form.error = None;
                 cx.notify();
             }
@@ -662,8 +716,7 @@ impl HomeView {
             value => match value.parse::<u16>() {
                 Ok(port) if port > 0 => Some(port),
                 _ => {
-                    self.connection_form.error =
-                        Some("端口必须是 1-65535 之间的数字".to_string());
+                    self.connection_form.error = Some("端口必须是 1-65535 之间的数字".to_string());
                     self.connection_form.focused = 2;
                     cx.notify();
                     return;
@@ -675,9 +728,41 @@ impl HomeView {
             "" => host.clone(),
             value => value.to_string(),
         };
-        let user = self.connection_form.user.trim().to_string();
-        let key_path = self.connection_form.key_path.trim().to_string();
-        let password = self.connection_form.password.clone();
+        let selected_account = match self.connection_form.account_id {
+            Some(account_id) => match self
+                .state
+                .accounts
+                .iter()
+                .find(|account| account.id == account_id)
+                .cloned()
+            {
+                Some(account) => Some(account),
+                None => {
+                    self.connection_form.error =
+                        Some("所选账号已不存在，请重新选择或新建账号".to_string());
+                    self.connection_form.focused = CONNECTION_ACCOUNT_FIELD;
+                    cx.notify();
+                    return;
+                }
+            },
+            None => None,
+        };
+        let user = if let Some(ref account) = selected_account {
+            account.username.clone()
+        } else {
+            self.connection_form.user.trim().to_string()
+        };
+        let key_path = if selected_account.is_some() {
+            String::new()
+        } else {
+            self.connection_form.key_path.trim().to_string()
+        };
+        let password = if selected_account.is_some() {
+            String::new()
+        } else {
+            self.connection_form.password.clone()
+        };
+        let account_id = selected_account.as_ref().map(|account| account.id);
         let group_id = match self.connection_form.group.trim() {
             "" => None,
             group_name => {
@@ -719,6 +804,7 @@ impl HomeView {
                     } else {
                         Some(password)
                     };
+                    ssh.account_id = account_id;
                 }
                 item.profile.group_id = group_id;
             }
@@ -736,6 +822,7 @@ impl HomeView {
                 if !password.is_empty() {
                     ssh.password = Some(password);
                 }
+                ssh.account_id = account_id;
             }
             profile.group_id = group_id;
             self.state.add_profile(profile);
@@ -768,12 +855,7 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(group) = self
-            .state
-            .groups
-            .iter()
-            .find(|group| group.id == group_id)
-        else {
+        let Some(group) = self.state.groups.iter().find(|group| group.id == group_id) else {
             return;
         };
         let name = group.name.clone();
@@ -1211,19 +1293,8 @@ impl HomeView {
             .gap(px(6.0))
             .border_t_1()
             .border_color(rgb(0x3e3e42))
-            .child(
-                div()
-                    .w(px(8.0))
-                    .h(px(8.0))
-                    .rounded_full()
-                    .bg(dot_color),
-            )
-            .child(
-                div()
-                    .text_color(text_color)
-                    .text_xs()
-                    .child(label),
-            )
+            .child(div().w(px(8.0)).h(px(8.0)).rounded_full().bg(dot_color))
+            .child(div().text_color(text_color).text_xs().child(label))
             .into_any_element()
     }
 
@@ -1293,12 +1364,9 @@ impl HomeView {
                     .text_lg()
                     .child("还没有连接"),
             )
-            .child(
-                div()
-                    .text_color(rgb(0x858585))
-                    .text_sm()
-                    .child("点击右上角「＋ 新建连接」添加 SSH 连接，或「导入 SSH 配置」从 ~/.ssh/config 导入"),
-            )
+            .child(div().text_color(rgb(0x858585)).text_sm().child(
+                "点击右上角「＋ 新建连接」添加 SSH 连接，或「导入 SSH 配置」从 ~/.ssh/config 导入",
+            ))
             .child(
                 div()
                     .text_color(rgb(0x858585))
@@ -1444,12 +1512,8 @@ impl HomeView {
                         .into_any_element()
                 } else {
                     match view_mode {
-                        HomeViewMode::Grid => {
-                            Self::render_grid(items, cx).into_any_element()
-                        }
-                        HomeViewMode::List => {
-                            Self::render_list(items, cx).into_any_element()
-                        }
+                        HomeViewMode::Grid => Self::render_grid(items, cx).into_any_element(),
+                        HomeViewMode::List => Self::render_list(items, cx).into_any_element(),
                     }
                 };
 
@@ -1461,31 +1525,22 @@ impl HomeView {
         connections: &[(ConnectionItem, usize)],
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
-        div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(12.0))
-            .children(
-                connections
-                    .iter()
-                    .map(|(conn, index)| Self::render_card(conn, *index, cx)),
-            )
+        div().flex().flex_row().flex_wrap().gap(px(12.0)).children(
+            connections
+                .iter()
+                .map(|(conn, index)| Self::render_card(conn, *index, cx)),
+        )
     }
 
     fn render_list(
         connections: &[(ConnectionItem, usize)],
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .children(
-                connections
-                    .iter()
-                    .map(|(conn, index)| Self::render_row(conn, *index, cx)),
-            )
+        div().flex().flex_col().gap(px(4.0)).children(
+            connections
+                .iter()
+                .map(|(conn, index)| Self::render_row(conn, *index, cx)),
+        )
     }
 
     fn render_card(
@@ -1590,11 +1645,7 @@ impl HomeView {
                     this.open_context_menu(index, event.position, cx);
                 }),
             )
-            .child(
-                div()
-                    .text_color(rgb(0x007acc))
-                    .child(conn.type_icon()),
-            )
+            .child(div().text_color(rgb(0x007acc)).child(conn.type_icon()))
             .child(
                 div()
                     .text_color(rgb(0xdddddd))
@@ -1667,13 +1718,22 @@ impl HomeView {
                     )
                     .children((0..CONNECTION_FORM_FIELDS).map(|idx| {
                         let is_focused = form.focused == idx;
-                        let raw = form.field_value(idx);
+                        let raw: String = if idx == CONNECTION_ACCOUNT_FIELD {
+                            form.account_id
+                                .and_then(|id| {
+                                    self.state.accounts.iter().find(|account| account.id == id)
+                                })
+                                .map(|account| format!("{} (@{})", account.name, account.username))
+                                .unwrap_or_default()
+                        } else {
+                            form.field_value(idx).to_string()
+                        };
                         let display = if idx == 5 && !raw.is_empty() {
                             "•".repeat(raw.chars().count())
                         } else if raw.is_empty() {
                             ConnectionForm::field_placeholder(idx).to_string()
                         } else {
-                            raw.to_string()
+                            raw.clone()
                         };
                         let text_color = if raw.is_empty() {
                             rgb(0x6f6f6f)
@@ -1689,7 +1749,11 @@ impl HomeView {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.connection_form.focused = idx;
                                 window.focus(&this.focus_handle, cx);
-                                cx.notify();
+                                if idx == CONNECTION_ACCOUNT_FIELD {
+                                    this.cycle_connection_account(1, cx);
+                                } else {
+                                    cx.notify();
+                                }
                             }))
                             .child(
                                 div()
@@ -1761,7 +1825,11 @@ impl HomeView {
                                     .text_sm()
                                     .text_color(rgb(0xffffff))
                                     .hover(|style| style.bg(rgb(0x1a8ad4)))
-                                    .child(if is_editing { "保存修改" } else { "保存连接" })
+                                    .child(if is_editing {
+                                        "保存修改"
+                                    } else {
+                                        "保存连接"
+                                    })
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_connection_form(window, cx);
                                     })),
@@ -1863,27 +1931,23 @@ impl HomeView {
                             })),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .justify_end()
-                            .child(
-                                div()
-                                    .id("group-pick-cancel")
-                                    .px(px(12.0))
-                                    .py(px(6.0))
-                                    .rounded(px(4.0))
-                                    .cursor_pointer()
-                                    .bg(rgb(0x3a3a3d))
-                                    .text_sm()
-                                    .text_color(rgb(0xcccccc))
-                                    .hover(|style| style.bg(rgb(0x4a4a4e)))
-                                    .child("取消")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.group_picker = None;
-                                        cx.notify();
-                                    })),
-                            ),
+                        div().flex().flex_row().justify_end().child(
+                            div()
+                                .id("group-pick-cancel")
+                                .px(px(12.0))
+                                .py(px(6.0))
+                                .rounded(px(4.0))
+                                .cursor_pointer()
+                                .bg(rgb(0x3a3a3d))
+                                .text_sm()
+                                .text_color(rgb(0xcccccc))
+                                .hover(|style| style.bg(rgb(0x4a4a4e)))
+                                .child("取消")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.group_picker = None;
+                                    cx.notify();
+                                })),
+                        ),
                     ),
             )
             .into_any_element()
@@ -1894,7 +1958,11 @@ impl HomeView {
             return div().into_any_element();
         };
         let is_rename = dialog.group_id.is_some();
-        let title = if is_rename { "重命名分组" } else { "新建分组" };
+        let title = if is_rename {
+            "重命名分组"
+        } else {
+            "新建分组"
+        };
         let display = if dialog.name.is_empty() {
             "输入分组名称".to_string()
         } else {
@@ -2042,7 +2110,10 @@ mod tests {
     fn test_home_state_search_filter() {
         let mut state = HomeState::new();
         state.add_profile(Profile::new_local("My Server".to_string()));
-        state.add_profile(Profile::new_ssh("Dev Box".to_string(), "dev.example.com".to_string()));
+        state.add_profile(Profile::new_ssh(
+            "Dev Box".to_string(),
+            "dev.example.com".to_string(),
+        ));
 
         state.search_query = "dev".to_string();
         let filtered = state.filtered_connections();
@@ -2180,7 +2251,9 @@ mod tests {
         let path = dir.path().join("vault.json");
         let mut vault = tabby_core::Vault::new(path);
         vault.initialize("master-pw").unwrap();
-        vault.put("k", tabby_core::Secret::from_string("v")).unwrap();
+        vault
+            .put("k", tabby_core::Secret::from_string("v"))
+            .unwrap();
 
         // Lock clears secrets.
         vault.lock();

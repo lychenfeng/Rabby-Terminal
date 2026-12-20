@@ -18,8 +18,11 @@ pub enum SyncResult {
     Pulled { payload: SyncPayload },
     /// No changes to sync.
     UpToDate,
-    /// Conflict detected; local changes win (last-write-wins, FR-F05).
-    ConflictResolvedLocally,
+    /// Remote changes were merged into local state and uploaded (FR-F05).
+    Merged {
+        report: MergeReport,
+        snapshot_path: String,
+    },
 }
 
 /// The current sync status.
@@ -36,26 +39,33 @@ pub struct SyncFlow {
     backend: Box<dyn Backend>,
     namespace: String,
     master_password: String,
+    history_limit: usize,
     status: SyncStatus,
 }
 
 impl SyncFlow {
-    pub fn new(
-        backend: Box<dyn Backend>,
-        namespace: String,
-        master_password: String,
-    ) -> Self {
+    pub fn new(backend: Box<dyn Backend>, namespace: String, master_password: String) -> Self {
         Self {
             backend,
             namespace,
             master_password,
+            history_limit: DEFAULT_HISTORY_LIMIT,
             status: SyncStatus::Disabled,
         }
     }
 
+    /// Configure how many historical snapshots to keep (FR-O02).
+    pub fn with_history_limit(mut self, limit: usize) -> Self {
+        self.history_limit = limit.max(1);
+        self
+    }
+
     /// Enable sync: test the backend and upload the first snapshot (FR-F01).
     pub async fn enable(&mut self, payload: &SyncPayload) -> Result<SyncResult> {
-        self.backend.test().await.context("Backend connectivity test failed")?;
+        self.backend
+            .test()
+            .await
+            .context("Backend connectivity test failed")?;
         self.status = SyncStatus::Enabled;
         self.push(payload).await
     }
@@ -75,8 +85,8 @@ impl SyncFlow {
         let (manifest, blob) = encrypt_payload(payload, &self.master_password, &kdf)
             .context("Failed to encrypt payload")?;
 
-        let manifest_json = serde_json::to_string_pretty(&manifest)
-            .context("Failed to serialize manifest")?;
+        let manifest_json =
+            serde_json::to_string_pretty(&manifest).context("Failed to serialize manifest")?;
 
         let timestamp = timestamp_now();
         let device = crate::device_info();
@@ -84,11 +94,8 @@ impl SyncFlow {
         // Upload to history first (atomic: temp then rename isn't possible on all
         // backends, so we upload history then latest).
         let hist_path = history_path(&self.namespace, &timestamp, &device.id);
-        let hist_manifest_path = crate::layout::history_manifest_path(
-            &self.namespace,
-            &timestamp,
-            &device.id,
-        );
+        let hist_manifest_path =
+            crate::layout::history_manifest_path(&self.namespace, &timestamp, &device.id);
 
         self.backend.put(&hist_path, &blob).await?;
         self.backend
@@ -119,22 +126,41 @@ impl SyncFlow {
         let latest = latest_path(&self.namespace);
         let latest_manifest = latest_manifest_path(&self.namespace);
 
-        // Check if a remote snapshot exists.
-        let remote = match self.backend.get(&latest).await {
-            Ok(data) => data,
-            Err(_) => {
-                self.status = SyncStatus::Enabled;
-                return Ok(SyncResult::UpToDate);
+        // Distinguish "no snapshot yet" from connectivity/auth errors.
+        let exists = match self.backend.exists(&latest).await {
+            Ok(exists) => exists,
+            Err(error) => {
+                self.status = SyncStatus::Error(error.to_string());
+                return Err(error).context("Failed to check remote snapshot");
             }
         };
+        if !exists {
+            self.status = SyncStatus::Enabled;
+            return Ok(SyncResult::UpToDate);
+        }
 
-        let manifest_json = self
-            .backend
-            .get(&latest_manifest)
-            .await
-            .context("Failed to read remote manifest")?;
-        let manifest: Manifest = serde_json::from_slice(&manifest_json)
-            .context("Failed to parse remote manifest")?;
+        let remote = match self.backend.get(&latest).await {
+            Ok(data) => data,
+            Err(error) => {
+                self.status = SyncStatus::Error(error.to_string());
+                return Err(error).context("Failed to read remote snapshot");
+            }
+        };
+        let manifest_json = match self.backend.get(&latest_manifest).await {
+            Ok(data) => data,
+            Err(error) => {
+                self.status = SyncStatus::Error(error.to_string());
+                return Err(error).context("Failed to read remote manifest");
+            }
+        };
+        let manifest: Manifest = match serde_json::from_slice(&manifest_json) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                self.status =
+                    SyncStatus::Error(format!("Failed to parse remote manifest: {error}"));
+                return Err(error).context("Failed to parse remote manifest");
+            }
+        };
 
         // Verify schema version (FR-O03 / NFR-09).
         if manifest.schema_version > 1 {
@@ -148,33 +174,43 @@ impl SyncFlow {
             );
         }
 
-        let payload = decrypt_payload(&manifest, &remote, &self.master_password)
-            .context("Failed to decrypt remote payload")?;
+        let payload = match decrypt_payload(&manifest, &remote, &self.master_password) {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.status = SyncStatus::Error(error.to_string());
+                return Err(error).context("Failed to decrypt remote payload");
+            }
+        };
 
         self.status = SyncStatus::Enabled;
         Ok(SyncResult::Pulled { payload })
     }
 
-    /// Bidirectional sync: pull remote, merge, push local (FR-F05).
+    /// Bidirectional sync: pull remote, merge by stable ID, push merged
+    /// state back (FR-F05, FR-R02).
     ///
-    /// Uses last-write-wins: the remote payload (if newer) replaces local;
-    /// otherwise local is pushed.
-    pub async fn sync(&mut self, local: &SyncPayload) -> Result<SyncResult> {
+    /// Merge is last-write-wins per entry: matching IDs take the remote
+    /// version, new remote entries are appended, and local-only entries are
+    /// kept. The merged payload is returned via out-parameter and uploaded so
+    /// both sides converge.
+    pub async fn sync(&mut self, local: &mut SyncPayload) -> Result<SyncResult> {
         // Try to pull first.
         match self.pull().await {
-            Ok(SyncResult::Pulled { payload: _remote }) => {
-                // Last-write-wins: remote wins for now. A future iteration
-                // could compare timestamps and merge.
-                self.status = SyncStatus::Enabled;
-                Ok(SyncResult::ConflictResolvedLocally)
+            Ok(SyncResult::Pulled { payload: remote }) => {
+                let report = Self::merge_payloads(local, &remote);
+                match self.push(local).await? {
+                    SyncResult::Pushed { snapshot_path } => Ok(SyncResult::Merged {
+                        report,
+                        snapshot_path,
+                    }),
+                    other => Ok(other),
+                }
             }
             Ok(SyncResult::UpToDate) => {
                 // No remote snapshot; push local.
                 self.push(local).await
             }
-            Ok(SyncResult::Pushed { .. }) | Ok(SyncResult::ConflictResolvedLocally) => {
-                Ok(SyncResult::UpToDate)
-            }
+            Ok(other) => Ok(other),
             Err(e) => {
                 // Backend unreachable (FR-F07): work offline, report error.
                 self.status = SyncStatus::Error(e.to_string());
@@ -186,7 +222,7 @@ impl SyncFlow {
     /// Prune old history snapshots, keeping at most DEFAULT_HISTORY_LIMIT.
     async fn prune_old_history(&mut self) -> Result<()> {
         let all = self.backend.list(&self.namespace).await?;
-        let to_remove = prune_history(&all, &self.namespace, DEFAULT_HISTORY_LIMIT);
+        let to_remove = prune_history(&all, &self.namespace, self.history_limit);
         for path in to_remove {
             let _ = self.backend.delete(&path).await;
             let _ = self
@@ -213,6 +249,8 @@ impl SyncFlow {
                     profiles_updated: 0,
                     groups_added: 0,
                     groups_updated: 0,
+                    accounts_added: 0,
+                    accounts_updated: 0,
                     secrets_added: 0,
                     secrets_updated: 0,
                     message: "No remote snapshot to restore".to_string(),
@@ -224,6 +262,8 @@ impl SyncFlow {
                     profiles_updated: 0,
                     groups_added: 0,
                     groups_updated: 0,
+                    accounts_added: 0,
+                    accounts_updated: 0,
                     secrets_added: 0,
                     secrets_updated: 0,
                     message: "Unexpected sync result".to_string(),
@@ -236,15 +276,59 @@ impl SyncFlow {
             profiles_updated: 0,
             groups_added: payload.groups.len(),
             groups_updated: 0,
+            accounts_added: payload.accounts.len(),
+            accounts_updated: 0,
             secrets_added: payload.secrets.len(),
             secrets_updated: 0,
             message: format!(
-                "Restored {} profiles, {} groups, {} secrets",
+                "Restored {} profiles, {} groups, {} accounts, {} secrets",
                 payload.profiles.len(),
                 payload.groups.len(),
+                payload.accounts.len(),
                 payload.secrets.len()
             ),
         })
+    }
+
+    /// Pull the latest remote payload and merge it into `local` (FR-R01..R03).
+    ///
+    /// Unlike [`Self::restore`], this applies the merge in place so the caller
+    /// can persist the restored profiles, groups and secrets.
+    pub async fn restore_into(&mut self, local: &mut SyncPayload) -> Result<RestoreReport> {
+        match self.pull().await? {
+            SyncResult::Pulled { payload } => {
+                let merge = Self::merge_payloads(local, &payload);
+                Ok(RestoreReport {
+                    profiles_added: merge.profiles_added,
+                    profiles_updated: merge.profiles_updated,
+                    groups_added: merge.groups_added,
+                    groups_updated: merge.groups_updated,
+                    accounts_added: merge.accounts_added,
+                    accounts_updated: merge.accounts_updated,
+                    secrets_added: merge.secrets_added,
+                    secrets_updated: merge.secrets_updated,
+                    message: format!(
+                        "已还原：新增 {} 个配置、更新 {} 个配置，新增 {} 个分组、更新 {} 个分组，新增 {} 个账号、更新 {} 个账号，新增 {} 个凭据、更新 {} 个凭据",
+                        merge.profiles_added,
+                        merge.profiles_updated,
+                        merge.groups_added,
+                        merge.groups_updated,
+                        merge.accounts_added,
+                        merge.accounts_updated,
+                        merge.secrets_added,
+                        merge.secrets_updated,
+                    ),
+                })
+            }
+            SyncResult::UpToDate => Ok(RestoreReport {
+                message: "远端没有可还原的快照".to_string(),
+                ..RestoreReport::default()
+            }),
+            _ => Ok(RestoreReport {
+                message: "意外的同步结果".to_string(),
+                ..RestoreReport::default()
+            }),
+        }
     }
 
     /// Merge a remote payload into local state idempotently (FR-R02).
@@ -286,13 +370,27 @@ impl SyncFlow {
             }
         }
 
+        // Merge accounts by id.
+        for remote_account in &remote.accounts {
+            match local
+                .accounts
+                .iter_mut()
+                .find(|a| a.id == remote_account.id)
+            {
+                Some(existing) => {
+                    *existing = remote_account.clone();
+                    report.accounts_updated += 1;
+                }
+                None => {
+                    local.accounts.push(remote_account.clone());
+                    report.accounts_added += 1;
+                }
+            }
+        }
+
         // Merge secrets by id.
         for remote_secret in &remote.secrets {
-            match local
-                .secrets
-                .iter_mut()
-                .find(|s| s.id == remote_secret.id)
-            {
+            match local.secrets.iter_mut().find(|s| s.id == remote_secret.id) {
                 Some(existing) => {
                     *existing = remote_secret.clone();
                     report.secrets_updated += 1;
@@ -323,6 +421,8 @@ pub struct RestoreReport {
     pub profiles_updated: usize,
     pub groups_added: usize,
     pub groups_updated: usize,
+    pub accounts_added: usize,
+    pub accounts_updated: usize,
     pub secrets_added: usize,
     pub secrets_updated: usize,
     pub message: String,
@@ -335,6 +435,8 @@ pub struct MergeReport {
     pub profiles_updated: usize,
     pub groups_added: usize,
     pub groups_updated: usize,
+    pub accounts_added: usize,
+    pub accounts_updated: usize,
     pub secrets_added: usize,
     pub secrets_updated: usize,
 }
@@ -419,9 +521,7 @@ mod tests {
 
         flow.enable(&test_payload()).await.unwrap();
 
-        // Try to pull with a different flow (wrong password).
-        let dir2 = TempDir::new().unwrap();
-        // Copy the backend data by re-using the same dir.
+        // Try to pull with a different flow (wrong password) on the same dir.
         let backend2 = LocalDirBackend::new(dir.path().to_path_buf());
         let mut flow2 = SyncFlow::new(
             Box::new(backend2),
@@ -442,8 +542,72 @@ mod tests {
         );
 
         // Sync with no remote: should push local.
-        let result = flow.sync(&test_payload()).await.unwrap();
-        assert!(matches!(result, SyncResult::Pushed { .. } | SyncResult::UpToDate));
+        let mut payload = test_payload();
+        let result = flow.sync(&mut payload).await.unwrap();
+        assert!(matches!(result, SyncResult::Pushed { .. }));
+    }
+
+    #[tokio::test]
+    async fn test_sync_flow_sync_merges_remote_entries() {
+        let dir = TempDir::new().unwrap();
+        let backend = LocalDirBackend::new(dir.path().to_path_buf());
+        let mut flow = SyncFlow::new(
+            Box::new(backend),
+            "merge-ns".to_string(),
+            "password".to_string(),
+        );
+
+        let mut remote_payload = test_payload();
+        remote_payload.groups.push(Group::new("Remote Only"));
+        flow.enable(&remote_payload).await.unwrap();
+
+        let mut local = SyncPayload::new();
+        local.groups.push(Group::new("Local Only"));
+        let result = flow.sync(&mut local).await.unwrap();
+        match result {
+            SyncResult::Merged { report, .. } => {
+                assert_eq!(report.groups_added, 2);
+                assert_eq!(report.groups_updated, 0);
+            }
+            other => panic!("Expected Merged result, got {:?}", other),
+        }
+        assert_eq!(local.groups.len(), 3);
+
+        // Remote now contains merged state.
+        match flow.pull().await.unwrap() {
+            SyncResult::Pulled { payload } => {
+                assert_eq!(payload.groups.len(), 3);
+                assert!(payload.groups.iter().any(|g| g.name == "Local Only"));
+            }
+            other => panic!("Expected Pulled result, got {:?}", other),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_restore_into_applies_merge() {
+        let dir = TempDir::new().unwrap();
+        let backend = LocalDirBackend::new(dir.path().to_path_buf());
+        let mut flow = SyncFlow::new(
+            Box::new(backend),
+            "restore-into-ns".to_string(),
+            "password".to_string(),
+        );
+
+        let mut remote = test_payload();
+        remote.groups.push(Group::new("Second"));
+        flow.enable(&remote).await.unwrap();
+
+        let mut local = SyncPayload::new();
+        local.groups.push(Group::new("Local Group"));
+        let report = flow.restore_into(&mut local).await.unwrap();
+        assert_eq!(report.groups_added, 2);
+        assert_eq!(local.groups.len(), 3);
+
+        // Restoring again is idempotent.
+        let report = flow.restore_into(&mut local).await.unwrap();
+        assert_eq!(report.groups_added, 0);
+        assert_eq!(report.groups_updated, 2);
+        assert_eq!(local.groups.len(), 3);
     }
 
     #[tokio::test]
@@ -524,12 +688,16 @@ mod tests {
 
         let mut local = SyncPayload::new();
         local.groups.push(Group::new("Local Group"));
-        local.profiles.push(Profile::new_local("Local Profile".to_string()));
+        local
+            .profiles
+            .push(Profile::new_local("Local Profile".to_string()));
 
         let mut remote = SyncPayload::new();
         // Same group id as local? No — different ids, so it's added.
         remote.groups.push(Group::new("Remote Group"));
-        remote.profiles.push(Profile::new_local("Remote Profile".to_string()));
+        remote
+            .profiles
+            .push(Profile::new_local("Remote Profile".to_string()));
         remote
             .secrets
             .push(SecretRecord::new(SecretKind::Password, vec![1, 2, 3]));
@@ -556,11 +724,36 @@ mod tests {
     }
 
     #[test]
+    fn test_merge_payloads_accounts_idempotent() {
+        use crate::models::Account;
+
+        let mut local = SyncPayload::new();
+        local
+            .accounts
+            .push(Account::new("Local".to_string(), "local".to_string()));
+
+        let mut remote = SyncPayload::new();
+        remote
+            .accounts
+            .push(Account::new("Remote".to_string(), "remote".to_string()));
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert_eq!(report.accounts_added, 1);
+        assert_eq!(report.accounts_updated, 0);
+        assert_eq!(local.accounts.len(), 2);
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert_eq!(report.accounts_added, 0);
+        assert_eq!(report.accounts_updated, 1);
+        assert_eq!(local.accounts.len(), 2);
+    }
+
+    #[test]
     fn test_merge_payloads_updates_existing() {
         use crate::models::Group;
 
         let mut local = SyncPayload::new();
-        let mut group = Group::new("Old Name");
+        let group = Group::new("Old Name");
         let gid = group.id;
         local.groups.push(group);
 

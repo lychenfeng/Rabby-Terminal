@@ -3,9 +3,9 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::tty;
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, div, px, rgb,
+    div, px, rgb, AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window,
 };
 use std::sync::{Arc, Mutex};
 use tabby_core::profile::{Profile, ProfileOptions};
@@ -13,8 +13,8 @@ use tabby_core::split::{SplitDirection, SplitTree};
 use tabby_local::ShellDetector;
 use tabby_terminal::color::ColorScheme;
 use tabby_terminal::terminal::TerminalSize;
-use tabby_terminal::vterm::{ChannelListener, TerminalCore};
 use tabby_terminal::view::{InputWriter, TerminalView, TerminalViewConfig};
+use tabby_terminal::vterm::{ChannelListener, TerminalCore};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
@@ -86,12 +86,14 @@ impl LocalPtySession {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
-        let _ = self.sender.send(Msg::Resize(alacritty_terminal::event::WindowSize {
-            num_lines: rows,
-            num_cols: cols,
-            cell_width: 0,
-            cell_height: 0,
-        }));
+        let _ = self
+            .sender
+            .send(Msg::Resize(alacritty_terminal::event::WindowSize {
+                num_lines: rows,
+                num_cols: cols,
+                cell_width: 0,
+                cell_height: 0,
+            }));
     }
 
     pub fn shutdown(&self) {
@@ -206,9 +208,11 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Self {
         let settings_subscription =
-            cx.subscribe(&settings, |this, _settings, _event: &SettingsEvent, cx| {
-                this.show_settings = false;
-                cx.notify();
+            cx.subscribe(&settings, |this, _settings, event: &SettingsEvent, cx| {
+                if matches!(event, SettingsEvent::Close) {
+                    this.show_settings = false;
+                    cx.notify();
+                }
             });
         Self {
             focus_handle: cx.focus_handle(),
@@ -238,9 +242,7 @@ impl WorkspaceView {
     pub fn open_profile(&mut self, profile: &Profile, cx: &mut Context<Self>) {
         let title = profile.name.clone();
         let tab = match &profile.options {
-            ProfileOptions::Local { command } => {
-                self.build_local_tab(title, command.clone(), cx)
-            }
+            ProfileOptions::Local { command } => self.build_local_tab(title, command.clone(), cx),
             ProfileOptions::Ssh(_) => self.build_ssh_tab(profile, title, cx),
             ProfileOptions::Serial(serial) => self.build_message_tab(
                 title,
@@ -291,10 +293,7 @@ impl WorkspaceView {
         let (shell, args) = if let Some(command) = command.filter(|c| !c.trim().is_empty()) {
             #[cfg(target_os = "windows")]
             {
-                (
-                    "cmd.exe".to_string(),
-                    vec!["/C".to_string(), command],
-                )
+                ("cmd.exe".to_string(), vec!["/C".to_string(), command])
             }
             #[cfg(not(target_os = "windows"))]
             {
@@ -433,9 +432,7 @@ impl WorkspaceView {
         let mut core = TerminalCore::with_history(size, &scheme, 10_000);
         let text = format!("\x1b[33m{message}\x1b[0m\r\n");
         core.input(text.as_bytes());
-        let terminal = cx.new(|cx| {
-            TerminalView::new(core, TerminalViewConfig::default(), cx)
-        });
+        let terminal = cx.new(|cx| TerminalView::new(core, TerminalViewConfig::default(), cx));
         TabEntry {
             id: Uuid::new_v4(),
             title: SharedString::new(title),

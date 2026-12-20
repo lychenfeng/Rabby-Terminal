@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Application settings
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -9,6 +9,8 @@ pub struct AppSettings {
     pub appearance: AppearanceSettings,
     pub ssh: SshSettings,
     pub general: GeneralSettings,
+    #[serde(default)]
+    pub sync: SyncSettings,
 }
 
 impl Default for AppSettings {
@@ -18,6 +20,88 @@ impl Default for AppSettings {
             appearance: AppearanceSettings::default(),
             ssh: SshSettings::default(),
             general: GeneralSettings::default(),
+            sync: SyncSettings::default(),
+        }
+    }
+}
+
+/// Configuration sync settings (FR-SY01, FR-SY02, FR-SY04, FR-D05).
+///
+/// Only non-secret fields are persisted here. Backend credentials (WebDAV
+/// password/token, S3 access/secret keys) live in the OS keychain via
+/// `tabby_sync::store_secret`, and the master password is never persisted by
+/// default (FR-E02, FR-E05, FR-E06).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncSettings {
+    /// Master switch for sync (status bar shows enabled/disabled).
+    #[serde(default)]
+    pub enabled: bool,
+    /// Automatically sync after local configuration changes.
+    #[serde(default = "default_true")]
+    pub auto_sync: bool,
+    /// Active backend kind: "webdav", "s3" or "local".
+    #[serde(default = "default_backend")]
+    pub backend: String,
+    /// Remote object namespace/prefix (FR-O01).
+    #[serde(default = "default_namespace")]
+    pub namespace: String,
+    /// Number of historical snapshots to retain (FR-O02).
+    #[serde(default = "default_history_limit")]
+    pub history_limit: usize,
+
+    #[serde(default)]
+    pub webdav_url: String,
+    #[serde(default)]
+    pub webdav_username: String,
+
+    #[serde(default)]
+    pub s3_endpoint: String,
+    #[serde(default = "default_s3_region")]
+    pub s3_region: String,
+    #[serde(default)]
+    pub s3_bucket: String,
+    #[serde(default = "default_true")]
+    pub s3_path_style: bool,
+
+    #[serde(default)]
+    pub local_path: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_backend() -> String {
+    "webdav".to_string()
+}
+
+fn default_namespace() -> String {
+    "tabby".to_string()
+}
+
+fn default_history_limit() -> usize {
+    10
+}
+
+fn default_s3_region() -> String {
+    "us-east-1".to_string()
+}
+
+impl Default for SyncSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_sync: true,
+            backend: default_backend(),
+            namespace: default_namespace(),
+            history_limit: default_history_limit(),
+            webdav_url: String::new(),
+            webdav_username: String::new(),
+            s3_endpoint: String::new(),
+            s3_region: default_s3_region(),
+            s3_bucket: String::new(),
+            s3_path_style: true,
+            local_path: String::new(),
         }
     }
 }
@@ -144,7 +228,10 @@ impl SettingsManager {
 
     /// Load settings from file
     pub fn load(&mut self) -> anyhow::Result<()> {
-        let path = self.path.as_ref().ok_or_else(|| anyhow::anyhow!("No path specified"))?;
+        let path = self
+            .path
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No path specified"))?;
 
         if !path.exists() {
             return Ok(());
@@ -166,7 +253,10 @@ impl SettingsManager {
 
     /// Save settings to file
     pub fn save(&self) -> anyhow::Result<()> {
-        let path = self.path.as_ref().ok_or_else(|| anyhow::anyhow!("No path specified"))?;
+        let path = self
+            .path
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No path specified"))?;
 
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -263,8 +353,52 @@ mod tests {
 
         manager.save().unwrap();
 
-        let mut loaded = SettingsManager::from_file(path).unwrap();
+        let loaded = SettingsManager::from_file(path).unwrap();
         assert_eq!(loaded.settings().terminal.font_size, 18.0);
+    }
+
+    #[test]
+    fn test_sync_settings_defaults() {
+        let settings = AppSettings::default();
+        assert!(!settings.sync.enabled);
+        assert_eq!(settings.sync.backend, "webdav");
+        assert_eq!(settings.sync.namespace, "tabby");
+        assert_eq!(settings.sync.history_limit, 10);
+        assert_eq!(settings.sync.s3_region, "us-east-1");
+    }
+
+    #[test]
+    fn test_sync_settings_roundtrip() {
+        let temp_dir = TempDir::new().unwrap();
+        let path = temp_dir.path().join("settings.yaml");
+
+        let mut manager = SettingsManager::new();
+        manager.path = Some(path.clone());
+        manager.settings_mut().sync.backend = "s3".to_string();
+        manager.settings_mut().sync.s3_bucket = "my-bucket".to_string();
+        manager.settings_mut().sync.s3_path_style = false;
+        manager.settings_mut().sync.namespace = "home/tabby".to_string();
+        manager.save().unwrap();
+
+        let loaded = SettingsManager::from_file(path).unwrap();
+        assert_eq!(loaded.settings().sync.backend, "s3");
+        assert_eq!(loaded.settings().sync.s3_bucket, "my-bucket");
+        assert!(!loaded.settings().sync.s3_path_style);
+        assert_eq!(loaded.settings().sync.namespace, "home/tabby");
+    }
+
+    #[test]
+    fn test_old_settings_without_sync_section_loads_defaults() {
+        let temp_dir = TempDir::new().unwrap();
+        let path = temp_dir.path().join("settings.yaml");
+        let mut value = serde_yaml::to_value(AppSettings::default()).unwrap();
+        if let Some(map) = value.as_mapping_mut() {
+            map.remove(serde_yaml::Value::String("sync".to_string()));
+        }
+        std::fs::write(&path, serde_yaml::to_string(&value).unwrap()).unwrap();
+        let loaded = SettingsManager::from_file(path).unwrap();
+        assert_eq!(loaded.settings().sync.namespace, "tabby");
+        assert!(!loaded.settings().sync.enabled);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Tabby-Rust 项目进度报告
 
-> 生成时间：2026-12-20（更新）
+> 生成时间：2026-12-20（更新：WebDAV / S3 同步与设置页集成）
 > 版本：v0.1.0
 
 ## 项目概述
@@ -36,7 +36,8 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 - `vault.rs` Vault：Argon2id KDF + XChaCha20-Poly1305 AEAD + blake3 校验 + zeroize（T-C06）
 - `settings.rs` SettingsView：外观/终端/SSH/通用分区设置；首页「⚙ 设置」入口 + 「← 返回首页」；设置持久化到 `settings.yaml`
 - `tabby-core`：`Group` 模型迁入 `group.rs`，`AppConfig` 持久化 `profiles` + `groups`
-- 10 个 vault 测试，tabby-core 共 63 个测试
+- 10 个 vault 测试；账号模型 `account.rs`（密码/私钥认证）；tabby-core 共 69 个测试
+- 设置页「账号」分区：账号列表、新建/编辑/删除；账号与密码整体经主密码派生密钥加密存入 `accounts.vault`（Argon2id + XChaCha20-Poly1305），`settings.yaml` 不保存账号明文；支持解锁/锁定保险箱
 
 ### ✅ M-D: 扩展连接 (75% 完成)
 
@@ -56,18 +57,21 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 
 - `tabby-sync` crate：models/crypto/backend/layout/keychain/flow
   - Argon2id + XChaCha20-Poly1305 + blake3 + zeroize（T-F01/F02）
-  - Backend trait + LocalDirBackend（T-F04）；WebDAV/S3 实现
+  - Backend trait + LocalDirBackend（T-F04）；WebDAV（PROPFIND XML 递归 list / MKCOL / exists / Basic+Bearer）与 S3 兼容（endpoint/region/path-style / HeadObject exists）完整实现
   - 对象布局 + manifest + 历史快照 + 修剪（T-F07）
   - 钥匙串 + 文件降级（T-F03）
-  - 同步流程：enable/push/pull/sync + LWW 冲突 + 离线容错（T-F08）
-  - 跨设备还原 + 幂等合并（T-F09）
+  - 同步流程：enable/push/pull/sync（按稳定 ID 合并回传）+ 可配置历史保留 + 离线错误可见（T-F08）
+  - 跨设备还原 `restore_into` + 幂等合并（T-F09）
+  - 设置页「同步」分区：WebDAV / S3 兼容 / 本地目录配置，测试连接、立即同步、从远端还原；后端凭据存钥匙串，主密码仅内存；首页状态栏同步状态联动（T-F18）
+  - 账号同步：SyncPayload 新增 accounts + 账号密钥 SecretRecord（随包 AEAD 加密）；合并/还原幂等，还原后写回本地加密账号保险箱（新设备自动以主密码初始化）（T-F19）
+  - SSH 连接表单可选择已保存账号（点击或 ←/→ 切换），连接时从钥匙串解析用户名/密码或私钥及口令（T-F19）
 - `home.rs` HomeView/HomeState：
   - 默认启动落地页，作为标签栏固定「⌂ 首页」标签，与终端标签共存
   - 首次启动自动导入 `~/.ssh/config`；支持手动导入
   - 新建/编辑/克隆/删除 SSH 连接，表单含名称、主机、端口、用户、私钥、密码、分组
   - 分组分区展示、未分组区、空状态引导；分组新建/重命名/删除、移动到分组选择器；分组与归属持久化到 `config.yaml`
   - 网格/列表视图切换；右键上下文菜单（连接/编辑/克隆/移动到分组/删除）
-- tabby-sync 53 个测试 + tabby-app 44 个测试（2 ignored）
+- tabby-sync 68 个测试（含 WebDAV / S3 本地模拟服务集成测试）+ tabby-app 64 个测试（2 ignored）+ tabby-core 69 个测试
 
 ### ✅ M-G: 扩展点 (60% 完成)
 
@@ -82,14 +86,14 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 ```
 Tabby-Rust/
 ├── crates/
-│   ├── tabby-core/          # 核心模型 + group/config + vault + extension (63 tests)
+│   ├── tabby-core/          # 核心模型 + account + group/config + vault + extension (69 tests)
 │   ├── tabby-terminal/      # 终端模拟 + GPUI view + zmodem (91 tests)
 │   ├── tabby-local/         # 本地 shell PTY (3 tests)
 │   ├── tabby-ssh/           # SSH 客户端 (54 tests)
 │   ├── tabby-settings/      # 设置管理 (17 tests)
 │   ├── tabby-serial/        # 串口 (7 tests)
 │   ├── tabby-telnet/        # Telnet (8 tests)
-│   ├── tabby-sync/          # 配置同步 (53 tests)
+│   ├── tabby-sync/          # 配置同步 (68 tests)
 │   └── tabby-app/           # 主应用 GPUI (44 tests, 2 ignored)
 ├── assets/
 ├── docs/adr/
@@ -103,16 +107,16 @@ Tabby-Rust/
 
 | Crate | 测试数 | 状态 |
 |-------|--------|------|
-| tabby-core | 63 | ✅ 通过 |
+| tabby-core | 69 | ✅ 通过 |
 | tabby-terminal | 91 | ✅ 通过 |
 | tabby-local | 3 | ✅ 通过 (2 ignored) |
 | tabby-ssh | 54 | ✅ 通过 |
-| tabby-settings | 17 | ✅ 通过 |
+| tabby-settings | 20 | ✅ 通过 |
 | tabby-serial | 7 | ✅ 通过 |
 | tabby-telnet | 8 | ✅ 通过 |
-| tabby-sync | 53 | ✅ 通过 |
-| tabby-app | 44 | ✅ 通过 (2 ignored) |
-| **总计** | **340** | **✅ 全部通过 (4 ignored)** |
+| tabby-sync | 68 | ✅ 通过 |
+| tabby-app | 64 | ✅ 通过 (2 ignored) |
+| **总计** | **384** | **✅ 全部通过 (4 ignored)** |
 
 ## 技术栈
 
@@ -148,11 +152,12 @@ Tabby-Rust/
 1. **GPUI pre-1.0**: API 可能变动；已锁定 path dep
 2. **GPUI font-kit**: `gpui_platform` 未启用 `font-kit` 时文字不会渲染，已在 `tabby-app/Cargo.toml` 启用
 3. **Jump host 完整隧道**: 脚手架已就位，完整通道隧道待 SshSession 暴露 Handle
-4. **WebDAV list()**: PROPFIND XML 解析待补（put/get/delete 已可用）
 5. **串口/Telnet UI**: 核心会话已实现，但应用内打开暂以提示标签页代替
 6. **PTY 测试**: 部分标记 ignored，需真实 shell 环境
 7. **拖拽排序/分组拖放**: 模型已就位，GPUI 拖放交互待补
 8. **SSH 密码保存**: 当前连接表单保存的密码明文存储于 `config.yaml`，后续应接入 vault/钥匙串
+9. **同步范围**: 当前同步包包含 Profiles、Groups、加密账号保险箱中的账号（accounts）与账号密钥；独立旧 Vault 文件中的凭据尚未接入
+10. **同步后端凭据降级**: 系统钥匙串不可用时，WebDAV/S3 后端凭据降级为 0600 权限本地文件，后续应做本地加密
 
 ## 许可证
 
@@ -163,4 +168,4 @@ MIT License - 详见 [LICENSE](LICENSE) 文件。
 **项目状态**: 🟢 积极开发中
 **当前版本**: v0.1.0
 **最后更新**: 2026-12-20
-**测试**: 340 通过 / 0 失败 / 4 ignored
+**测试**: 384 通过 / 0 失败 / 4 ignored

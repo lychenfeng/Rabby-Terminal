@@ -1,14 +1,32 @@
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    div, px, rgb, App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
+    Styled, Window,
 };
+use tabby_core::profile::{Profile, ProfileOptions};
+use tabby_core::{Account, AccountAuthType};
 use tabby_settings::{AppSettings, SettingsManager};
+
+use crate::account_service::{self, AccountVault};
+use crate::sync_service::{self, SyncAction, SyncCredentials};
+
+/// A sync request emitted by the settings view for the app to execute.
+#[derive(Debug, Clone)]
+pub struct SettingsSyncRequest {
+    pub action: SyncAction,
+    pub settings: tabby_settings::SyncSettings,
+    pub credentials: SyncCredentials,
+}
 
 /// Events emitted by the settings view.
 #[derive(Debug, Clone)]
 pub enum SettingsEvent {
     /// The user asked to leave the settings view.
     Close,
+    /// The user requested a sync operation (test / sync / restore).
+    Sync(Box<SettingsSyncRequest>),
+    /// Saved accounts were added, edited or deleted.
+    AccountsChanged,
 }
 
 /// Which settings section is currently displayed.
@@ -17,6 +35,8 @@ pub enum SettingsSection {
     Appearance,
     Terminal,
     Ssh,
+    Accounts,
+    Sync,
     General,
 }
 
@@ -26,7 +46,104 @@ impl SettingsSection {
             SettingsSection::Appearance => "外观",
             SettingsSection::Terminal => "终端",
             SettingsSection::Ssh => "SSH",
+            SettingsSection::Accounts => "账号",
+            SettingsSection::Sync => "同步",
             SettingsSection::General => "通用",
+        }
+    }
+}
+
+/// Inline form state for creating or editing a saved account.
+#[derive(Debug, Clone)]
+struct AccountForm {
+    editing_id: Option<uuid::Uuid>,
+    name: String,
+    username: String,
+    auth_type: AccountAuthType,
+    private_key_path: String,
+    /// Password (for Password auth) or key passphrase (for PrivateKey auth).
+    secret: String,
+    focused: usize,
+    error: Option<String>,
+}
+
+impl AccountForm {
+    fn new() -> Self {
+        Self {
+            editing_id: None,
+            name: String::new(),
+            username: String::new(),
+            auth_type: AccountAuthType::Password,
+            private_key_path: String::new(),
+            secret: String::new(),
+            focused: 0,
+            error: None,
+        }
+    }
+
+    fn field_count(&self) -> usize {
+        match self.auth_type {
+            AccountAuthType::Password => 4,
+            AccountAuthType::PrivateKey => 5,
+        }
+    }
+
+    fn field_label(&self, index: usize) -> &'static str {
+        match index {
+            0 => "名称",
+            1 => "用户名",
+            2 => "认证方式（←/→ 或点击切换）",
+            3 => match self.auth_type {
+                AccountAuthType::Password => "密码",
+                AccountAuthType::PrivateKey => "私钥路径（~ 可用）",
+            },
+            _ => "私钥口令（可选）",
+        }
+    }
+
+    fn field_placeholder(&self, index: usize) -> &'static str {
+        match index {
+            0 => "例如：生产服务器",
+            1 => "SSH 登录用户名",
+            2 => "",
+            3 => match self.auth_type {
+                AccountAuthType::Password => "账号密码",
+                AccountAuthType::PrivateKey => "~/.ssh/id_ed25519",
+            },
+            _ => "私钥口令（留空表示无口令）",
+        }
+    }
+
+    fn field_text(&self, index: usize) -> String {
+        match index {
+            0 => self.name.clone(),
+            1 => self.username.clone(),
+            2 => self.auth_type.label().to_string(),
+            3 => match self.auth_type {
+                AccountAuthType::Password => self.secret.clone(),
+                AccountAuthType::PrivateKey => self.private_key_path.clone(),
+            },
+            _ => self.secret.clone(),
+        }
+    }
+
+    fn field_mut(&mut self, index: usize) -> Option<&mut String> {
+        match index {
+            0 => Some(&mut self.name),
+            1 => Some(&mut self.username),
+            3 => Some(match self.auth_type {
+                AccountAuthType::Password => &mut self.secret,
+                AccountAuthType::PrivateKey => &mut self.private_key_path,
+            }),
+            4 => Some(&mut self.secret),
+            _ => None,
+        }
+    }
+
+    fn is_secret(&self, index: usize) -> bool {
+        match self.auth_type {
+            AccountAuthType::Password => index == 3,
+            AccountAuthType::PrivateKey => index == 4,
         }
     }
 }
@@ -41,15 +158,58 @@ pub struct SettingsView {
     focus_handle: FocusHandle,
     /// Callback invoked after any change is persisted.
     on_change: Option<Box<dyn Fn(&AppSettings) + 'static>>,
+    /// Focused field index in the sync section.
+    sync_focused: usize,
+    /// In-memory backend credentials (persisted to keychain on action).
+    webdav_password: String,
+    webdav_token: String,
+    s3_access_key: String,
+    s3_secret_key: String,
+    /// Master password (never persisted by default).
+    master_password: String,
+    /// Text buffer for the history snapshot limit field.
+    sync_history_limit_input: String,
+    /// Whether stored credentials have been loaded from the keychain.
+    sync_credentials_loaded: bool,
+    /// Last test/sync status shown in the sync section.
+    sync_status: Option<(String, bool)>,
+    /// Whether a sync operation is currently running.
+    sync_busy: bool,
+    /// Security warning (e.g. keychain fallback to file).
+    sync_warning: Option<String>,
+    /// Encrypted vault holding saved accounts and their passwords.
+    account_vault: AccountVault,
+    /// Master password input while the account vault is locked.
+    account_vault_password: String,
+    /// Inline account create/edit form.
+    account_form: Option<AccountForm>,
+    /// Last account management status message.
+    account_status: Option<(String, bool)>,
 }
 
 impl SettingsView {
     pub fn new(manager: SettingsManager, cx: &mut Context<Self>) -> Self {
+        let history_limit = manager.settings().sync.history_limit.max(1).to_string();
         Self {
             manager,
             active_section: SettingsSection::Appearance,
             focus_handle: cx.focus_handle(),
             on_change: None,
+            sync_focused: 0,
+            webdav_password: String::new(),
+            webdav_token: String::new(),
+            s3_access_key: String::new(),
+            s3_secret_key: String::new(),
+            master_password: String::new(),
+            sync_history_limit_input: history_limit,
+            sync_credentials_loaded: false,
+            sync_status: None,
+            sync_busy: false,
+            sync_warning: None,
+            account_vault: AccountVault::new(account_service::default_vault_path()),
+            account_vault_password: String::new(),
+            account_form: None,
+            account_status: None,
         }
     }
 
@@ -82,6 +242,8 @@ impl SettingsView {
             SettingsSection::Appearance,
             SettingsSection::Terminal,
             SettingsSection::Ssh,
+            SettingsSection::Accounts,
+            SettingsSection::Sync,
             SettingsSection::General,
         ];
 
@@ -119,7 +281,11 @@ impl SettingsView {
                     .py(px(6.0))
                     .rounded(px(4.0))
                     .cursor_pointer()
-                    .bg(if is_active { rgb(0x007acc) } else { rgb(0x252526) })
+                    .bg(if is_active {
+                        rgb(0x007acc)
+                    } else {
+                        rgb(0x252526)
+                    })
                     .text_color(if is_active {
                         rgb(0xffffff)
                     } else {
@@ -127,8 +293,15 @@ impl SettingsView {
                     })
                     .text_sm()
                     .child(section.title())
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if section != SettingsSection::Accounts {
+                            this.account_form = None;
+                        }
                         this.set_section(section, cx);
+                        window.focus(&this.focus_handle, cx);
+                        if section == SettingsSection::Sync && !this.sync_credentials_loaded {
+                            this.load_sync_credentials(cx);
+                        }
                     }))
             }))
     }
@@ -184,8 +357,7 @@ impl SettingsView {
                     .cursor_pointer()
                     .child(tab_position)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let next = match this.manager.settings().appearance.tab_position.as_str()
-                        {
+                        let next = match this.manager.settings().appearance.tab_position.as_str() {
                             "top" => "bottom",
                             "bottom" => "left",
                             "left" => "right",
@@ -357,17 +529,11 @@ impl SettingsView {
             ))
             .child(Self::row(
                 "known_hosts",
-                div()
-                    .text_color(rgb(0x858585))
-                    .text_sm()
-                    .child(known_hosts),
+                div().text_color(rgb(0x858585)).text_sm().child(known_hosts),
             ))
             .child(Self::row(
                 "私钥路径",
-                div()
-                    .text_color(rgb(0x858585))
-                    .text_sm()
-                    .child(private_key),
+                div().text_color(rgb(0x858585)).text_sm().child(private_key),
             ))
             .child(Self::toggle_row(
                 "压缩",
@@ -443,6 +609,1301 @@ impl SettingsView {
             ))
     }
 
+    /// Whether the encrypted account vault is unlocked.
+    pub fn is_accounts_unlocked(&self) -> bool {
+        self.account_vault.is_unlocked()
+    }
+
+    /// Accounts + secret records for the sync payload (empty while locked).
+    pub fn account_sync_data(&self) -> (Vec<Account>, Vec<tabby_sync::SecretRecord>) {
+        self.account_vault.sync_snapshot()
+    }
+
+    /// Unlock an existing account vault before syncing with the master password.
+    pub fn ensure_accounts_unlocked(
+        &mut self,
+        master_password: &str,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        if self.account_vault.is_unlocked() || !self.account_vault.file_exists() {
+            return Ok(());
+        }
+        if master_password.is_empty() {
+            anyhow::bail!("请输入主密码以解锁账号保险箱");
+        }
+        self.account_vault.unlock(master_password)?;
+        cx.notify();
+        Ok(())
+    }
+
+    /// Resolve a profile's selected account using the unlocked vault.
+    pub fn resolve_profile_account(&self, profile: &Profile) -> anyhow::Result<Profile> {
+        if !self.account_vault.is_unlocked() {
+            let has_account =
+                matches!(&profile.options, ProfileOptions::Ssh(ssh) if ssh.account_id.is_some());
+            if has_account {
+                anyhow::bail!("账号保险箱已锁定，请在 设置 → 账号 中解锁");
+            }
+            return Ok(profile.clone());
+        }
+        account_service::resolve_profile_with_account(profile, &self.account_vault)
+    }
+
+    fn unlock_account_vault(&mut self, cx: &mut Context<Self>) {
+        let password = std::mem::take(&mut self.account_vault_password);
+        if password.is_empty() {
+            self.account_status = Some(("请输入主密码".to_string(), true));
+            cx.notify();
+            return;
+        }
+        let existed = self.account_vault.file_exists();
+        match self.account_vault.unlock(&password) {
+            Ok(()) => {
+                self.account_vault_password.clear();
+                self.account_form = None;
+                self.account_status = Some((
+                    if existed {
+                        "账号保险箱已解锁".to_string()
+                    } else {
+                        "已创建加密账号保险箱并解锁".to_string()
+                    },
+                    false,
+                ));
+                cx.emit(SettingsEvent::AccountsChanged);
+                cx.notify();
+            }
+            Err(error) => {
+                self.account_vault_password = password;
+                self.account_status = Some((format!("{error:#}"), true));
+                cx.notify();
+            }
+        }
+    }
+
+    fn lock_account_vault(&mut self, cx: &mut Context<Self>) {
+        self.account_vault.lock();
+        self.account_vault_password.clear();
+        self.account_form = None;
+        self.account_status = Some(("账号保险箱已锁定".to_string(), false));
+        cx.emit(SettingsEvent::AccountsChanged);
+        cx.notify();
+    }
+
+    fn begin_new_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.account_vault.is_unlocked() {
+            self.account_status = Some(("请先解锁账号保险箱".to_string(), true));
+            cx.notify();
+            return;
+        }
+        self.account_form = Some(AccountForm::new());
+        self.account_status = None;
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn begin_edit_account(
+        &mut self,
+        account_id: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((account, secret)) = self.account_vault.account_with_secret(account_id) else {
+            self.account_status = Some(("账号不存在或保险箱未解锁".to_string(), true));
+            cx.notify();
+            return;
+        };
+        self.account_form = Some(AccountForm {
+            editing_id: Some(account.id),
+            name: account.name.clone(),
+            username: account.username.clone(),
+            auth_type: account.auth_type,
+            private_key_path: account.private_key_path.clone().unwrap_or_default(),
+            secret: secret.unwrap_or_default().to_string(),
+            focused: 0,
+            error: None,
+        });
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn toggle_account_auth_type(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = self.account_form.as_mut() {
+            form.auth_type = form.auth_type.next();
+            // Password and key passphrase are different credentials; do not
+            // carry one over into the other when switching auth type.
+            form.secret.clear();
+            let count = form.field_count();
+            if form.focused >= count {
+                form.focused = count - 1;
+            }
+            form.error = None;
+        }
+        cx.notify();
+    }
+
+    fn save_account_form(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.account_form.clone() else {
+            return;
+        };
+        let name = form.name.trim().to_string();
+        if name.is_empty() {
+            if let Some(active) = self.account_form.as_mut() {
+                active.error = Some("账号名称不能为空".to_string());
+                active.focused = 0;
+            }
+            cx.notify();
+            return;
+        }
+        let username = form.username.trim().to_string();
+        if username.is_empty() {
+            if let Some(active) = self.account_form.as_mut() {
+                active.error = Some("用户名不能为空".to_string());
+                active.focused = 1;
+            }
+            cx.notify();
+            return;
+        }
+        if form.auth_type == AccountAuthType::Password && form.secret.is_empty() {
+            if let Some(active) = self.account_form.as_mut() {
+                active.error = Some("密码认证需要填写密码".to_string());
+                active.focused = 3;
+            }
+            cx.notify();
+            return;
+        }
+        let private_key_path = form.private_key_path.trim().to_string();
+        if form.auth_type == AccountAuthType::PrivateKey && private_key_path.is_empty() {
+            if let Some(active) = self.account_form.as_mut() {
+                active.error = Some("私钥认证需要填写私钥路径".to_string());
+                active.focused = 3;
+            }
+            cx.notify();
+            return;
+        }
+        let id = form.editing_id.unwrap_or_else(uuid::Uuid::new_v4);
+        let account = Account {
+            id,
+            name: name.clone(),
+            username,
+            auth_type: form.auth_type,
+            private_key_path: if form.auth_type == AccountAuthType::PrivateKey {
+                Some(private_key_path)
+            } else {
+                None
+            },
+        };
+        if let Err(error) = self.account_vault.upsert(account, &form.secret) {
+            if let Some(active) = self.account_form.as_mut() {
+                active.error = Some(format!("保存到加密保险箱失败: {error:#}"));
+            }
+            cx.notify();
+            return;
+        }
+        self.account_form = None;
+        self.account_status = Some((format!("账号「{name}」已加密保存"), false));
+        cx.emit(SettingsEvent::AccountsChanged);
+        cx.notify();
+    }
+
+    fn delete_account(&mut self, account_id: uuid::Uuid, cx: &mut Context<Self>) {
+        let name = self
+            .account_vault
+            .accounts()
+            .iter()
+            .find(|account| account.id == account_id)
+            .map(|account| account.name.clone())
+            .unwrap_or_default();
+        let message = match self.account_vault.delete(account_id) {
+            Ok(()) => format!("已删除账号「{name}」"),
+            Err(error) => format!("删除账号失败: {error:#}"),
+        };
+        if self
+            .account_form
+            .as_ref()
+            .and_then(|form| form.editing_id)
+            == Some(account_id)
+        {
+            self.account_form = None;
+        }
+        self.account_status = Some((message, false));
+        cx.emit(SettingsEvent::AccountsChanged);
+        cx.notify();
+    }
+
+    /// Replace saved accounts after restoring/merging a sync payload.
+    pub fn apply_synced_accounts(
+        &mut self,
+        accounts: Vec<Account>,
+        secrets: &[tabby_sync::SecretRecord],
+        master_password: &str,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        self.account_vault
+            .apply_synced(accounts, secrets, master_password)?;
+        if let Some(editing_id) = self
+            .account_form
+            .as_ref()
+            .and_then(|form| form.editing_id)
+        {
+            if !self
+                .account_vault
+                .accounts()
+                .iter()
+                .any(|account| account.id == editing_id)
+            {
+                self.account_form = None;
+            }
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    fn handle_vault_unlock_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "enter" => {
+                self.unlock_account_vault(cx);
+                return;
+            }
+            "backspace" => {
+                self.account_vault_password.pop();
+                self.account_status = None;
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
+        if event.keystroke.modifiers.platform || event.keystroke.modifiers.control {
+            return;
+        }
+        let Some(text) = event.keystroke.key_char.as_ref() else {
+            return;
+        };
+        if text.is_empty() || text.chars().any(|c| c.is_control()) {
+            return;
+        }
+        self.account_vault_password.push_str(text);
+        self.account_status = None;
+        cx.notify();
+    }
+
+    fn render_accounts(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let unlocked = self.account_vault.is_unlocked();
+        let vault_exists = self.account_vault.file_exists();
+        let accounts = self.account_vault.accounts().to_vec();
+        let status_view = self.account_status.as_ref().map(|(message, is_error)| {
+            let color = if *is_error {
+                rgb(0xf14c4c)
+            } else {
+                rgb(0x4ec9b0)
+            };
+            let message = message.clone();
+            div()
+                .text_color(color)
+                .text_sm()
+                .child(message)
+                .into_any_element()
+        });
+
+        if !unlocked {
+            let masked = if self.account_vault_password.is_empty() {
+                "输入主密码".to_string()
+            } else {
+                "•".repeat(self.account_vault_password.chars().count().min(24))
+            };
+            let button_label = if vault_exists {
+                "解锁账号保险箱"
+            } else {
+                "创建加密保险箱并解锁"
+            };
+            let title = if vault_exists {
+                "账号保险箱已锁定"
+            } else {
+                "尚未创建账号保险箱"
+            };
+            let hint = if vault_exists {
+                "请输入主密码解锁以查看和管理已保存的账号。"
+            } else {
+                "设置主密码以创建本地加密保险箱；账号和密码使用主密码加密保存，并随同步包通过 WebDAV / S3 同步。"
+            };
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(Self::section_title("账号"))
+                .child(
+                    div()
+                        .text_color(rgb(0x858585))
+                        .text_xs()
+                        .child("账号与密码使用 Argon2id + XChaCha20-Poly1305 加密存储在本地保险箱，不会明文写入配置文件。"),
+                )
+                .children(status_view)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .p(px(12.0))
+                        .bg(rgb(0x252526))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(rgb(0x3e3e42))
+                        .child(
+                            div()
+                                .text_color(rgb(0xffffff))
+                                .text_base()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_color(rgb(0xaaaaaa))
+                                .text_xs()
+                                .child(hint),
+                        )
+                        .child(
+                            div()
+                                .id("account-vault-password")
+                                .w_full()
+                                .px(px(8.0))
+                                .py(px(6.0))
+                                .bg(rgb(0x1e1e1e))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(rgb(0x007acc))
+                                .text_color(rgb(0xdddddd))
+                                .text_sm()
+                                .cursor_text()
+                                .child(masked)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.focus_handle, cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("account-vault-unlock")
+                                .px(px(12.0))
+                                .py(px(6.0))
+                                .rounded(px(4.0))
+                                .cursor_pointer()
+                                .bg(rgb(0x007acc))
+                                .text_color(rgb(0xffffff))
+                                .text_sm()
+                                .hover(|style| style.bg(rgb(0x1a8ad4)))
+                                .child(button_label)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.unlock_account_vault(cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_color(rgb(0x6a6a6a))
+                                .text_xs()
+                                .child("按 Enter 解锁 · 建议这里的主密码与设置 → 同步 中的主密码保持一致"),
+                        ),
+                );
+        }
+
+        let list_view: gpui::AnyElement = if accounts.is_empty() {
+            div()
+                .text_color(rgb(0x858585))
+                .text_sm()
+                .child("还没有保存的账号。点击「＋ 新建账号」添加，之后可在新建 SSH 连接时选择。")
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .children(accounts.into_iter().map(|account| {
+                    let account_id = account.id;
+                    let summary = account.summary();
+                    div()
+                        .id(SharedString::new(format!("account-row-{account_id}")))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .px(px(10.0))
+                        .py(px(8.0))
+                        .bg(rgb(0x252526))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(rgb(0x3e3e42))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_color(rgb(0xdddddd))
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child(account.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(rgb(0x858585))
+                                        .text_xs()
+                                        .child(summary),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::new(format!("account-edit-{account_id}")))
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(3.0))
+                                .cursor_pointer()
+                                .text_color(rgb(0x9cdcfe))
+                                .text_xs()
+                                .hover(|style| style.bg(rgb(0x3e3e42)))
+                                .child("编辑")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.begin_edit_account(account_id, window, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::new(format!("account-delete-{account_id}")))
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(3.0))
+                                .cursor_pointer()
+                                .text_color(rgb(0xf14c4c))
+                                .text_xs()
+                                .hover(|style| style.bg(rgb(0x3a2020)))
+                                .child("删除")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.delete_account(account_id, cx);
+                                })),
+                        )
+                }))
+                .into_any_element()
+        };
+
+        let form_view: Option<gpui::AnyElement> = self.account_form.clone().map(|form| {
+            let count = form.field_count();
+            let focused = form.focused.min(count - 1);
+            let title = if form.editing_id.is_some() {
+                "编辑账号"
+            } else {
+                "新建账号"
+            };
+            let fields = (0..count).map(|idx| {
+                let label = form.field_label(idx);
+                let raw = form.field_text(idx);
+                let placeholder = form.field_placeholder(idx);
+                let is_secret = form.is_secret(idx);
+                let is_focused = focused == idx;
+                let is_auth_type = idx == 2;
+                let display = if is_secret && !raw.is_empty() {
+                    "•".repeat(raw.chars().count().min(16))
+                } else if raw.is_empty() {
+                    placeholder.to_string()
+                } else {
+                    raw.clone()
+                };
+                let text_color = if raw.is_empty() && !is_auth_type {
+                    rgb(0x6a6a6a)
+                } else {
+                    rgb(0xdddddd)
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_color(rgb(0xaaaaaa))
+                            .text_xs()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::new(format!("account-field-{idx}")))
+                            .w_full()
+                            .px(px(8.0))
+                            .py(px(5.0))
+                            .bg(rgb(0x1e1e1e))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(if is_focused {
+                                rgb(0x007acc)
+                            } else {
+                                rgb(0x3e3e42)
+                            })
+                            .text_color(text_color)
+                            .text_sm()
+                            .cursor_pointer()
+                            .child(display)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(active) = this.account_form.as_mut() {
+                                    active.focused = idx;
+                                    active.error = None;
+                                }
+                                window.focus(&this.focus_handle, cx);
+                                if idx == 2 {
+                                    this.toggle_account_auth_type(cx);
+                                } else {
+                                    cx.notify();
+                                }
+                            })),
+                    )
+            });
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .p(px(12.0))
+                .bg(rgb(0x252526))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(rgb(0x4a4a4e))
+                .child(
+                    div()
+                        .text_color(rgb(0xffffff))
+                        .text_base()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .children(fields)
+                .children(form.error.as_ref().map(|error| {
+                    div()
+                        .text_color(rgb(0xf14c4c))
+                        .text_xs()
+                        .child(error.clone())
+                }))
+                .child(
+                    div()
+                        .text_color(rgb(0x858585))
+                        .text_xs()
+                        .child("Tab/↑↓ 切换字段 · ←/→ 切换认证方式 · Enter 保存 · Esc 取消"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .id("account-form-cancel")
+                                .px(px(12.0))
+                                .py(px(6.0))
+                                .rounded(px(4.0))
+                                .cursor_pointer()
+                                .bg(rgb(0x3a3a3d))
+                                .text_color(rgb(0xcccccc))
+                                .text_sm()
+                                .hover(|style| style.bg(rgb(0x4a4a4e)))
+                                .child("取消")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.account_form = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("account-form-save")
+                                .px(px(12.0))
+                                .py(px(6.0))
+                                .rounded(px(4.0))
+                                .cursor_pointer()
+                                .bg(rgb(0x007acc))
+                                .text_color(rgb(0xffffff))
+                                .text_sm()
+                                .hover(|style| style.bg(rgb(0x1a8ad4)))
+                                .child("保存")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.save_account_form(cx);
+                                })),
+                        ),
+                )
+                .into_any_element()
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(Self::section_title("账号"))
+            .child(
+                div()
+                    .text_color(rgb(0x858585))
+                    .text_xs()
+                    .child("账号与密码使用主密码加密保存在本地保险箱，并随同步包加密后通过 WebDAV / S3 同步；可在新建/编辑 SSH 连接时选择。"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id("account-new")
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(rgb(0x007acc))
+                            .text_color(rgb(0xffffff))
+                            .text_sm()
+                            .hover(|style| style.bg(rgb(0x1a8ad4)))
+                            .child("＋ 新建账号")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.begin_new_account(window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("account-lock")
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .bg(rgb(0x3a3a3d))
+                            .text_color(rgb(0xcccccc))
+                            .text_sm()
+                            .hover(|style| style.bg(rgb(0x4a4a4e)))
+                            .child("锁定保险箱")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.lock_account_vault(cx);
+                            })),
+                    ),
+            )
+            .children(status_view)
+            .child(list_view)
+            .children(form_view)
+    }
+
+    /// Load stored backend credentials from the keychain (user-initiated).
+    fn load_sync_credentials(&mut self, cx: &mut Context<Self>) {
+        self.sync_credentials_loaded = true;
+        match sync_service::load_stored_credentials() {
+            Ok(credentials) => {
+                if self.webdav_password.is_empty() {
+                    self.webdav_password = credentials.webdav_password;
+                }
+                if self.webdav_token.is_empty() {
+                    self.webdav_token = credentials.webdav_token;
+                }
+                if self.s3_access_key.is_empty() {
+                    self.s3_access_key = credentials.s3_access_key;
+                }
+                if self.s3_secret_key.is_empty() {
+                    self.s3_secret_key = credentials.s3_secret_key;
+                }
+            }
+            Err(error) => {
+                self.sync_warning = Some(format!("读取已保存凭据失败: {error}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Report the result of a sync action back to the settings view.
+    pub fn set_sync_result(&mut self, message: &str, is_error: bool, cx: &mut Context<Self>) {
+        self.sync_busy = false;
+        self.sync_status = Some((message.to_string(), is_error));
+        cx.notify();
+    }
+
+    fn sync_field_count(&self) -> usize {
+        match self.manager.settings().sync.backend.as_str() {
+            "webdav" => 7,
+            "s3" => 8,
+            _ => 4,
+        }
+    }
+
+    fn sync_field_label(&self, index: usize) -> &'static str {
+        match self.manager.settings().sync.backend.as_str() {
+            "webdav" => match index {
+                0 => "WebDAV 地址",
+                1 => "用户名（Basic，可选）",
+                2 => "密码（Basic，可选）",
+                3 => "Bearer Token（优先于 Basic，可选）",
+                4 => "命名空间 (namespace)",
+                5 => "历史快照保留数",
+                _ => "主密码（仅内存，不保存）",
+            },
+            "s3" => match index {
+                0 => "Endpoint（自定义，可选）",
+                1 => "Region（如 us-east-1 / auto）",
+                2 => "Bucket",
+                3 => "Access Key",
+                4 => "Secret Key",
+                5 => "命名空间 (namespace)",
+                6 => "历史快照保留数",
+                _ => "主密码（仅内存，不保存）",
+            },
+            _ => match index {
+                0 => "本地目录路径",
+                1 => "命名空间 (namespace)",
+                2 => "历史快照保留数",
+                _ => "主密码（仅内存，不保存）",
+            },
+        }
+    }
+
+    fn sync_field_placeholder(&self, index: usize) -> &'static str {
+        match self.manager.settings().sync.backend.as_str() {
+            "webdav" => match index {
+                0 => "https://dav.example.com/remote.php/dav",
+                1 => "alice",
+                2 => "Basic 密码",
+                3 => "Bearer Token",
+                4 => "tabby",
+                5 => "10",
+                _ => "用于本地加密/解密同步包",
+            },
+            "s3" => match index {
+                0 => "https://<account>.r2.cloudflarestorage.com（留空使用 AWS）",
+                1 => "us-east-1",
+                2 => "my-bucket",
+                3 => "Access Key ID",
+                4 => "Secret Access Key",
+                5 => "tabby",
+                6 => "10",
+                _ => "用于本地加密/解密同步包",
+            },
+            _ => match index {
+                0 => "~/TabbySync",
+                1 => "tabby",
+                2 => "10",
+                _ => "用于本地加密/解密同步包",
+            },
+        }
+    }
+
+    fn sync_field_is_secret(&self, index: usize) -> bool {
+        match self.manager.settings().sync.backend.as_str() {
+            "webdav" => matches!(index, 2 | 3 | 6),
+            "s3" => matches!(index, 4 | 7),
+            _ => index == 3,
+        }
+    }
+
+    fn sync_field_text(&self, index: usize) -> String {
+        match self.manager.settings().sync.backend.as_str() {
+            "webdav" => match index {
+                0 => self.manager.settings().sync.webdav_url.clone(),
+                1 => self.manager.settings().sync.webdav_username.clone(),
+                2 => self.webdav_password.clone(),
+                3 => self.webdav_token.clone(),
+                4 => self.manager.settings().sync.namespace.clone(),
+                5 => self.sync_history_limit_input.clone(),
+                _ => self.master_password.clone(),
+            },
+            "s3" => match index {
+                0 => self.manager.settings().sync.s3_endpoint.clone(),
+                1 => self.manager.settings().sync.s3_region.clone(),
+                2 => self.manager.settings().sync.s3_bucket.clone(),
+                3 => self.s3_access_key.clone(),
+                4 => self.s3_secret_key.clone(),
+                5 => self.manager.settings().sync.namespace.clone(),
+                6 => self.sync_history_limit_input.clone(),
+                _ => self.master_password.clone(),
+            },
+            _ => match index {
+                0 => self.manager.settings().sync.local_path.clone(),
+                1 => self.manager.settings().sync.namespace.clone(),
+                2 => self.sync_history_limit_input.clone(),
+                _ => self.master_password.clone(),
+            },
+        }
+    }
+
+    fn sync_field_mut(&mut self, index: usize) -> Option<&mut String> {
+        let backend = self.manager.settings().sync.backend.clone();
+        match backend.as_str() {
+            "webdav" => match index {
+                0 => Some(&mut self.manager.settings_mut().sync.webdav_url),
+                1 => Some(&mut self.manager.settings_mut().sync.webdav_username),
+                2 => Some(&mut self.webdav_password),
+                3 => Some(&mut self.webdav_token),
+                4 => Some(&mut self.manager.settings_mut().sync.namespace),
+                5 => Some(&mut self.sync_history_limit_input),
+                6 => Some(&mut self.master_password),
+                _ => None,
+            },
+            "s3" => match index {
+                0 => Some(&mut self.manager.settings_mut().sync.s3_endpoint),
+                1 => Some(&mut self.manager.settings_mut().sync.s3_region),
+                2 => Some(&mut self.manager.settings_mut().sync.s3_bucket),
+                3 => Some(&mut self.s3_access_key),
+                4 => Some(&mut self.s3_secret_key),
+                5 => Some(&mut self.manager.settings_mut().sync.namespace),
+                6 => Some(&mut self.sync_history_limit_input),
+                7 => Some(&mut self.master_password),
+                _ => None,
+            },
+            _ => match index {
+                0 => Some(&mut self.manager.settings_mut().sync.local_path),
+                1 => Some(&mut self.manager.settings_mut().sync.namespace),
+                2 => Some(&mut self.sync_history_limit_input),
+                3 => Some(&mut self.master_password),
+                _ => None,
+            },
+        }
+    }
+
+    fn sync_history_field_index(&self) -> usize {
+        match self.manager.settings().sync.backend.as_str() {
+            "webdav" => 5,
+            "s3" => 6,
+            _ => 2,
+        }
+    }
+
+    fn handle_account_form_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(form) = self.account_form.as_ref() else {
+            return;
+        };
+        let count = form.field_count();
+        let focused = form.focused.min(count - 1);
+        match event.keystroke.key.as_str() {
+            "escape" => {
+                self.account_form = None;
+                cx.notify();
+                return;
+            }
+            "enter" => {
+                self.save_account_form(cx);
+                return;
+            }
+            "tab" => {
+                let delta = if event.keystroke.modifiers.shift {
+                    count as isize - 1
+                } else {
+                    1
+                };
+                if let Some(form) = self.account_form.as_mut() {
+                    form.focused = ((focused as isize + delta) % count as isize) as usize;
+                    form.error = None;
+                }
+                cx.notify();
+                return;
+            }
+            "up" => {
+                if let Some(form) = self.account_form.as_mut() {
+                    form.focused = (focused + count - 1) % count;
+                    form.error = None;
+                }
+                cx.notify();
+                return;
+            }
+            "down" => {
+                if let Some(form) = self.account_form.as_mut() {
+                    form.focused = (focused + 1) % count;
+                    form.error = None;
+                }
+                cx.notify();
+                return;
+            }
+            "left" | "right" => {
+                if focused == 2 {
+                    self.toggle_account_auth_type(cx);
+                }
+                return;
+            }
+            "backspace" => {
+                if focused != 2 {
+                    if let Some(form) = self.account_form.as_mut() {
+                        if let Some(field) = form.field_mut(focused) {
+                            field.pop();
+                        }
+                        form.error = None;
+                    }
+                    cx.notify();
+                }
+                return;
+            }
+            _ => {}
+        }
+        if focused == 2 {
+            return;
+        }
+        if event.keystroke.modifiers.platform || event.keystroke.modifiers.control {
+            return;
+        }
+        let Some(text) = event.keystroke.key_char.as_ref() else {
+            return;
+        };
+        if text.is_empty() || text.chars().any(|c| c.is_control()) {
+            return;
+        }
+        if let Some(form) = self.account_form.as_mut() {
+            if let Some(field) = form.field_mut(focused) {
+                field.push_str(text);
+            }
+            form.error = None;
+        }
+        cx.notify();
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_section == SettingsSection::Accounts {
+            if self.account_form.is_some() {
+                self.handle_account_form_key_down(event, cx);
+            } else if !self.account_vault.is_unlocked() {
+                self.handle_vault_unlock_key_down(event, cx);
+            }
+            return;
+        }
+        if self.active_section != SettingsSection::Sync {
+            return;
+        }
+        let count = self.sync_field_count();
+        if count == 0 {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "tab" => {
+                let delta = if event.keystroke.modifiers.shift {
+                    count as isize - 1
+                } else {
+                    1
+                };
+                self.sync_focused =
+                    ((self.sync_focused as isize + delta) % count as isize) as usize;
+                cx.notify();
+                return;
+            }
+            "up" => {
+                self.sync_focused = (self.sync_focused + count - 1) % count;
+                cx.notify();
+                return;
+            }
+            "down" => {
+                self.sync_focused = (self.sync_focused + 1) % count;
+                cx.notify();
+                return;
+            }
+            "backspace" => {
+                let index = self.sync_focused.min(count - 1);
+                if let Some(field) = self.sync_field_mut(index) {
+                    field.pop();
+                }
+                self.after_sync_field_edit(index, cx);
+                return;
+            }
+            _ => {}
+        }
+        if event.keystroke.modifiers.platform || event.keystroke.modifiers.control {
+            return;
+        }
+        let Some(text) = event.keystroke.key_char.as_ref() else {
+            return;
+        };
+        if text.is_empty() || text.chars().any(|c| c.is_control()) {
+            return;
+        }
+        let index = self.sync_focused.min(count - 1);
+        let history_index = self.sync_history_field_index();
+        if index == history_index && !text.chars().all(|c| c.is_ascii_digit()) {
+            return;
+        }
+        if let Some(field) = self.sync_field_mut(index) {
+            field.push_str(text);
+        }
+        self.after_sync_field_edit(index, cx);
+    }
+
+    fn after_sync_field_edit(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index == self.sync_history_field_index() {
+            if let Ok(limit) = self.sync_history_limit_input.trim().parse::<usize>() {
+                if limit > 0 {
+                    self.manager.settings_mut().sync.history_limit = limit;
+                }
+            }
+        }
+        self.sync_status = None;
+        self.persist(cx);
+    }
+
+    fn emit_sync_request(&mut self, action: SyncAction, cx: &mut Context<Self>) {
+        if self.sync_busy {
+            return;
+        }
+        if index_check_history(&self.sync_history_limit_input).is_err() {
+            self.sync_status = Some(("历史快照保留数必须是正整数".to_string(), true));
+            cx.notify();
+            return;
+        }
+        if self.master_password.is_empty() {
+            if let Some(password) = self.account_vault.master_password() {
+                self.master_password = password.to_string();
+            }
+        }
+        let credentials = SyncCredentials {
+            webdav_password: self.webdav_password.clone(),
+            webdav_token: self.webdav_token.clone(),
+            s3_access_key: self.s3_access_key.clone(),
+            s3_secret_key: self.s3_secret_key.clone(),
+            master_password: self.master_password.clone(),
+        };
+        match sync_service::save_stored_credentials(&credentials) {
+            Ok(used_file_fallback) => {
+                self.sync_warning = if used_file_fallback {
+                    Some("系统钥匙串不可用，后端凭据已降级保存到本地受限权限文件".to_string())
+                } else {
+                    None
+                };
+            }
+            Err(error) => {
+                self.sync_warning = Some(format!("保存凭据失败（将仅本次会话使用）: {error}"));
+            }
+        }
+        self.persist(cx);
+        self.sync_busy = true;
+        self.sync_status = Some((
+            match action {
+                SyncAction::TestConnection => "正在测试连接…",
+                SyncAction::SyncNow => "正在同步…",
+                SyncAction::Restore => "正在从远端还原…",
+            }
+            .to_string(),
+            false,
+        ));
+        cx.emit(SettingsEvent::Sync(Box::new(SettingsSyncRequest {
+            action,
+            settings: self.manager.settings().sync.clone(),
+            credentials,
+        })));
+        cx.notify();
+    }
+
+    fn render_sync(&mut self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let backend = self.manager.settings().sync.backend.clone();
+        let enabled = self.manager.settings().sync.enabled;
+        let auto_sync = self.manager.settings().sync.auto_sync;
+        let s3_path_style = self.manager.settings().sync.s3_path_style;
+        let field_count = self.sync_field_count();
+        let focused = self.sync_focused.min(field_count.saturating_sub(1));
+        let busy = self.sync_busy;
+
+        let backend_button = |value: &'static str, label: &'static str| {
+            let active = backend == value;
+            div()
+                .id(SharedString::new(format!("sync-backend-{value}")))
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .bg(if active { rgb(0x007acc) } else { rgb(0x3a3a3d) })
+                .text_color(if active { rgb(0xffffff) } else { rgb(0xdddddd) })
+                .text_sm()
+                .hover(|style| style.bg(rgb(0x1a8ad4)))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.manager.settings_mut().sync.backend = value.to_string();
+                    this.sync_focused = 0;
+                    this.sync_status = None;
+                    this.persist(cx);
+                }))
+        };
+
+        let fields = (0..field_count).map(|index| {
+            let label = self.sync_field_label(index);
+            let value = self.sync_field_text(index);
+            let placeholder = self.sync_field_placeholder(index);
+            let is_secret = self.sync_field_is_secret(index);
+            let is_focused = index == focused;
+            let masked = if is_secret && !value.is_empty() {
+                "•".repeat(value.chars().count().min(16))
+            } else {
+                value.clone()
+            };
+            let is_empty = masked.is_empty();
+            let display = if is_empty {
+                placeholder.to_string()
+            } else {
+                masked
+            };
+            let text_color = if is_empty {
+                rgb(0x6a6a6a)
+            } else {
+                rgb(0xdddddd)
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(div().text_color(rgb(0xaaaaaa)).text_xs().child(label))
+                .child(
+                    div()
+                        .id(SharedString::new(format!("sync-field-{index}")))
+                        .w_full()
+                        .px(px(8.0))
+                        .py(px(5.0))
+                        .bg(rgb(0x252526))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(if is_focused {
+                            rgb(0x007acc)
+                        } else {
+                            rgb(0x3e3e42)
+                        })
+                        .text_color(text_color)
+                        .text_sm()
+                        .cursor_text()
+                        .child(display)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+                            this.sync_focused = index;
+                            cx.notify();
+                        })),
+                )
+        });
+
+        let action_button = |action: SyncAction, label: &'static str, id: &'static str| {
+            let enabled_style = !busy;
+            div()
+                .id(id)
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .bg(if enabled_style {
+                    rgb(0x007acc)
+                } else {
+                    rgb(0x3e3e42)
+                })
+                .text_color(rgb(0xffffff))
+                .text_sm()
+                .hover(move |style| {
+                    if enabled_style {
+                        style.bg(rgb(0x1a8ad4))
+                    } else {
+                        style
+                    }
+                })
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.emit_sync_request(action, cx);
+                }))
+        };
+
+        let status_view = self.sync_status.as_ref().map(|(message, is_error)| {
+            let color = if *is_error {
+                rgb(0xf14c4c)
+            } else {
+                rgb(0x4ec9b0)
+            };
+            let message = message.clone();
+            div()
+                .text_color(color)
+                .text_sm()
+                .child(message)
+                .into_any_element()
+        });
+
+        let warning_view = self.sync_warning.as_ref().map(|warning| {
+            let warning = warning.clone();
+            div()
+                .text_color(rgb(0xd7ba7d))
+                .text_xs()
+                .child(warning)
+                .into_any_element()
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(Self::section_title("同步（WebDAV / S3）"))
+            .child(
+                div()
+                    .text_color(rgb(0x858585))
+                    .text_xs()
+                    .child("配置在本地加密后上传，远端只保存密文；同一时刻使用选中的后端。"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(6.0))
+                    .child(backend_button("webdav", "WebDAV"))
+                    .child(backend_button("s3", "S3 兼容"))
+                    .child(backend_button("local", "本地目录")),
+            )
+            .child(div().flex().flex_col().gap(px(8.0)).children(fields))
+            .children(if backend == "s3" {
+                Some(Self::toggle_row(
+                    "S3 Path-style 寻址（MinIO / R2 / B2）",
+                    s3_path_style,
+                    cx.listener(move |this, _, _, cx| {
+                        this.manager.settings_mut().sync.s3_path_style =
+                            !this.manager.settings().sync.s3_path_style;
+                        this.persist(cx);
+                    }),
+                ))
+            } else {
+                None
+            })
+            .child(Self::toggle_row(
+                "启用同步（底部状态栏显示状态）",
+                enabled,
+                cx.listener(move |this, _, _, cx| {
+                    this.manager.settings_mut().sync.enabled =
+                        !this.manager.settings().sync.enabled;
+                    this.persist(cx);
+                }),
+            ))
+            .child(Self::toggle_row(
+                "配置变更后自动同步",
+                auto_sync,
+                cx.listener(move |this, _, _, cx| {
+                    this.manager.settings_mut().sync.auto_sync =
+                        !this.manager.settings().sync.auto_sync;
+                    this.persist(cx);
+                }),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(action_button(
+                        SyncAction::TestConnection,
+                        "测试连接",
+                        "sync-test-connection",
+                    ))
+                    .child(action_button(SyncAction::SyncNow, "立即同步", "sync-now"))
+                    .child(action_button(
+                        SyncAction::Restore,
+                        "从远端还原",
+                        "sync-restore",
+                    ))
+                    .child(if busy {
+                        div()
+                            .text_color(rgb(0x9cdcfe))
+                            .text_xs()
+                            .child("处理中…")
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    }),
+            )
+            .children(status_view)
+            .children(warning_view)
+            .child(
+                div().text_color(rgb(0x6a6a6a)).text_xs().child(
+                    "后端凭据保存在系统钥匙串；主密码仅保存在内存中，不会写入配置或同步包。",
+                ),
+            )
+    }
+
     fn section_title(title: &str) -> impl gpui::IntoElement {
         div()
             .text_color(rgb(0xffffff))
@@ -490,7 +1951,11 @@ impl SettingsView {
                     .h(px(20.0))
                     .rounded_full()
                     .cursor_pointer()
-                    .bg(if enabled { rgb(0x007acc) } else { rgb(0x3e3e42) })
+                    .bg(if enabled {
+                        rgb(0x007acc)
+                    } else {
+                        rgb(0x3e3e42)
+                    })
                     .flex()
                     .items_center()
                     .px(px(2.0))
@@ -505,6 +1970,15 @@ impl SettingsView {
                     )
             })
     }
+}
+
+fn index_check_history(value: &str) -> Result<usize, ()> {
+    value
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|limit| *limit > 0)
+        .ok_or(())
 }
 
 impl Focusable for SettingsView {
@@ -523,27 +1997,52 @@ impl Render for SettingsView {
             .flex_row()
             .bg(rgb(0x1e1e1e))
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::handle_key_down))
             .child(self.render_sidebar(cx))
             .child(
                 div()
+                    .id("settings-content")
                     .flex_1()
                     .flex_col()
                     .p(px(20.0))
                     .gap(px(16.0))
+                    .overflow_y_scroll()
                     .child(match self.active_section {
                         SettingsSection::Appearance => {
-                            gpui::AnyElement::from(self.render_appearance(cx).into_any_element())
+                            self.render_appearance(cx).into_any_element()
                         }
-                        SettingsSection::Terminal => {
-                            gpui::AnyElement::from(self.render_terminal(cx).into_any_element())
-                        }
-                        SettingsSection::Ssh => {
-                            gpui::AnyElement::from(self.render_ssh(cx).into_any_element())
-                        }
-                        SettingsSection::General => {
-                            gpui::AnyElement::from(self.render_general(cx).into_any_element())
-                        }
+                        SettingsSection::Terminal => self.render_terminal(cx).into_any_element(),
+                        SettingsSection::Ssh => self.render_ssh(cx).into_any_element(),
+                        SettingsSection::Accounts => self.render_accounts(cx).into_any_element(),
+                        SettingsSection::Sync => self.render_sync(cx).into_any_element(),
+                        SettingsSection::General => self.render_general(cx).into_any_element(),
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_account_form_fields_switch_with_auth_type() {
+        let mut form = AccountForm::new();
+        assert_eq!(form.field_count(), 4);
+        assert_eq!(form.field_text(3), "");
+        assert!(form.is_secret(3));
+
+        form.field_mut(3).unwrap().push_str("password");
+        assert_eq!(form.field_text(3), "password");
+
+        form.auth_type = form.auth_type.next();
+        form.secret.clear();
+        assert_eq!(form.field_count(), 5);
+        assert!(!form.is_secret(3));
+        assert!(form.is_secret(4));
+        form.field_mut(3).unwrap().push_str("~/.ssh/id_ed25519");
+        form.field_mut(4).unwrap().push_str("passphrase");
+        assert_eq!(form.field_text(3), "~/.ssh/id_ed25519");
+        assert_eq!(form.field_text(4), "passphrase");
     }
 }

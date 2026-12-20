@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub use tabby_core::Group;
+pub use tabby_core::{Account, AccountAuthType, Group};
 
 /// The kind of a secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +95,8 @@ pub struct SyncPayload {
     #[serde(default)]
     pub groups: Vec<Group>,
     #[serde(default)]
+    pub accounts: Vec<Account>,
+    #[serde(default)]
     pub secrets: Vec<SecretRecord>,
 }
 
@@ -104,7 +106,10 @@ impl SyncPayload {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.profiles.is_empty() && self.groups.is_empty() && self.secrets.is_empty()
+        self.profiles.is_empty()
+            && self.groups.is_empty()
+            && self.accounts.is_empty()
+            && self.secrets.is_empty()
     }
 }
 
@@ -114,7 +119,9 @@ mod tests {
 
     #[test]
     fn test_group_creation() {
-        let group = Group::new("Production").with_icon("server").with_color("#ff0000");
+        let group = Group::new("Production")
+            .with_icon("server")
+            .with_color("#ff0000");
         assert_eq!(group.name, "Production");
         assert_eq!(group.icon.as_deref(), Some("server"));
         assert_eq!(group.color.as_deref(), Some("#ff0000"));
@@ -145,6 +152,19 @@ mod tests {
         let deserialized: SyncPayload = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized.groups.len(), 1);
         assert_eq!(deserialized.secrets.len(), 1);
+    }
+
+    #[test]
+    fn test_sync_payload_accounts_serde() {
+        let mut payload = SyncPayload::new();
+        payload
+            .accounts
+            .push(Account::new("Ops".to_string(), "deploy".to_string()));
+        assert!(!payload.is_empty());
+        let json = serde_json::to_string(&payload).unwrap();
+        let decoded: SyncPayload = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.accounts.len(), 1);
+        assert_eq!(decoded.accounts[0].username, "deploy");
     }
 
     #[test]

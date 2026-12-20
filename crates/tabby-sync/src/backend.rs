@@ -14,6 +14,9 @@ pub trait Backend: Send + Sync {
     /// Read bytes from the given path.
     async fn get(&self, path: &str) -> Result<Vec<u8>>;
 
+    /// Whether an object exists at the given path.
+    async fn exists(&self, path: &str) -> Result<bool>;
+
     /// List objects under the given prefix.
     async fn list(&self, prefix: &str) -> Result<Vec<String>>;
 
@@ -117,6 +120,10 @@ impl Backend for LocalDirBackend {
     async fn get(&self, path: &str) -> Result<Vec<u8>> {
         let full_path = self.resolve(path);
         std::fs::read(&full_path).with_context(|| format!("Failed to read file: {:?}", full_path))
+    }
+
+    async fn exists(&self, path: &str) -> Result<bool> {
+        Ok(self.resolve(path).is_file())
     }
 
     async fn list(&self, prefix: &str) -> Result<Vec<String>> {

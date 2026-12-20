@@ -21,6 +21,7 @@ pub struct SshLaunchConfig {
     pub user: String,
     pub password: Option<String>,
     pub private_key_path: Option<String>,
+    pub passphrase: Option<String>,
 }
 
 impl SshLaunchConfig {
@@ -38,14 +39,15 @@ impl SshLaunchConfig {
             host: ssh.host.clone(),
             port: ssh.port.unwrap_or(22),
             user,
-            password: ssh
-                .password
-                .clone()
-                .filter(|password| !password.is_empty()),
+            password: ssh.password.clone().filter(|password| !password.is_empty()),
             private_key_path: ssh
                 .private_key_path
                 .clone()
                 .filter(|path| !path.trim().is_empty()),
+            passphrase: ssh
+                .private_key_passphrase
+                .clone()
+                .filter(|passphrase| !passphrase.is_empty()),
         })
     }
 }
@@ -166,7 +168,7 @@ fn resolve_credentials(config: &SshLaunchConfig) -> Result<SshCredentials> {
     if let Some(key_path) = &config.private_key_path {
         return Ok(SshCredentials::PublicKey {
             key_path: expand_tilde(key_path),
-            passphrase: None,
+            passphrase: config.passphrase.clone(),
         });
     }
     if let Some(password) = &config.password {
@@ -229,6 +231,22 @@ mod tests {
         assert_eq!(config.user, "alice");
         assert_eq!(config.password.as_deref(), Some("secret"));
         assert!(config.private_key_path.is_none());
+        assert!(config.passphrase.is_none());
+    }
+
+    #[test]
+    fn launch_config_carries_private_key_passphrase() {
+        let mut profile = Profile::new_ssh("Server".to_string(), "example.com".to_string());
+        if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
+            ssh.private_key_path = Some("~/.ssh/id_ed25519".to_string());
+            ssh.private_key_passphrase = Some("key-pass".to_string());
+        }
+        let config = SshLaunchConfig::from_profile(&profile).unwrap();
+        assert_eq!(
+            config.private_key_path.as_deref(),
+            Some("~/.ssh/id_ed25519")
+        );
+        assert_eq!(config.passphrase.as_deref(), Some("key-pass"));
     }
 
     #[test]

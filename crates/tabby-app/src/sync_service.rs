@@ -1,0 +1,514 @@
+use anyhow::{Context, Result};
+use tabby_core::Account;
+use tabby_settings::SyncSettings;
+use tabby_sync::{create_backend, BackendConfig, SecretStorage, SyncFlow, SyncPayload, SyncResult};
+
+pub const WEBDAV_PASSWORD_ACCOUNT: &str = "sync-webdav-password";
+pub const WEBDAV_TOKEN_ACCOUNT: &str = "sync-webdav-token";
+pub const S3_ACCESS_KEY_ACCOUNT: &str = "sync-s3-access-key";
+pub const S3_SECRET_KEY_ACCOUNT: &str = "sync-s3-secret-key";
+
+/// In-memory credentials for sync backends and the master password.
+///
+/// Backend credentials are persisted to the OS keychain (falling back to a
+/// local file with a warning). The master password is never persisted unless
+/// the user explicitly opts in elsewhere (FR-E02, FR-E05, FR-E06).
+#[derive(Debug, Clone, Default)]
+pub struct SyncCredentials {
+    pub webdav_password: String,
+    pub webdav_token: String,
+    pub s3_access_key: String,
+    pub s3_secret_key: String,
+    pub master_password: String,
+}
+
+/// A user-triggered sync operation from the settings view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncAction {
+    TestConnection,
+    SyncNow,
+    Restore,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncOutcome {
+    pub message: String,
+    pub state_changed: bool,
+}
+
+/// Convert non-secret settings + in-memory credentials into a backend config.
+pub fn build_backend_config(
+    settings: &SyncSettings,
+    credentials: &SyncCredentials,
+) -> Result<BackendConfig> {
+    match settings.backend.as_str() {
+        "webdav" => {
+            let url = settings.webdav_url.trim().to_string();
+            if url.is_empty() {
+                anyhow::bail!("请填写 WebDAV 地址");
+            }
+            if !url.starts_with("http://") && !url.starts_with("https://") {
+                anyhow::bail!("WebDAV 地址必须以 http:// 或 https:// 开头");
+            }
+            let token = credentials.webdav_token.trim().to_string();
+            let username = settings.webdav_username.trim().to_string();
+            let password = credentials.webdav_password.clone();
+            if token.is_empty() && !username.is_empty() && password.is_empty() {
+                anyhow::bail!("使用 Basic 认证时请填写 WebDAV 密码");
+            }
+            Ok(BackendConfig::WebDAV {
+                url,
+                username: if username.is_empty() {
+                    None
+                } else {
+                    Some(username)
+                },
+                password: if password.is_empty() {
+                    None
+                } else {
+                    Some(password)
+                },
+                bearer_token: if token.is_empty() { None } else { Some(token) },
+            })
+        }
+        "s3" => {
+            let endpoint = settings.s3_endpoint.trim();
+            let endpoint = if endpoint.is_empty() {
+                None
+            } else {
+                Some(endpoint.to_string())
+            };
+            let region = settings.s3_region.trim();
+            let bucket = settings.s3_bucket.trim();
+            if region.is_empty() {
+                anyhow::bail!("请填写 S3 区域 (region)");
+            }
+            if bucket.is_empty() {
+                anyhow::bail!("请填写 S3 存储桶 (bucket)");
+            }
+            if credentials.s3_access_key.trim().is_empty()
+                || credentials.s3_secret_key.trim().is_empty()
+            {
+                anyhow::bail!("请填写 S3 Access Key 与 Secret Key");
+            }
+            Ok(BackendConfig::S3 {
+                endpoint,
+                region: region.to_string(),
+                bucket: bucket.to_string(),
+                access_key: credentials.s3_access_key.trim().to_string(),
+                secret_key: credentials.s3_secret_key.trim().to_string(),
+                path_style: settings.s3_path_style,
+            })
+        }
+        "local" => {
+            let path = settings.local_path.trim();
+            if path.is_empty() {
+                anyhow::bail!("请填写本地同步目录");
+            }
+            Ok(BackendConfig::LocalDir {
+                path: std::path::PathBuf::from(path),
+            })
+        }
+        other => anyhow::bail!("未知的同步后端: {}", other),
+    }
+}
+
+fn normalized_namespace(settings: &SyncSettings) -> String {
+    let trimmed = settings.namespace.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        "tabby".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn ensure_master_password(credentials: &SyncCredentials) -> Result<()> {
+    if credentials.master_password.is_empty() {
+        anyhow::bail!("请填写同步主密码");
+    }
+    Ok(())
+}
+
+fn merge_changed(report: &tabby_sync::MergeReport) -> bool {
+    report.profiles_added > 0
+        || report.profiles_updated > 0
+        || report.groups_added > 0
+        || report.groups_updated > 0
+        || report.accounts_added > 0
+        || report.accounts_updated > 0
+        || report.secrets_added > 0
+        || report.secrets_updated > 0
+}
+
+/// Execute a sync action on a background runtime. Returns the outcome and the
+/// (possibly merged/restored) payload even on failure so callers can inspect it.
+pub async fn execute_action(
+    action: SyncAction,
+    settings: &SyncSettings,
+    credentials: &SyncCredentials,
+    mut payload: SyncPayload,
+) -> (Result<SyncOutcome>, SyncPayload) {
+    let result = async {
+        let config = build_backend_config(settings, credentials)?;
+        let backend = create_backend(&config)?;
+        let namespace = normalized_namespace(settings);
+
+        match action {
+            SyncAction::TestConnection => {
+                backend.test().await.context("连接测试失败")?;
+                Ok(SyncOutcome {
+                    message: "连接成功，凭据有效".to_string(),
+                    state_changed: false,
+                })
+            }
+            SyncAction::SyncNow => {
+                ensure_master_password(credentials)?;
+                let mut flow = SyncFlow::new(
+                    backend,
+                    namespace,
+                    credentials.master_password.clone(),
+                )
+                .with_history_limit(settings.history_limit.max(1));
+                let result = flow.sync(&mut payload).await.context("同步失败")?;
+                let (message, state_changed) = match result {
+                    SyncResult::Pushed { .. } => (
+                        "已上传首份加密配置快照".to_string(),
+                        false,
+                    ),
+                    SyncResult::Merged { report, .. } => (
+                        format!(
+                            "同步完成：新增 {} 个配置 / {} 个分组 / {} 个账号 / {} 个凭据，更新 {} 个配置 / {} 个分组 / {} 个账号 / {} 个凭据",
+                            report.profiles_added,
+                            report.groups_added,
+                            report.accounts_added,
+                            report.secrets_added,
+                            report.profiles_updated,
+                            report.groups_updated,
+                            report.accounts_updated,
+                            report.secrets_updated
+                        ),
+                        merge_changed(&report),
+                    ),
+                    SyncResult::Pulled { payload: remote } => {
+                        let report = SyncFlow::merge_payloads(&mut payload, &remote);
+                        (
+                            format!(
+                                "已拉取远端配置：新增 {} 个配置 / {} 个分组",
+                                report.profiles_added, report.groups_added
+                            ),
+                            merge_changed(&report),
+                        )
+                    }
+                    SyncResult::UpToDate => ("已是最新，无需同步".to_string(), false),
+                };
+                Ok(SyncOutcome {
+                    message,
+                    state_changed,
+                })
+            }
+            SyncAction::Restore => {
+                ensure_master_password(credentials)?;
+                let mut flow = SyncFlow::new(
+                    backend,
+                    namespace,
+                    credentials.master_password.clone(),
+                );
+                let report = flow.restore_into(&mut payload).await.context("还原失败")?;
+                let state_changed = report.profiles_added > 0
+                    || report.profiles_updated > 0
+                    || report.groups_added > 0
+                    || report.groups_updated > 0
+                    || report.accounts_added > 0
+                    || report.accounts_updated > 0
+                    || report.secrets_added > 0
+                    || report.secrets_updated > 0;
+                Ok(SyncOutcome {
+                    message: report.message,
+                    state_changed,
+                })
+            }
+        }
+    }
+    .await;
+
+    (result, payload)
+}
+
+fn store_or_delete(account: &str, value: &str) -> Result<bool> {
+    if value.is_empty() {
+        let _ = tabby_sync::delete_secret(account);
+        Ok(false)
+    } else {
+        let storage = tabby_sync::store_secret(account, value)?;
+        Ok(storage == SecretStorage::File)
+    }
+}
+
+/// Persist backend credentials to the keychain (FR-E05).
+///
+/// Returns `Ok(true)` when any secret fell back to the local file because the
+/// OS keychain was unavailable, so the UI can show an explicit warning.
+pub fn save_stored_credentials(credentials: &SyncCredentials) -> Result<bool> {
+    let mut used_file_fallback = false;
+    used_file_fallback |= store_or_delete(WEBDAV_PASSWORD_ACCOUNT, &credentials.webdav_password)?;
+    used_file_fallback |= store_or_delete(WEBDAV_TOKEN_ACCOUNT, &credentials.webdav_token)?;
+    used_file_fallback |= store_or_delete(S3_ACCESS_KEY_ACCOUNT, &credentials.s3_access_key)?;
+    used_file_fallback |= store_or_delete(S3_SECRET_KEY_ACCOUNT, &credentials.s3_secret_key)?;
+    Ok(used_file_fallback)
+}
+
+/// Load stored backend credentials (master password is not loaded).
+pub fn load_stored_credentials() -> Result<SyncCredentials> {
+    let load = |account: &str| -> Result<String> {
+        Ok(tabby_sync::load_secret(account)?.unwrap_or_default())
+    };
+    Ok(SyncCredentials {
+        webdav_password: load(WEBDAV_PASSWORD_ACCOUNT)?,
+        webdav_token: load(WEBDAV_TOKEN_ACCOUNT)?,
+        s3_access_key: load(S3_ACCESS_KEY_ACCOUNT)?,
+        s3_secret_key: load(S3_SECRET_KEY_ACCOUNT)?,
+        master_password: String::new(),
+    })
+}
+
+/// Build a sync payload from the current Home state (FR-D01..D03).
+pub fn payload_from_state(state: &crate::home::HomeState) -> SyncPayload {
+    SyncPayload {
+        profiles: state
+            .connections
+            .iter()
+            .map(|item| item.profile.clone())
+            .collect(),
+        groups: state.groups.clone(),
+        accounts: Vec::new(),
+        secrets: Vec::new(),
+    }
+}
+
+/// Build a full sync payload including saved accounts and their secrets.
+pub fn build_payload(
+    state: &crate::home::HomeState,
+    accounts: &[Account],
+    secrets: Vec<tabby_sync::SecretRecord>,
+) -> SyncPayload {
+    let mut payload = payload_from_state(state);
+    payload.accounts = accounts.to_vec();
+    payload.secrets = secrets;
+    payload
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tabby_core::profile::Profile;
+    use tabby_sync::Group;
+
+    fn local_settings(path: &std::path::Path) -> SyncSettings {
+        let mut settings = SyncSettings::default();
+        settings.backend = "local".to_string();
+        settings.local_path = path.to_string_lossy().to_string();
+        settings.namespace = "test-ns".to_string();
+        settings
+    }
+
+    fn test_credentials() -> SyncCredentials {
+        SyncCredentials {
+            master_password: "master-password".to_string(),
+            ..SyncCredentials::default()
+        }
+    }
+
+    #[test]
+    fn test_build_backend_config_webdav() {
+        let mut settings = SyncSettings::default();
+        settings.webdav_url = "https://dav.example.com/dav".to_string();
+        settings.webdav_username = "alice".to_string();
+        let credentials = SyncCredentials {
+            webdav_password: "secret".to_string(),
+            ..SyncCredentials::default()
+        };
+        let config = build_backend_config(&settings, &credentials).unwrap();
+        match config {
+            BackendConfig::WebDAV {
+                url,
+                username,
+                password,
+                bearer_token,
+            } => {
+                assert_eq!(url, "https://dav.example.com/dav");
+                assert_eq!(username.as_deref(), Some("alice"));
+                assert_eq!(password.as_deref(), Some("secret"));
+                assert!(bearer_token.is_none());
+            }
+            _ => panic!("expected WebDAV config"),
+        }
+    }
+
+    #[test]
+    fn test_build_backend_config_webdav_prefers_bearer_token() {
+        let mut settings = SyncSettings::default();
+        settings.webdav_url = "https://dav.example.com".to_string();
+        let credentials = SyncCredentials {
+            webdav_password: "secret".to_string(),
+            webdav_token: "token".to_string(),
+            ..SyncCredentials::default()
+        };
+        let config = build_backend_config(&settings, &credentials).unwrap();
+        match config {
+            BackendConfig::WebDAV { bearer_token, .. } => {
+                assert_eq!(bearer_token.as_deref(), Some("token"));
+            }
+            _ => panic!("expected WebDAV config"),
+        }
+    }
+
+    #[test]
+    fn test_build_backend_config_webdav_validation() {
+        let mut settings = SyncSettings::default();
+        let credentials = SyncCredentials::default();
+        assert!(build_backend_config(&settings, &credentials).is_err());
+
+        settings.webdav_url = "dav.example.com".to_string();
+        assert!(build_backend_config(&settings, &credentials).is_err());
+
+        settings.webdav_url = "https://dav.example.com".to_string();
+        settings.webdav_username = "alice".to_string();
+        assert!(build_backend_config(&settings, &credentials).is_err());
+    }
+
+    #[test]
+    fn test_build_backend_config_s3() {
+        let mut settings = SyncSettings::default();
+        settings.backend = "s3".to_string();
+        settings.s3_endpoint = "https://r2.example.com".to_string();
+        settings.s3_region = "auto".to_string();
+        settings.s3_bucket = "tabby-sync".to_string();
+        settings.s3_path_style = false;
+        let credentials = SyncCredentials {
+            s3_access_key: "access".to_string(),
+            s3_secret_key: "secret".to_string(),
+            ..SyncCredentials::default()
+        };
+        let config = build_backend_config(&settings, &credentials).unwrap();
+        match config {
+            BackendConfig::S3 {
+                endpoint,
+                region,
+                bucket,
+                access_key,
+                secret_key,
+                path_style,
+            } => {
+                assert_eq!(endpoint.as_deref(), Some("https://r2.example.com"));
+                assert_eq!(region, "auto");
+                assert_eq!(bucket, "tabby-sync");
+                assert_eq!(access_key, "access");
+                assert_eq!(secret_key, "secret");
+                assert!(!path_style);
+            }
+            _ => panic!("expected S3 config"),
+        }
+    }
+
+    #[test]
+    fn test_build_backend_config_s3_validation() {
+        let mut settings = SyncSettings::default();
+        settings.backend = "s3".to_string();
+        let mut credentials = SyncCredentials::default();
+        assert!(build_backend_config(&settings, &credentials).is_err());
+        settings.s3_bucket = "bucket".to_string();
+        assert!(build_backend_config(&settings, &credentials).is_err());
+        credentials.s3_access_key = "access".to_string();
+        credentials.s3_secret_key = "secret".to_string();
+        assert!(build_backend_config(&settings, &credentials).is_ok());
+    }
+
+    #[test]
+    fn test_build_backend_config_unknown_backend() {
+        let mut settings = SyncSettings::default();
+        settings.backend = "ftp".to_string();
+        assert!(build_backend_config(&settings, &SyncCredentials::default()).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_execute_action_local_roundtrip() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let settings = local_settings(dir.path());
+        let credentials = test_credentials();
+
+        let mut payload = SyncPayload::new();
+        payload
+            .profiles
+            .push(Profile::new_local("Local Shell".to_string()));
+        payload.groups.push(Group::new("Work"));
+
+        let (result, _) = execute_action(
+            SyncAction::TestConnection,
+            &settings,
+            &credentials,
+            payload.clone(),
+        )
+        .await;
+        let outcome = result.unwrap();
+        assert!(outcome.message.contains("连接成功"));
+
+        let (result, payload_after) = execute_action(
+            SyncAction::SyncNow,
+            &settings,
+            &credentials,
+            payload.clone(),
+        )
+        .await;
+        let outcome = result.unwrap();
+        assert!(outcome.message.contains("已上传"), "{}", outcome.message);
+        assert!(!outcome.state_changed);
+        assert_eq!(payload_after.profiles.len(), 1);
+
+        let mut other = SyncPayload::new();
+        other.groups.push(Group::new("Existing"));
+        let (result, restored) =
+            execute_action(SyncAction::Restore, &settings, &credentials, other).await;
+        let outcome = result.unwrap();
+        assert!(outcome.state_changed, "{}", outcome.message);
+        assert_eq!(restored.profiles.len(), 1);
+        assert_eq!(restored.groups.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_execute_action_requires_master_password() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let settings = local_settings(dir.path());
+        let credentials = SyncCredentials::default();
+        let (result, _) = execute_action(
+            SyncAction::SyncNow,
+            &settings,
+            &credentials,
+            SyncPayload::new(),
+        )
+        .await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_execute_action_wrong_master_password_on_restore() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let settings = local_settings(dir.path());
+        let credentials = test_credentials();
+        let (result, payload) = execute_action(
+            SyncAction::SyncNow,
+            &settings,
+            &credentials,
+            SyncPayload::new(),
+        )
+        .await;
+        assert!(result.is_ok(), "{:?}", payload.is_empty());
+
+        let wrong = SyncCredentials {
+            master_password: "wrong".to_string(),
+            ..SyncCredentials::default()
+        };
+        let (result, _) =
+            execute_action(SyncAction::Restore, &settings, &wrong, SyncPayload::new()).await;
+        assert!(result.is_err());
+    }
+}

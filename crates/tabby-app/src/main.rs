@@ -1,21 +1,24 @@
 use gpui::{
-    App, Bounds, Context, Entity, Subscription, Window, WindowBounds, WindowOptions, px,
-    prelude::*,
+    prelude::*, px, App, Bounds, Context, Entity, Subscription, Window, WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
 use std::path::PathBuf;
 use tabby_core::config::{self, AppConfig};
-use tabby_core::profile::Profile;
+use tabby_core::profile::{Profile, ProfileOptions};
 use tabby_settings::SettingsManager;
 use workspace::WorkspaceView;
 
-use home::{HomeEvent, HomeView};
+use home::{HomeEvent, HomeView, SyncStatusInfo};
+use settings::{SettingsEvent, SettingsSyncRequest, SettingsView};
+use sync_service::{SyncAction, SyncCredentials};
 
+mod account_service;
 mod home;
 mod notifications;
 mod portable;
 mod session;
 mod settings;
+mod sync_service;
 mod tray;
 mod updater;
 mod url_handler;
@@ -28,7 +31,11 @@ struct TabbyApp {
     home: Entity<HomeView>,
     workspace: Entity<WorkspaceView>,
     #[allow(dead_code)]
-    settings_view: Entity<settings::SettingsView>,
+    settings_view: Entity<SettingsView>,
+    /// Credentials from the last sync action (used for auto-sync).
+    last_sync_credentials: Option<SyncCredentials>,
+    /// Whether a background sync task is currently running.
+    sync_in_flight: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -64,12 +71,31 @@ impl TabbyApp {
         });
 
         let settings_path = portable::data_dir().join("settings.yaml");
-        let settings_manager = SettingsManager::from_file(settings_path)
-            .unwrap_or_else(|error| {
-                tracing::warn!("Failed to load settings: {error}");
-                SettingsManager::new()
-            });
-        let settings_view = cx.new(|cx| settings::SettingsView::new(settings_manager, cx));
+        let settings_manager = SettingsManager::from_file(settings_path).unwrap_or_else(|error| {
+            tracing::warn!("Failed to load settings: {error}");
+            SettingsManager::new()
+        });
+        let settings_view = cx.new(|cx| SettingsView::new(settings_manager, cx));
+
+        let initial_sync_enabled = settings_view.read(cx).settings().sync.enabled;
+        home.update(cx, |home, cx| {
+            let status = if initial_sync_enabled {
+                SyncStatusInfo {
+                    enabled: true,
+                    last_sync: None,
+                    message: "已启用，等待同步".to_string(),
+                    is_error: false,
+                }
+            } else {
+                SyncStatusInfo {
+                    enabled: false,
+                    last_sync: None,
+                    message: "可在 设置 → 同步 中配置 WebDAV / S3".to_string(),
+                    is_error: false,
+                }
+            };
+            home.set_sync_status(status, cx);
+        });
 
         let workspace = cx.new({
             let home = home.clone();
@@ -77,11 +103,23 @@ impl TabbyApp {
             move |cx| WorkspaceView::new(home, settings_view, cx)
         });
 
-        let home_subscription = cx.subscribe(&home, |this, _home, event: &HomeEvent, cx| {
-            match event {
+        let home_subscription =
+            cx.subscribe(&home, |this, _home, event: &HomeEvent, cx| match event {
                 HomeEvent::Connect(profile) => {
-                    this.workspace
-                        .update(cx, |workspace, cx| workspace.open_profile(profile, cx));
+                    match this.settings_view.read(cx).resolve_profile_account(profile) {
+                        Ok(resolved) => {
+                            this.workspace.update(cx, |workspace, cx| {
+                                workspace.open_profile(&resolved, cx);
+                            });
+                        }
+                        Err(error) => {
+                            let message = format!("无法使用已保存账号: {error:#}");
+                            tracing::warn!("{message}");
+                            this.home.update(cx, |home, cx| {
+                                home.set_status_message(message, cx);
+                            });
+                        }
+                    }
                 }
                 HomeEvent::OpenSettings => {
                     this.workspace
@@ -105,9 +143,20 @@ impl TabbyApp {
                     if let Err(error) = config::save_config(&this.config_path, &this.config) {
                         tracing::error!("Failed to save config: {error}");
                     }
+                    this.maybe_auto_sync(cx);
                 }
-            }
-        });
+            });
+
+        let settings_subscription = cx.subscribe(
+            &settings_view,
+            |this, _settings, event: &SettingsEvent, cx| match event {
+                SettingsEvent::Sync(request) => {
+                    this.handle_sync_request((**request).clone(), cx);
+                }
+                SettingsEvent::AccountsChanged => this.handle_accounts_changed(cx),
+                SettingsEvent::Close => {}
+            },
+        );
 
         Self {
             config,
@@ -115,14 +164,282 @@ impl TabbyApp {
             home,
             workspace,
             settings_view,
-            _subscriptions: vec![home_subscription],
+            last_sync_credentials: None,
+            sync_in_flight: false,
+            _subscriptions: vec![home_subscription, settings_subscription],
         }
+    }
+
+    fn handle_sync_request(&mut self, request: SettingsSyncRequest, cx: &mut Context<Self>) {
+        if self.sync_in_flight {
+            self.settings_view.update(cx, |view, cx| {
+                view.set_sync_result("已有同步任务正在进行，请稍候", true, cx);
+            });
+            return;
+        }
+        self.last_sync_credentials = Some(request.credentials.clone());
+        let payload = if request.action == SyncAction::TestConnection {
+            sync_service::payload_from_state(self.home.read(cx).state())
+        } else {
+            let master_password = request.credentials.master_password.clone();
+            if let Err(error) = self.settings_view.update(cx, |view, cx| {
+                view.ensure_accounts_unlocked(&master_password, cx)
+            }) {
+                let message = format!("{error:#}");
+                let enabled = self.settings_view.read(cx).settings().sync.enabled;
+                self.settings_view.update(cx, |view, cx| {
+                    view.set_sync_result(&message, true, cx);
+                });
+                self.home.update(cx, |home, cx| {
+                    home.set_sync_status(
+                        SyncStatusInfo {
+                            enabled,
+                            last_sync: None,
+                            message,
+                            is_error: true,
+                        },
+                        cx,
+                    );
+                });
+                return;
+            }
+            let accounts = self.settings_view.read(cx).account_sync_data().0;
+            self.home.update(cx, |home, cx| home.set_accounts(accounts, cx));
+            self.build_sync_payload(cx)
+        };
+        self.spawn_sync(
+            request.action,
+            request.settings,
+            request.credentials,
+            payload,
+            cx,
+        );
+    }
+
+    fn maybe_auto_sync(&mut self, cx: &mut Context<Self>) {
+        let sync_settings = self.settings_view.read(cx).settings().sync.clone();
+        if !sync_settings.enabled || !sync_settings.auto_sync || self.sync_in_flight {
+            return;
+        }
+        let Some(credentials) = self.last_sync_credentials.clone() else {
+            return;
+        };
+        if credentials.master_password.is_empty() {
+            return;
+        }
+        if let Err(error) = self.settings_view.update(cx, |view, cx| {
+            view.ensure_accounts_unlocked(&credentials.master_password, cx)
+        }) {
+            tracing::warn!("Auto sync skipped: {error:#}");
+            return;
+        }
+        let accounts = self.settings_view.read(cx).account_sync_data().0;
+        self.home.update(cx, |home, cx| home.set_accounts(accounts, cx));
+        let payload = self.build_sync_payload(cx);
+        self.spawn_sync(SyncAction::SyncNow, sync_settings, credentials, payload, cx);
+    }
+
+    fn build_sync_payload(&self, cx: &mut Context<Self>) -> tabby_sync::SyncPayload {
+        let (accounts, secrets) = self.settings_view.read(cx).account_sync_data();
+        sync_service::build_payload(self.home.read(cx).state(), &accounts, secrets)
+    }
+
+    fn handle_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.settings_view.read(cx).is_accounts_unlocked() {
+            self.home.update(cx, |home, cx| {
+                home.set_accounts(Vec::new(), cx);
+            });
+            return;
+        }
+        let accounts = self.settings_view.read(cx).account_sync_data().0;
+        let mut config_changed = false;
+        for profile in &mut self.config.profiles {
+            if let ProfileOptions::Ssh(ssh) = &mut profile.options {
+                if let Some(account_id) = ssh.account_id {
+                    match accounts.iter().find(|account| account.id == account_id) {
+                        Some(account) => {
+                            if ssh.user.as_deref() != Some(account.username.as_str()) {
+                                ssh.user = Some(account.username.clone());
+                                config_changed = true;
+                            }
+                        }
+                        None => {
+                            ssh.account_id = None;
+                            config_changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if config_changed {
+            if let Err(error) = config::save_config(&self.config_path, &self.config) {
+                tracing::error!("Failed to save config after account change: {error}");
+            }
+        }
+        self.home.update(cx, |home, cx| {
+            home.set_accounts(accounts.clone(), cx);
+            let state = home.state_mut();
+            for item in &mut state.connections {
+                if let ProfileOptions::Ssh(ssh) = &mut item.profile.options {
+                    if let Some(account_id) = ssh.account_id {
+                        match accounts.iter().find(|account| account.id == account_id) {
+                            Some(account) => ssh.user = Some(account.username.clone()),
+                            None => ssh.account_id = None,
+                        }
+                    }
+                }
+            }
+            cx.notify();
+        });
+        self.maybe_auto_sync(cx);
+    }
+
+    fn spawn_sync(
+        &mut self,
+        action: SyncAction,
+        settings: tabby_settings::SyncSettings,
+        credentials: SyncCredentials,
+        payload: tabby_sync::SyncPayload,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_in_flight = true;
+        let master_password = credentials.master_password.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let thread_result =
+            std::thread::Builder::new()
+                .name("tabby-sync".into())
+                .spawn(move || {
+                    let result = match tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        Ok(runtime) => runtime.block_on(async move {
+                            sync_service::execute_action(action, &settings, &credentials, payload)
+                                .await
+                        }),
+                        Err(error) => (
+                            Err(anyhow::anyhow!("无法启动同步运行时: {error}")),
+                            tabby_sync::SyncPayload::new(),
+                        ),
+                    };
+                    let _ = tx.send(result);
+                });
+
+        if let Err(error) = thread_result {
+            self.sync_in_flight = false;
+            let message = format!("无法启动同步线程: {error}");
+            self.settings_view.update(cx, |view, cx| {
+                view.set_sync_result(&message, true, cx);
+            });
+            self.home.update(cx, |home, cx| {
+                home.set_sync_status(
+                    SyncStatusInfo {
+                        enabled: false,
+                        last_sync: None,
+                        message,
+                        is_error: true,
+                    },
+                    cx,
+                );
+            });
+            return;
+        }
+
+        let settings_weak = self.settings_view.downgrade();
+        let home_weak = self.home.downgrade();
+        cx.spawn(async move |this, cx| {
+            let Some((result, payload)) = rx.recv().await else {
+                let _ = this.update(cx, |this, cx| {
+                    this.sync_in_flight = false;
+                    cx.notify();
+                });
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.sync_in_flight = false;
+                let (mut message, is_error) = match &result {
+                    Ok(outcome) => (outcome.message.clone(), false),
+                    Err(error) => (format!("{error:#}"), true),
+                };
+                let state_changed = matches!(&result, Ok(outcome) if outcome.state_changed);
+                let enabled = this.settings_view.read(cx).settings().sync.enabled;
+
+                let _ = settings_weak.update(cx, |view, cx| {
+                    view.set_sync_result(&message, is_error, cx);
+                });
+
+                if state_changed {
+                    let mut profiles = payload.profiles.clone();
+                    let groups = payload.groups.clone();
+                    let accounts = payload.accounts.clone();
+                    for profile in &mut profiles {
+                        if let ProfileOptions::Ssh(ssh) = &mut profile.options {
+                            if let Some(account_id) = ssh.account_id {
+                                match accounts.iter().find(|account| account.id == account_id) {
+                                    Some(account) => ssh.user = Some(account.username.clone()),
+                                    None => ssh.account_id = None,
+                                }
+                            }
+                        }
+                    }
+                    let accounts_applied = match settings_weak.update(cx, |view, cx| {
+                        view.apply_synced_accounts(
+                            accounts.clone(),
+                            &payload.secrets,
+                            &master_password,
+                            cx,
+                        )
+                    }) {
+                        Ok(Ok(())) => true,
+                        Ok(Err(error)) => {
+                            message.push_str(&format!("；账号保险箱更新失败: {error:#}"));
+                            false
+                        }
+                        Err(_) => false,
+                    };
+                    let accounts_for_home = accounts.clone();
+                    let _ = home_weak.update(cx, |home, cx| {
+                        if accounts_applied {
+                            home.set_accounts(accounts_for_home, cx);
+                        }
+                        let state = home.state_mut();
+                        state.connections = profiles
+                            .iter()
+                            .cloned()
+                            .map(home::ConnectionItem::new)
+                            .collect();
+                        state.groups = groups.clone();
+                        cx.notify();
+                    });
+                    this.config.profiles = profiles;
+                    this.config.groups = groups;
+                    if let Err(error) = config::save_config(&this.config_path, &this.config) {
+                        tracing::error!("Failed to save config after sync: {error}");
+                    }
+                }
+
+                let status = SyncStatusInfo {
+                    enabled,
+                    last_sync: if is_error {
+                        None
+                    } else {
+                        Some("刚刚".to_string())
+                    },
+                    message: message.clone(),
+                    is_error,
+                };
+                let _ = home_weak.update(cx, |home, cx| {
+                    home.set_sync_status(status, cx);
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 
 fn default_ssh_profiles() -> Vec<Profile> {
-    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
-    else {
+    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
         return Vec::new();
     };
     let path = PathBuf::from(home).join(".ssh").join("config");

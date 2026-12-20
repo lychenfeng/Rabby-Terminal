@@ -2,7 +2,7 @@
 
 > 依据 `../REQUIREMENTS.md`（v2.0 完整版）与 `../AGENTS.md`（架构）拆分。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成
-> **当前状态：M-A/M-B/M-C/M-D(大部分)/M-E(大部分)/M-F(核心+Home)/M-G(部分) 已完成，340 测试通过（4 ignored）**。
+> **当前状态：M-A/M-B/M-C/M-D(大部分)/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分) 已完成，384 测试通过（4 ignored）**。
 
 ## 里程碑（对应 `REQUIREMENTS.md` §18）
 
@@ -46,6 +46,7 @@
 - [x] T-C04 快捷键系统 + 命令体系（FR-K01/K03）
 - [x] T-C05 主题/明暗配色（FR-TM01/TM03）
 - [x] T-C06 安全存储 vault + OS 钥匙串 + 日志脱敏（FR-SEC01/03/04）— **vault.rs（Argon2id+XChaCha20-Poly1305+zeroize）**
+- [x] T-C07 账号列表与管理 — **tabby-core/account.rs + account_service.rs AccountVault + settings.rs「账号」分区**：新建/编辑/删除账号，密码 / 私钥认证；账号与密码整体使用主密码加密保存在本地 `accounts.vault`（Argon2id + XChaCha20-Poly1305），支持解锁/锁定
 
 ## M-D 扩展连接
 
@@ -69,11 +70,11 @@
 
 ### 同步后端与流程
 - [x] T-F04 `Backend` trait + 本地目录后端（FR-SY03）— **tabby-sync/backend.rs**
-- [x] T-F05 WebDAV 后端（FR-SY01）— **tabby-sync/webdav.rs**
-- [x] T-F06 S3 兼容后端（FR-SY02）— **tabby-sync/s3.rs**
+- [x] T-F05 WebDAV 后端（FR-SY01）— **tabby-sync/webdav.rs**：PUT/GET/DELETE、MKCOL 自动建目录、HEAD/`exists`、PROPFIND Multistatus XML 解析与递归 `list`、Basic / Bearer 认证
+- [x] T-F06 S3 兼容后端（FR-SY02）— **tabby-sync/s3.rs**：自定义 endpoint/region/path-style 校验、`exists`（HeadObject）、list/put/get/delete；模拟 S3 测试覆盖
 - [x] T-F07 对象布局 / manifest / 历史快照（FR-O01..O03）— **tabby-sync/layout.rs**
-- [x] T-F08 同步流程：启用/推送/拉取/冲突/离线（FR-F01..F07）— **tabby-sync/flow.rs**
-- [x] T-F09 跨设备还原 + 幂等合并（FR-R01..R03）— **flow.rs restore() + merge_payloads()**
+- [x] T-F08 同步流程：启用/推送/拉取/冲突/离线（FR-F01..F07）— **tabby-sync/flow.rs**：`pull` 通过 `exists` 区分空远端与网络/认证错误；`sync` 按稳定 ID 合并后回传；历史保留数可配置
+- [x] T-F09 跨设备还原 + 幂等合并（FR-R01..R03）— **flow.rs `restore_into()` 直接合入本地负载 + `merge_payloads()`**
 
 ### Home 首页
 - [x] T-F10 GPUI 应用壳 + Home 落地页（FR-H01）— **home.rs HomeView，作为固定首页标签页；首次启动自动导入 ~/.ssh/config**
@@ -83,7 +84,9 @@
 - [x] T-F14 分组管理（增删改/拖拽/排序/图标颜色）（FR-G01..G05）— 增删改/分组指派/持久化已实现，拖拽待补
 - [x] T-F15 右键上下文菜单（FR-A02）— **home.rs ContextMenuState + 编辑/移动到分组/克隆/删除动作**
 - [x] T-F16 与凭据集成（FR-HC01/HC02）— **home.rs vault lookup/store；连接表单支持保存密码/私钥**
-- [x] T-F17 同步状态可视化与错误提示 — **home.rs SyncStatusInfo status bar**
+- [x] T-F17 同步状态可视化与错误提示 — **home.rs SyncStatusInfo status bar**（设置页同步结果与首页状态栏联动）
+- [x] T-F18 设置页同步配置与操作 — **settings.rs「同步」分区**：WebDAV / S3 兼容 / 本地目录切换、后端与主密码输入、测试连接 / 立即同步 / 从远端还原、后端凭据存钥匙串（含降级告警）、启用/自动同步开关
+- [x] T-F19 账号与 SSH 连接联动 — **profile.rs `account_id` + home.rs 连接表单账号选择器（点击/←→ 切换）+ connect 时从已解锁保险箱解析账号凭据（支持私钥口令）+ 账号/密钥随同步包加密同步与还原（新设备还原时自动创建本地加密保险箱）**
 
 ## M-G 扩展点
 

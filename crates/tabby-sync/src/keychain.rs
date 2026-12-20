@@ -48,15 +48,17 @@ pub enum SecretStorage {
 }
 
 fn store_in_keyring(account: &str, secret: &str) -> Result<()> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, account)
-        .context("Failed to create keyring entry")?;
-    entry.set_password(secret).context("Failed to store secret in keyring")?;
+    let entry =
+        keyring::Entry::new(KEYRING_SERVICE, account).context("Failed to create keyring entry")?;
+    entry
+        .set_password(secret)
+        .context("Failed to store secret in keyring")?;
     Ok(())
 }
 
 fn load_from_keyring(account: &str) -> Result<Option<String>> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, account)
-        .context("Failed to create keyring entry")?;
+    let entry =
+        keyring::Entry::new(KEYRING_SERVICE, account).context("Failed to create keyring entry")?;
     match entry.get_password() {
         Ok(password) => Ok(Some(password)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -65,9 +67,11 @@ fn load_from_keyring(account: &str) -> Result<Option<String>> {
 }
 
 fn delete_from_keyring(account: &str) -> Result<()> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, account)
-        .context("Failed to create keyring entry")?;
-    entry.delete_credential().context("Failed to delete keyring entry")?;
+    let entry =
+        keyring::Entry::new(KEYRING_SERVICE, account).context("Failed to create keyring entry")?;
+    entry
+        .delete_credential()
+        .context("Failed to delete keyring entry")?;
     Ok(())
 }
 
@@ -78,7 +82,11 @@ fn file_path(account: &str) -> std::path::PathBuf {
 
 fn dirs_config_dir() -> std::path::PathBuf {
     std::env::var("HOME")
-        .map(|h| std::path::PathBuf::from(h).join(".config").join("tabby-rust"))
+        .map(|h| {
+            std::path::PathBuf::from(h)
+                .join(".config")
+                .join("tabby-rust")
+        })
         .unwrap_or_else(|_| std::path::PathBuf::from(".config/tabby-rust"))
 }
 
@@ -203,7 +211,7 @@ mod tests {
 
     #[test]
     fn test_cached_master_password_default() {
-        let mut cached = CachedMasterPassword::new();
+        let cached = CachedMasterPassword::new();
         assert!(!cached.is_cached());
     }
 
