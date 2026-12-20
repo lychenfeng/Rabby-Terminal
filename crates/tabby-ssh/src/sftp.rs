@@ -1,13 +1,31 @@
 use anyhow::{Context, Result};
 use russh_sftp::client::SftpSession;
+use russh_sftp::protocol::OpenFlags;
+use std::io::SeekFrom;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 /// Outcome of a streaming transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferOutcome {
     Completed,
     Cancelled,
+}
+
+/// How a transfer should proceed given what already exists at the destination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransferPlan {
+    Restart,
+    Complete,
+    Resume(u64),
+}
+
+fn plan_transfer(existing_size: Option<u64>, source_size: u64) -> TransferPlan {
+    match existing_size {
+        Some(size) if size == source_size => TransferPlan::Complete,
+        Some(size) if size > 0 && size < source_size => TransferPlan::Resume(size),
+        _ => TransferPlan::Restart,
+    }
 }
 
 
@@ -188,13 +206,56 @@ impl SftpClient {
         let mut local = tokio::fs::File::open(local_path)
             .await
             .with_context(|| format!("Failed to open local file {}", local_path))?;
-        let mut remote = self
-            .session
-            .create(remote_path)
+        let source_size = local
+            .metadata()
             .await
-            .with_context(|| format!("Failed to create remote file {}", remote_path))?;
+            .with_context(|| format!("Failed to stat local file {}", local_path))?
+            .len();
+        let existing_size = match self.metadata(remote_path).await {
+            Ok(meta) if meta.is_dir => {
+                anyhow::bail!("Remote path {} is a directory", remote_path);
+            }
+            Ok(meta) => Some(meta.size),
+            Err(_) => None,
+        };
+        let plan = plan_transfer(existing_size, source_size);
+        if plan == TransferPlan::Complete {
+            on_progress(source_size);
+            return Ok(TransferOutcome::Completed);
+        }
+        let offset = match plan {
+            TransferPlan::Resume(offset) => offset,
+            _ => 0,
+        };
+        let mut remote = if offset > 0 {
+            let mut file = self
+                .session
+                .open_with_flags(remote_path, OpenFlags::WRITE)
+                .await
+                .with_context(|| {
+                    format!("Failed to open remote file {} for resume", remote_path)
+                })?;
+            file.seek(SeekFrom::Start(offset))
+                .await
+                .with_context(|| format!("Failed to seek remote file {}", remote_path))?;
+            file
+        } else {
+            self.session
+                .create(remote_path)
+                .await
+                .with_context(|| format!("Failed to create remote file {}", remote_path))?
+        };
+        if offset > 0 {
+            local
+                .seek(SeekFrom::Start(offset))
+                .await
+                .with_context(|| format!("Failed to seek local file {}", local_path))?;
+        }
         let mut buffer = vec![0u8; 64 * 1024];
-        let mut transferred = 0u64;
+        let mut transferred = offset;
+        if offset > 0 {
+            on_progress(transferred);
+        }
         loop {
             if cancel.load(Ordering::Relaxed) {
                 let _ = remote.close().await;
@@ -241,16 +302,58 @@ impl SftpClient {
         cancel: &AtomicBool,
         on_progress: &mut dyn FnMut(u64),
     ) -> Result<TransferOutcome> {
+        let source_size = self
+            .metadata(remote_path)
+            .await
+            .with_context(|| format!("Failed to stat remote file {}", remote_path))?
+            .size;
+        let existing_size = tokio::fs::metadata(local_path)
+            .await
+            .ok()
+            .filter(|meta| meta.is_file())
+            .map(|meta| meta.len());
+        let plan = plan_transfer(existing_size, source_size);
+        if plan == TransferPlan::Complete {
+            on_progress(source_size);
+            return Ok(TransferOutcome::Completed);
+        }
+        let offset = match plan {
+            TransferPlan::Resume(offset) => offset,
+            _ => 0,
+        };
         let mut remote = self
             .session
             .open(remote_path)
             .await
             .with_context(|| format!("Failed to open remote file {}", remote_path))?;
-        let mut local = tokio::fs::File::create(local_path)
-            .await
-            .with_context(|| format!("Failed to create local file {}", local_path))?;
+        if offset > 0 {
+            remote
+                .seek(SeekFrom::Start(offset))
+                .await
+                .with_context(|| format!("Failed to seek remote file {}", remote_path))?;
+        }
+        let mut local = if offset > 0 {
+            tokio::fs::OpenOptions::new()
+                .write(true)
+                .open(local_path)
+                .await
+                .with_context(|| format!("Failed to open local file {}", local_path))?
+        } else {
+            tokio::fs::File::create(local_path)
+                .await
+                .with_context(|| format!("Failed to create local file {}", local_path))?
+        };
+        if offset > 0 {
+            local
+                .seek(SeekFrom::Start(offset))
+                .await
+                .with_context(|| format!("Failed to seek local file {}", local_path))?;
+        }
         let mut buffer = vec![0u8; 64 * 1024];
-        let mut transferred = 0u64;
+        let mut transferred = offset;
+        if offset > 0 {
+            on_progress(transferred);
+        }
         loop {
             if cancel.load(Ordering::Relaxed) {
                 let _ = local.flush().await;
@@ -314,6 +417,26 @@ mod tests {
         assert_eq!(entry.name, "test.txt");
         assert!(!entry.is_dir);
         assert_eq!(entry.size, 1024);
+    }
+
+    #[test]
+    fn test_plan_transfer_resumes_partial_destination() {
+        assert_eq!(plan_transfer(Some(40), 100), TransferPlan::Resume(40));
+        assert_eq!(plan_transfer(Some(1), 2), TransferPlan::Resume(1));
+    }
+
+    #[test]
+    fn test_plan_transfer_restarts_when_destination_is_missing_or_larger() {
+        assert_eq!(plan_transfer(None, 100), TransferPlan::Restart);
+        assert_eq!(plan_transfer(Some(0), 100), TransferPlan::Restart);
+        assert_eq!(plan_transfer(Some(200), 100), TransferPlan::Restart);
+        assert_eq!(plan_transfer(None, 0), TransferPlan::Restart);
+    }
+
+    #[test]
+    fn test_plan_transfer_skips_completed_destination() {
+        assert_eq!(plan_transfer(Some(100), 100), TransferPlan::Complete);
+        assert_eq!(plan_transfer(Some(0), 0), TransferPlan::Complete);
     }
 
     #[test]
