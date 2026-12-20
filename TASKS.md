@@ -51,7 +51,7 @@
 
 - [x] T-D01 串口连接（FR-C01/C02）— **tabby-serial crate**
 - [x] T-D02 Telnet 连接（FR-N01）— **tabby-telnet crate（RFC 854 IAC）**
-- [ ] T-D03 Zmodem 传输（FR-SSH12）— P2，待实现
+- [~] T-D03 Zmodem 传输（FR-SSH12）— **zmodem.rs 检测已实现（P2）；完整 rz/sz 传输待补**
 - [x] T-D04 X11 转发、登录脚本、算法自定义、导入器（FR-SSH09/10/14/15）— **x11.rs/login_script.rs/algorithms.rs/importers.rs**
 
 ## M-E 平台与打磨
