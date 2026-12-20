@@ -153,6 +153,40 @@ pub struct HomeView {
     focus_handle: FocusHandle,
     /// Callback invoked when a connection is activated (one-click connect).
     on_connect: Option<Box<dyn Fn(&Profile) + 'static>>,
+    /// Right-click context menu state (FR-A02).
+    context_menu: Option<ContextMenuState>,
+    /// Sync status for the status bar (FR-F17).
+    sync_status: Option<SyncStatusInfo>,
+}
+
+/// State for the right-click context menu (FR-A02).
+#[derive(Debug, Clone)]
+pub struct ContextMenuState {
+    /// The connection the menu was opened for.
+    pub connection_index: usize,
+    /// Screen position of the menu.
+    pub position: gpui::Point<gpui::Pixels>,
+    /// Whether the menu is currently visible.
+    pub visible: bool,
+}
+
+/// Context menu actions available for a connection (FR-A02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextMenuAction {
+    Connect,
+    Edit,
+    Clone,
+    MoveToGroup,
+    Delete,
+}
+
+/// Sync status information for the status bar (FR-F17).
+#[derive(Debug, Clone)]
+pub struct SyncStatusInfo {
+    pub enabled: bool,
+    pub last_sync: Option<String>,
+    pub message: String,
+    pub is_error: bool,
 }
 
 impl HomeView {
@@ -161,6 +195,8 @@ impl HomeView {
             state: HomeState::new(),
             focus_handle: cx.focus_handle(),
             on_connect: None,
+            context_menu: None,
+            sync_status: None,
         }
     }
 
@@ -175,6 +211,71 @@ impl HomeView {
     pub fn with_on_connect(mut self, f: impl Fn(&Profile) + 'static) -> Self {
         self.on_connect = Some(Box::new(f));
         self
+    }
+
+    /// Set the sync status shown in the status bar (FR-F17).
+    pub fn set_sync_status(&mut self, status: SyncStatusInfo, cx: &mut Context<Self>) {
+        self.sync_status = Some(status);
+        cx.notify();
+    }
+
+    /// Open the context menu for a connection at the given position (FR-A02).
+    pub fn open_context_menu(
+        &mut self,
+        connection_index: usize,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = Some(ContextMenuState {
+            connection_index,
+            position,
+            visible: true,
+        });
+        cx.notify();
+    }
+
+    /// Close the context menu.
+    pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(ref mut menu) = self.context_menu {
+            menu.visible = false;
+        }
+        cx.notify();
+    }
+
+    /// Execute a context menu action on the target connection (FR-A02).
+    pub fn execute_context_action(&mut self, action: ContextMenuAction, cx: &mut Context<Self>) {
+        let Some(menu) = self.context_menu.as_ref() else {
+            return;
+        };
+        let index = menu.connection_index;
+        self.close_context_menu(cx);
+
+        if index >= self.state.connections.len() {
+            return;
+        }
+
+        match action {
+            ContextMenuAction::Connect => {
+                let profile = self.state.connections[index].profile.clone();
+                self.connect(&profile);
+            }
+            ContextMenuAction::Delete => {
+                let id = self.state.connections[index].profile.id;
+                self.state.remove_profile(id);
+                cx.notify();
+            }
+            ContextMenuAction::Clone => {
+                let mut clone = self.state.connections[index].profile.clone();
+                clone.id = uuid::Uuid::new_v4();
+                clone.name = format!("{} (副本)", clone.name);
+                self.state.connections.push(ConnectionItem::new(clone));
+                cx.notify();
+            }
+            ContextMenuAction::Edit | ContextMenuAction::MoveToGroup => {
+                // Edit/move-to-group would open a dialog; for now just notify.
+                tracing::info!("Context action {:?} requested", action);
+            }
+        }
     }
 
     fn connect(&self, profile: &Profile) {
@@ -285,6 +386,107 @@ impl Render for HomeView {
             } else {
                 div()
             })
+            // Sync status bar (FR-F17)
+            .child(self.render_sync_status())
+            // Context menu overlay (FR-A02)
+            .child(self.render_context_menu(cx))
+    }
+}
+
+impl HomeView {
+    /// Render the sync status bar at the bottom (FR-F17).
+    fn render_sync_status(&self) -> impl gpui::IntoElement {
+        let Some(status) = self.sync_status.as_ref() else {
+            return div().into_any_element();
+        };
+
+        let (dot_color, text_color) = if status.is_error {
+            (rgb(0xf14c4c), rgb(0xf14c4c))
+        } else if status.enabled {
+            (rgb(0x4ec9b0), rgb(0x4ec9b0))
+        } else {
+            (rgb(0x858585), rgb(0x858585))
+        };
+
+        let label = if status.enabled {
+            format!("同步已启用 · {}", status.message)
+        } else {
+            format!("同步未启用 · {}", status.message)
+        };
+
+        div()
+            .h(px(24.0))
+            .bg(rgb(0x252526))
+            .flex()
+            .flex_row()
+            .items_center()
+            .px(px(12.0))
+            .gap(px(6.0))
+            .border_t_1()
+            .border_color(rgb(0x3e3e42))
+            .child(
+                div()
+                    .w(px(8.0))
+                    .h(px(8.0))
+                    .rounded_full()
+                    .bg(dot_color),
+            )
+            .child(
+                div()
+                    .text_color(text_color)
+                    .text_xs()
+                    .child(label),
+            )
+            .into_any_element()
+    }
+
+    /// Render the context menu overlay when visible (FR-A02).
+    fn render_context_menu(&self, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let Some(menu) = self.context_menu.as_ref() else {
+            return div().into_any_element();
+        };
+        if !menu.visible {
+            return div().into_any_element();
+        }
+
+        let actions = [
+            (ContextMenuAction::Connect, "连接"),
+            (ContextMenuAction::Edit, "编辑"),
+            (ContextMenuAction::Clone, "克隆"),
+            (ContextMenuAction::MoveToGroup, "移动到分组"),
+            (ContextMenuAction::Delete, "删除"),
+        ];
+
+        div()
+            .absolute()
+            .left(menu.position.x)
+            .top(menu.position.y)
+            .w(px(160.0))
+            .bg(rgb(0x2d2d30))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(rgb(0x3e3e42))
+            .flex()
+            .flex_col()
+            .py(px(4.0))
+            .shadow_lg()
+            .children(actions.into_iter().map(|(action, label)| {
+                let id: gpui::SharedString =
+                    gpui::SharedString::new(format!("ctx-action-{}", label));
+                div()
+                    .id(id)
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .cursor_pointer()
+                    .text_color(rgb(0xcccccc))
+                    .text_sm()
+                    .hover(|style| style.bg(rgb(0x007acc)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.execute_context_action(action, cx);
+                    }))
+            }))
+            .into_any_element()
     }
 }
 
