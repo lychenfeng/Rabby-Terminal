@@ -2,7 +2,7 @@
 
 > 依据 `../REQUIREMENTS.md`（v2.0 完整版）与 `../AGENTS.md`（架构）拆分。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成
-> **当前状态：M-A/M-B/M-C/M-D(大部分)/M-E(大部分)/M-F(核心)/M-G(部分) 已完成，318 测试通过**。
+> **当前状态：M-A/M-B/M-C/M-D(大部分)/M-E(大部分)/M-F(核心+Home)/M-G(部分) 已完成，337 测试通过**。
 
 ## 里程碑（对应 `REQUIREMENTS.md` §18）
 
@@ -73,7 +73,7 @@
 - [x] T-F06 S3 兼容后端（FR-SY02）— **tabby-sync/s3.rs**
 - [x] T-F07 对象布局 / manifest / 历史快照（FR-O01..O03）— **tabby-sync/layout.rs**
 - [x] T-F08 同步流程：启用/推送/拉取/冲突/离线（FR-F01..F07）— **tabby-sync/flow.rs**
-- [ ] T-F09 跨设备还原 + 幂等合并（FR-R01..R03）
+- [x] T-F09 跨设备还原 + 幂等合并（FR-R01..R03）— **flow.rs restore() + merge_payloads()**
 
 ### Home 首页
 - [x] T-F10 GPUI 应用壳 + Home 落地页（FR-H01）— **home.rs HomeView**
@@ -81,9 +81,9 @@
 - [x] T-F12 连接项渲染与一键连接（FR-A01）
 - [x] T-F13 搜索/过滤/键位导航（FR-A03/A04）
 - [x] T-F14 分组管理（增删改/拖拽/排序/图标颜色）（FR-G01..G05）— 增删改/排序已实现，拖拽待补
-- [ ] T-F15 右键上下文菜单（FR-A02）
-- [ ] T-F16 与凭据集成（FR-HC01/HC02）
-- [ ] T-F17 同步状态可视化与错误提示
+- [x] T-F15 右键上下文菜单（FR-A02）— **home.rs ContextMenuState + actions**
+- [x] T-F16 与凭据集成（FR-HC01/HC02）— **home.rs vault lookup/store**
+- [x] T-F17 同步状态可视化与错误提示 — **home.rs SyncStatusInfo status bar**
 
 ## M-G 扩展点
 
