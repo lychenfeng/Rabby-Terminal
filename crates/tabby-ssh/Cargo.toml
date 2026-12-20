@@ -15,6 +15,7 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 chrono = { version = "0.4", features = ["serde"] }
+async-trait = "0.1.92"
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,0 +1,347 @@
+use anyhow::{Context, Result, bail};
+use russh::client::{self, Handler, Config as SshConfig, Handle};
+use russh::keys::{self, PrivateKey, PublicKey, check_known_hosts_path};
+use russh::ChannelMsg;
+use std::io::Cursor;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
+
+use crate::known_hosts::KnownHosts;
+
+/// SSH connection handler implementing russh's client::Handler.
+pub struct SshHandler {
+    known_hosts: Arc<Mutex<KnownHosts>>,
+    host: String,
+    port: u16,
+    accept_keys: bool,
+}
+
+impl SshHandler {
+    pub fn new(known_hosts: Arc<Mutex<KnownHosts>>, host: String, port: u16) -> Self {
+        Self {
+            known_hosts,
+            host,
+            port,
+            accept_keys: false,
+        }
+    }
+
+    pub fn with_accept_keys(mut self, accept: bool) -> Self {
+        self.accept_keys = accept;
+        self
+    }
+}
+
+#[async_trait::async_trait]
+impl Handler for SshHandler {
+    type Error = anyhow::Error;
+
+    async fn check_server_key(
+        &mut self,
+        server_public_key: &PublicKey,
+    ) -> Result<bool, Self::Error> {
+        if self.accept_keys {
+            return Ok(true);
+        }
+
+        // Check against known_hosts file.
+        let known_hosts_path = std::env::var("HOME")
+            .map(|h| std::path::PathBuf::from(h).join(".ssh").join("known_hosts"))
+            .unwrap_or_else(|_| std::path::PathBuf::from(".ssh/known_hosts"));
+
+        match check_known_hosts_path(&self.host, self.port, server_public_key, &known_hosts_path) {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                tracing::warn!(
+                    "Host key mismatch for {}:{}",
+                    self.host,
+                    self.port
+                );
+                Ok(false)
+            }
+            Err(_) => {
+                // Host not in known_hosts; in a real app we'd prompt the user.
+                // For now, reject unknown hosts.
+                tracing::warn!(
+                    "Host {}:{} not found in known_hosts",
+                    self.host,
+                    self.port
+                );
+                Ok(false)
+            }
+        }
+    }
+}
+
+/// SSH connection credentials.
+#[derive(Debug, Clone)]
+pub enum SshCredentials {
+    Password(String),
+    PublicKey {
+        key_path: String,
+        passphrase: Option<String>,
+    },
+    KeyboardInteractive,
+}
+
+/// An active SSH session wrapping a russh Handle.
+pub struct SshSession {
+    handle: Handle<SshHandler>,
+}
+
+impl SshSession {
+    /// Connect to an SSH server with the given credentials.
+    pub async fn connect(
+        host: &str,
+        port: u16,
+        user: &str,
+        credentials: SshCredentials,
+        known_hosts: Arc<Mutex<KnownHosts>>,
+    ) -> Result<Self> {
+        let mut config = SshConfig::default();
+        config.keepalive_interval = Some(Duration::from_secs(30));
+        config.inactivity_timeout = Some(Duration::from_secs(300));
+
+        let handler = SshHandler::new(known_hosts, host.to_string(), port);
+
+        let addr = format!("{}:{}", host, port);
+        let mut handle = client::connect(Arc::new(config), addr.as_str(), handler)
+            .await
+            .context("Failed to connect to SSH server")?;
+
+        // Authenticate.
+        match credentials {
+            SshCredentials::Password(password) => {
+                let success = handle
+                    .authenticate_password(user, password)
+                    .await
+                    .context("Password authentication failed")?;
+                if !success {
+                    bail!("Password authentication rejected");
+                }
+            }
+            SshCredentials::PublicKey {
+                key_path,
+                passphrase,
+            } => {
+                let key = keys::load_secret_key(&key_path, passphrase.as_deref())
+                    .context("Failed to load private key")?;
+                let success = handle
+                    .authenticate_publickey(user, Arc::new(key))
+                    .await
+                    .context("Public key authentication failed")?;
+                if !success {
+                    bail!("Public key authentication rejected");
+                }
+            }
+            SshCredentials::KeyboardInteractive => {
+                let mut response = handle
+                    .authenticate_keyboard_interactive_start(user, None::<String>)
+                    .await
+                    .context("Keyboard interactive auth failed")?;
+
+                // Simple loop: respond to prompts with empty responses.
+                // A real implementation would prompt the user.
+                while let client::KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } =
+                    response
+                {
+                    let responses: Vec<String> = prompts.iter().map(|_| String::new()).collect();
+                    response = handle
+                        .authenticate_keyboard_interactive_respond(responses)
+                        .await
+                        .context("Keyboard interactive response failed")?;
+                }
+                if !matches!(response, client::KeyboardInteractiveAuthResponse::Success) {
+                    bail!("Keyboard interactive authentication rejected");
+                }
+            }
+        }
+
+        tracing::info!("SSH connection established to {}:{}", host, port);
+
+        Ok(Self { handle })
+    }
+
+    /// Open an interactive shell session.
+    pub async fn open_shell(&mut self, cols: u32, rows: u32) -> Result<ShellChannel> {
+        let mut channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .context("Failed to open session channel")?;
+
+        channel
+            .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
+            .await
+            .context("Failed to request PTY")?;
+
+        channel
+            .request_shell(false)
+            .await
+            .context("Failed to request shell")?;
+
+        Ok(ShellChannel { channel })
+    }
+
+    /// Execute a single command and return its output.
+    pub async fn exec(&mut self, command: &str) -> Result<Vec<u8>> {
+        let mut channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .context("Failed to open session channel")?;
+
+        channel
+            .exec(false, command.as_bytes())
+            .await
+            .context("Failed to execute command")?;
+
+        let mut output = Vec::new();
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } => output.extend_from_slice(&data),
+                ChannelMsg::Eof | ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+
+        Ok(output)
+    }
+
+    /// Disconnect from the server.
+    pub async fn disconnect(&mut self) -> Result<()> {
+        self.handle
+            .disconnect(russh::Disconnect::ByApplication, "", "en")
+            .await?;
+        Ok(())
+    }
+}
+
+/// An interactive shell channel.
+pub struct ShellChannel {
+    channel: russh::Channel<russh::client::Msg>,
+}
+
+impl ShellChannel {
+    /// Send input bytes to the shell.
+    pub async fn send_input(&mut self, data: Vec<u8>) -> Result<()> {
+        self.channel
+            .data(Cursor::new(data))
+            .await
+            .context("Failed to send data to shell")?;
+        Ok(())
+    }
+
+    /// Resize the PTY.
+    pub async fn resize(&mut self, cols: u32, rows: u32) -> Result<()> {
+        self.channel
+            .window_change(cols, rows, 0, 0)
+            .await
+            .context("Failed to resize PTY")?;
+        Ok(())
+    }
+
+    /// Read the next message from the channel.
+    pub async fn next_message(&mut self) -> Option<ChannelMsg> {
+        self.channel.wait().await
+    }
+
+    /// Get a reader stream for the channel.
+    pub fn make_reader(&mut self) -> impl AsyncRead + '_ {
+        self.channel.make_reader()
+    }
+
+    /// Get a writer stream for the channel.
+    pub fn make_writer(&mut self) -> impl AsyncWrite + '_ {
+        self.channel.make_writer()
+    }
+
+    /// Close the channel.
+    pub async fn close(&mut self) -> Result<()> {
+        self.channel.close().await?;
+        Ok(())
+    }
+}
+
+/// Parse an SSH connection string like `user@host:port` or `ssh://user@host:port`.
+pub fn parse_ssh_url(url: &str) -> Result<(String, u16, Option<String>)> {
+    let url = url.trim();
+
+    // Strip ssh:// prefix if present.
+    let url = url.strip_prefix("ssh://").unwrap_or(url);
+
+    // Split user from host.
+    let (user, host_port) = if let Some(at_pos) = url.find('@') {
+        let user = &url[..at_pos];
+        let host_port = &url[at_pos + 1..];
+        (Some(user.to_string()), host_port)
+    } else {
+        (None, url)
+    };
+
+    // Split host from port.
+    let (host, port) = if let Some(colon_pos) = host_port.rfind(':') {
+        let host = &host_port[..colon_pos];
+        let port_str = &host_port[colon_pos + 1..];
+        let port: u16 = port_str
+            .parse()
+            .with_context(|| format!("Invalid port: {}", port_str))?;
+        (host.to_string(), port)
+    } else {
+        (host_port.to_string(), 22)
+    };
+
+    if host.is_empty() {
+        bail!("Empty host in SSH URL");
+    }
+
+    Ok((host, port, user))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_ssh_url_simple() {
+        let (host, port, user) = parse_ssh_url("example.com").unwrap();
+        assert_eq!(host, "example.com");
+        assert_eq!(port, 22);
+        assert_eq!(user, None);
+    }
+
+    #[test]
+    fn test_parse_ssh_url_with_user() {
+        let (host, port, user) = parse_ssh_url("admin@example.com").unwrap();
+        assert_eq!(host, "example.com");
+        assert_eq!(port, 22);
+        assert_eq!(user, Some("admin".to_string()));
+    }
+
+    #[test]
+    fn test_parse_ssh_url_with_port() {
+        let (host, port, user) = parse_ssh_url("example.com:2222").unwrap();
+        assert_eq!(host, "example.com");
+        assert_eq!(port, 2222);
+        assert_eq!(user, None);
+    }
+
+    #[test]
+    fn test_parse_ssh_url_full() {
+        let (host, port, user) = parse_ssh_url("ssh://root@example.com:2200").unwrap();
+        assert_eq!(host, "example.com");
+        assert_eq!(port, 2200);
+        assert_eq!(user, Some("root".to_string()));
+    }
+
+    #[test]
+    fn test_parse_ssh_url_invalid_port() {
+        assert!(parse_ssh_url("example.com:abc").is_err());
+    }
+
+    #[test]
+    fn test_parse_ssh_url_empty() {
+        assert!(parse_ssh_url("").is_err());
+    }
+}
