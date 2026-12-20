@@ -1,0 +1,619 @@
+use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::color::Colors;
+use alacritty_terminal::term::{Config, Term, TermMode};
+use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
+use alacritty_terminal::vte::{self, ansi::Processor};
+use crossbeam_channel::{Receiver, Sender};
+use std::sync::Arc;
+
+use crate::ansi_color::{AnsiColor, Color256, ColorValue};
+use crate::color::{ColorScheme, Rgb as SchemeRgb};
+use crate::cursor::{CursorShape, CursorVisibility};
+use crate::search::{SearchEngine, SearchMatch, SearchOptions};
+use crate::selection::{Selection, SelectionMode};
+use crate::terminal::TerminalSize;
+
+pub use alacritty_terminal::event::Event as TermEvent;
+
+/// Listener that forwards terminal events into a channel (no GPUI refs).
+pub struct ChannelListener {
+    tx: Sender<TermEvent>,
+}
+
+impl ChannelListener {
+    pub fn new(tx: Sender<TermEvent>) -> Self {
+        Self { tx }
+    }
+}
+
+impl EventListener for ChannelListener {
+    fn send_event(&self, event: Event) {
+        let _ = self.tx.try_send(event);
+    }
+}
+
+/// A renderable cell snapshot (char + colors + flags), decoupled from alacritty types.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotCell {
+    pub ch: char,
+    pub fg: ColorValue,
+    pub bg: ColorValue,
+    pub flags: CellFlags,
+    pub is_wide_spacer: bool,
+}
+
+/// Simplified cell flags for rendering.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CellFlags {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub inverse: bool,
+    pub hidden: bool,
+    pub strikeout: bool,
+    pub wide_char: bool,
+    pub wide_char_spacer: bool,
+    pub dim: bool,
+}
+
+/// Cursor information for rendering.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CursorInfo {
+    pub line: usize,
+    pub column: usize,
+    pub shape: CursorShapeKind,
+    pub visible: bool,
+    pub blinking: bool,
+}
+
+/// Cursor shape kinds (mirrors vte::ansi::CursorShape).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorShapeKind {
+    #[default]
+    Block,
+    Underline,
+    Beam,
+    HollowBlock,
+    Hidden,
+}
+
+/// A full render snapshot of the visible terminal grid.
+#[derive(Debug, Clone)]
+pub struct RenderSnapshot {
+    pub rows: Vec<Vec<SnapshotCell>>,
+    pub cursor: CursorInfo,
+    pub colors: Palette,
+    pub display_offset: usize,
+    pub title: Option<String>,
+}
+
+/// Resolved color palette (16 ANSI + fg/bg/cursor).
+#[derive(Debug, Clone)]
+pub struct Palette {
+    pub foreground: SchemeRgb,
+    pub background: SchemeRgb,
+    pub cursor: SchemeRgb,
+    pub ansi: [SchemeRgb; 16],
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        let scheme = ColorScheme::default();
+        Self {
+            foreground: scheme.foreground,
+            background: scheme.background,
+            cursor: scheme.cursor,
+            ansi: scheme.colors,
+        }
+    }
+}
+
+impl Palette {
+    pub fn from_scheme(scheme: &ColorScheme) -> Self {
+        Self {
+            foreground: scheme.foreground,
+            background: scheme.background,
+            cursor: scheme.cursor,
+            ansi: scheme.colors,
+        }
+    }
+
+    pub fn from_colors(colors: &Colors, scheme: &ColorScheme) -> Self {
+        let mut ansi = scheme.colors;
+        for (i, slot) in ansi.iter_mut().enumerate() {
+            if let Some(rgb) = colors[i] {
+                *slot = SchemeRgb::new(rgb.r, rgb.g, rgb.b);
+            }
+        }
+        let fg = colors[NamedColor::Foreground as usize]
+            .map(|rgb| SchemeRgb::new(rgb.r, rgb.g, rgb.b))
+            .unwrap_or(scheme.foreground);
+        let bg = colors[NamedColor::Background as usize]
+            .map(|rgb| SchemeRgb::new(rgb.r, rgb.g, rgb.b))
+            .unwrap_or(scheme.background);
+        let cursor = colors[NamedColor::Cursor as usize]
+            .map(|rgb| SchemeRgb::new(rgb.r, rgb.g, rgb.b))
+            .unwrap_or(scheme.cursor);
+        Self {
+            foreground: fg,
+            background: bg,
+            cursor,
+            ansi,
+        }
+    }
+}
+
+/// Headless terminal core backed by `alacritty_terminal`. No GPUI dependency.
+pub struct TerminalCore {
+    term: Arc<FairMutex<Term<ChannelListener>>>,
+    parser: Processor,
+    event_rx: Receiver<TermEvent>,
+    size: TerminalSize,
+    palette: Palette,
+    selection: Option<Selection>,
+    search: SearchEngine,
+    title: Option<String>,
+}
+
+impl TerminalCore {
+    pub fn new(size: TerminalSize, scheme: &ColorScheme) -> Self {
+        Self::with_history(size, scheme, 10_000)
+    }
+
+    pub fn with_history(size: TerminalSize, scheme: &ColorScheme, history: usize) -> Self {
+        let (event_tx, event_rx) = crossbeam_channel::unbounded();
+        let listener = ChannelListener::new(event_tx);
+        let config = Config {
+            scrolling_history: history,
+            ..Default::default()
+        };
+        let dimensions = CoreDimensions {
+            cols: size.cols,
+            rows: size.rows,
+        };
+        let term = Term::new(config, &dimensions, listener);
+        Self {
+            term: Arc::new(FairMutex::new(term)),
+            parser: Processor::new(),
+            event_rx,
+            size,
+            palette: Palette::from_scheme(scheme),
+            selection: None,
+            search: SearchEngine::new(),
+            title: None,
+        }
+    }
+
+    /// Feed raw bytes from the PTY/SSH stream into the terminal.
+    pub fn input(&mut self, bytes: &[u8]) {
+        let mut term = self.term.lock_unfair();
+        self.parser.advance(&mut *term, bytes);
+    }
+
+    /// Resize the terminal grid.
+    pub fn resize(&mut self, cols: usize, rows: usize) {
+        if cols == 0 || rows == 0 {
+            return;
+        }
+        self.size = TerminalSize { cols, rows };
+        let dimensions = CoreDimensions { cols, rows };
+        let mut term = self.term.lock_unfair();
+        term.resize(dimensions);
+    }
+
+    /// Scroll the display (scrollback navigation).
+    pub fn scroll(&mut self, scroll: Scroll) {
+        let mut term = self.term.lock_unfair();
+        term.scroll_display(scroll);
+    }
+
+    pub fn scroll_delta(&mut self, delta: i32) {
+        self.scroll(Scroll::Delta(delta));
+    }
+
+    pub fn page_up(&mut self) {
+        self.scroll(Scroll::PageUp);
+    }
+
+    pub fn page_down(&mut self) {
+        self.scroll(Scroll::PageDown);
+    }
+
+    pub fn scroll_to_top(&mut self) {
+        self.scroll(Scroll::Top);
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.scroll(Scroll::Bottom);
+    }
+
+    pub fn display_offset(&self) -> usize {
+        self.term.lock_unfair().grid().display_offset()
+    }
+
+    pub fn history_size(&self) -> usize {
+        use alacritty_terminal::grid::Dimensions;
+        self.term.lock_unfair().grid().history_size()
+    }
+
+    /// Drain pending terminal events (title changes, clipboard, exit, etc.).
+    pub fn drain_events(&mut self) -> Vec<TermEvent> {
+        let mut events = Vec::new();
+        while let Ok(event) = self.event_rx.try_recv() {
+            if let TermEvent::Title(title) = &event {
+                self.title = Some(title.clone());
+            }
+            events.push(event);
+        }
+        events
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    /// Take a full render snapshot of the visible grid.
+    pub fn snapshot(&self) -> RenderSnapshot {
+        let term = self.term.lock_unfair();
+        let grid = term.grid();
+        let offset = grid.display_offset();
+
+        let mut rows = Vec::with_capacity(self.size.rows);
+        for _ in 0..self.size.rows {
+            rows.push(Vec::with_capacity(self.size.cols));
+        }
+
+        for indexed in grid.display_iter() {
+            let point = indexed.point;
+            let line = point.line.0 as usize;
+            let column = point.column.0 as usize;
+            if line < self.size.rows && column < self.size.cols {
+                rows[line].push(self.snapshot_cell(indexed.cell, &term));
+            }
+        }
+
+        // Fill any missing cells (shouldn't happen, but be safe).
+        for row in rows.iter_mut() {
+            while row.len() < self.size.cols {
+                row.push(SnapshotCell::default());
+            }
+        }
+
+        let cursor_point = term.grid().cursor.point;
+        let cursor_style = term.cursor_style();
+        let cursor = CursorInfo {
+            line: cursor_point.line.0.saturating_sub(offset as i32) as usize,
+            column: cursor_point.column.0 as usize,
+            shape: match cursor_style.shape {
+                alacritty_terminal::vte::ansi::CursorShape::Block => CursorShapeKind::Block,
+                alacritty_terminal::vte::ansi::CursorShape::Underline => CursorShapeKind::Underline,
+                alacritty_terminal::vte::ansi::CursorShape::Beam => CursorShapeKind::Beam,
+                alacritty_terminal::vte::ansi::CursorShape::HollowBlock => {
+                    CursorShapeKind::HollowBlock
+                }
+                alacritty_terminal::vte::ansi::CursorShape::Hidden => CursorShapeKind::Hidden,
+            },
+            visible: cursor_style.shape
+                != alacritty_terminal::vte::ansi::CursorShape::Hidden,
+            blinking: cursor_style.blinking,
+        };
+
+        let palette = Palette::from_colors(term.colors(), &ColorScheme::default());
+
+        RenderSnapshot {
+            rows,
+            cursor,
+            colors: palette,
+            display_offset: offset,
+            title: self.title.clone(),
+        }
+    }
+
+    fn snapshot_cell(&self, cell: &Cell, term: &Term<ChannelListener>) -> SnapshotCell {
+        let flags = cell.flags;
+        SnapshotCell {
+            ch: cell.c,
+            fg: self.resolve_color(cell.fg, term),
+            bg: self.resolve_color(cell.bg, term),
+            is_wide_spacer: flags.contains(Flags::WIDE_CHAR_SPACER),
+            flags: CellFlags {
+                bold: flags.contains(Flags::BOLD) || flags.contains(Flags::DIM_BOLD),
+                italic: flags.contains(Flags::ITALIC) || flags.contains(Flags::BOLD_ITALIC),
+                underline: flags.intersects(Flags::ALL_UNDERLINES),
+                inverse: flags.contains(Flags::INVERSE),
+                hidden: flags.contains(Flags::HIDDEN),
+                strikeout: flags.contains(Flags::STRIKEOUT),
+                wide_char: flags.contains(Flags::WIDE_CHAR),
+                wide_char_spacer: flags.contains(Flags::WIDE_CHAR_SPACER),
+                dim: flags.contains(Flags::DIM) || flags.contains(Flags::DIM_BOLD),
+            },
+        }
+    }
+
+    fn resolve_color(&self, color: Color, term: &Term<ChannelListener>) -> ColorValue {
+        match color {
+            Color::Named(NamedColor::Foreground) | Color::Named(NamedColor::Background)
+            | Color::Named(NamedColor::Cursor) => ColorValue::Default,
+            Color::Named(named) => {
+                if let Some(rgb) = term.colors()[named as usize] {
+                    ColorValue::Rgb(rgb.r, rgb.g, rgb.b)
+                } else {
+                    AnsiColor::from_index(named as u8)
+                        .map(|c| {
+                            let (r, g, b) = c.to_rgb();
+                            ColorValue::Rgb(r, g, b)
+                        })
+                        .unwrap_or(ColorValue::Default)
+                }
+            }
+            Color::Spec(rgb) => ColorValue::Rgb(rgb.r, rgb.g, rgb.b),
+            Color::Indexed(index) => {
+                let (r, g, b) = Color256::to_rgb(index);
+                ColorValue::Rgb(r, g, b)
+            }
+        }
+    }
+
+    /// Get the visible text lines (for search/selection).
+    pub fn visible_lines(&self) -> Vec<String> {
+        let term = self.term.lock_unfair();
+        let grid = term.grid();
+        let mut lines = Vec::new();
+        let mut current = String::new();
+        let mut current_line: Option<i32> = None;
+
+        for indexed in grid.display_iter() {
+            let point = indexed.point;
+            let line = point.line.0;
+            if current_line != Some(line) {
+                if let Some(_) = current_line {
+                    lines.push(std::mem::take(&mut current));
+                }
+                current_line = Some(line);
+            }
+            current.push(indexed.cell.c);
+        }
+        if !current.is_empty() {
+            lines.push(current);
+        }
+        lines
+    }
+
+    /// Set the active selection.
+    pub fn set_selection(&mut self, selection: Option<Selection>) {
+        self.selection = selection;
+    }
+
+    pub fn selection(&self) -> Option<&Selection> {
+        self.selection.as_ref()
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+    }
+
+    /// Get selected text as a string.
+    pub fn selected_text(&self) -> Option<String> {
+        let selection = self.selection.as_ref()?;
+        let lines = self.visible_lines();
+        Some(selection.get_selected_text(&lines))
+    }
+
+    /// Search the visible content.
+    pub fn search(&mut self, query: &str, options: SearchOptions) -> &[SearchMatch] {
+        self.search.set_query(query);
+        self.search.set_options(options);
+        let lines = self.visible_lines();
+        self.search.search(&lines)
+    }
+
+    pub fn search_matches(&self) -> &[SearchMatch] {
+        self.search.matches()
+    }
+
+    pub fn search_next(&mut self) -> Option<&SearchMatch> {
+        self.search.next_match()
+    }
+
+    pub fn search_prev(&mut self) -> Option<&SearchMatch> {
+        self.search.prev_match()
+    }
+
+    pub fn clear_search(&mut self) {
+        self.search.clear();
+    }
+
+    /// Check if a mode is active (e.g. application cursor keys, alternate screen).
+    pub fn mode(&self, mode: TermMode) -> bool {
+        self.term.lock_unfair().mode().contains(mode)
+    }
+
+    pub fn size(&self) -> TerminalSize {
+        self.size
+    }
+
+    /// Get the underlying term handle (for advanced use / event loop integration).
+    pub fn term_handle(&self) -> Arc<FairMutex<Term<ChannelListener>>> {
+        self.term.clone()
+    }
+}
+
+/// Dimensions helper for `Term::new` / `Term::resize`.
+struct CoreDimensions {
+    cols: usize,
+    rows: usize,
+}
+
+impl Dimensions for CoreDimensions {
+    fn total_lines(&self) -> usize {
+        self.rows
+    }
+    fn screen_lines(&self) -> usize {
+        self.rows
+    }
+    fn columns(&self) -> usize {
+        self.cols
+    }
+}
+
+impl Default for SnapshotCell {
+    fn default() -> Self {
+        Self {
+            ch: ' ',
+            fg: ColorValue::Default,
+            bg: ColorValue::Default,
+            is_wide_spacer: false,
+            flags: CellFlags::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_terminal_core_creation() {
+        let core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        assert_eq!(core.size().cols, 80);
+        assert_eq!(core.size().rows, 24);
+    }
+
+    #[test]
+    fn test_input_prints_text() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"Hello");
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.rows[0][0].ch, 'H');
+        assert_eq!(snapshot.rows[0][1].ch, 'e');
+        assert_eq!(snapshot.rows[0][2].ch, 'l');
+        assert_eq!(snapshot.rows[0][3].ch, 'l');
+        assert_eq!(snapshot.rows[0][4].ch, 'o');
+    }
+
+    #[test]
+    fn test_ansi_color() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        // Red foreground
+        core.input(b"\x1b[31mRED\x1b[0m");
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.rows[0][0].ch, 'R');
+        // fg should be red-ish (205, 49, 49) or similar
+        match snapshot.rows[0][0].fg {
+            ColorValue::Rgb(r, g, b) => {
+                assert!(r > 150, "expected red-ish foreground, got {:?}", snapshot.rows[0][0].fg);
+                assert!(g < 100);
+                assert!(b < 100);
+            }
+            _ => panic!("expected RGB color"),
+        }
+    }
+
+    #[test]
+    fn test_resize() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.resize(100, 30);
+        assert_eq!(core.size().cols, 100);
+        assert_eq!(core.size().rows, 30);
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.rows.len(), 30);
+        assert_eq!(snapshot.rows[0].len(), 100);
+    }
+
+    #[test]
+    fn test_cursor_moves() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"abc");
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.cursor.column, 3);
+        assert_eq!(snapshot.cursor.line, 0);
+    }
+
+    #[test]
+    fn test_newline_moves_cursor() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"abc\r\ndef");
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.rows[0][0].ch, 'a');
+        assert_eq!(snapshot.rows[1][0].ch, 'd');
+        assert_eq!(snapshot.cursor.line, 1);
+    }
+
+    #[test]
+    fn test_clear_screen() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"hello\x1b[2J");
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.rows[0][0].ch, ' ');
+    }
+
+    #[test]
+    fn test_wide_char() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input("你好".as_bytes());
+        let snapshot = core.snapshot();
+        assert_eq!(snapshot.rows[0][0].ch, '你');
+        assert!(snapshot.rows[0][0].flags.wide_char);
+        assert!(snapshot.rows[0][1].flags.wide_char_spacer);
+    }
+
+    #[test]
+    fn test_scrollback() {
+        let mut core = TerminalCore::with_history(
+            TerminalSize { cols: 10, rows: 3 },
+            &ColorScheme::default(),
+            100,
+        );
+        // Write more lines than the viewport
+        for i in 0..10 {
+            core.input(format!("line{}\r\n", i).as_bytes());
+        }
+        // Should have scrolled; display_offset > 0
+        assert!(core.display_offset() > 0 || core.history_size() > 0);
+    }
+
+    #[test]
+    fn test_search() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"hello world\nfoo bar\nhello again");
+        let matches = core.search("hello", SearchOptions::default());
+        assert!(!matches.is_empty());
+    }
+
+    #[test]
+    fn test_visible_lines() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"abc\r\ndef\r\nghi");
+        let lines = core.visible_lines();
+        assert!(lines.len() >= 3);
+        assert!(lines[0].contains("abc"));
+    }
+
+    #[test]
+    fn test_title_osc() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"\x1b]0;My Title\x07");
+        core.drain_events();
+        assert_eq!(core.title(), Some("My Title"));
+    }
+
+    #[test]
+    fn test_bold_flag() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"\x1b[1mBOLD\x1b[0m");
+        let snapshot = core.snapshot();
+        assert!(snapshot.rows[0][0].flags.bold);
+    }
+
+    #[test]
+    fn test_inverse_flag() {
+        let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
+        core.input(b"\x1b[7mINV\x1b[0m");
+        let snapshot = core.snapshot();
+        assert!(snapshot.rows[0][0].flags.inverse);
+    }
+}

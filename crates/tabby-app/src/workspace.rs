@@ -1,0 +1,249 @@
+use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::Term;
+use alacritty_terminal::tty;
+use gpui::{
+    App, AppContext, Context, Entity, FocusHandle, Focusable, Render, Window, div, px, rgb,
+    InteractiveElement, ParentElement, Styled,
+};
+use std::sync::{Arc, Mutex};
+use tabby_terminal::color::ColorScheme;
+use tabby_terminal::terminal::TerminalSize;
+use tabby_terminal::vterm::{ChannelListener, TerminalCore};
+use tabby_terminal::view::{InputWriter, TerminalView, TerminalViewConfig};
+
+/// A local PTY session backed by alacritty_terminal's EventLoop.
+pub struct LocalPtySession {
+    #[allow(dead_code)]
+    join_handle: Option<std::thread::JoinHandle<(alacritty_terminal::event_loop::EventLoop<tty::Pty, ChannelListener>, alacritty_terminal::event_loop::State)>>,
+    sender: EventLoopSender,
+}
+
+impl LocalPtySession {
+    /// Spawn a local shell in a PTY, feeding a shared TerminalCore.
+    pub fn spawn(
+        shell: &str,
+        args: Vec<String>,
+        cols: u16,
+        rows: u16,
+        core: Arc<FairMutex<Term<ChannelListener>>>,
+    ) -> anyhow::Result<Self> {
+        let mut options = tty::Options::default();
+        options.shell = Some(tty::Shell::new(shell.to_string(), args));
+        options.drain_on_exit = false;
+
+        let window_size = alacritty_terminal::event::WindowSize {
+            num_lines: rows,
+            num_cols: cols,
+            cell_width: 0,
+            cell_height: 0,
+        };
+
+        let pty = tty::new(&options, window_size, 0)?;
+        // The EventLoop needs an event proxy of the same type as the Term's
+        // listener. We create a fresh ChannelListener with a throwaway channel;
+        // TerminalCore drains its own event channel separately.
+        let (event_tx, _event_rx) = crossbeam_channel::unbounded();
+        let event_loop = EventLoop::new(
+            core.clone(),
+            ChannelListener::new(event_tx),
+            pty,
+            false,
+            false,
+        )?;
+        let sender = event_loop.channel();
+        let join_handle = event_loop.spawn();
+
+        Ok(Self {
+            join_handle: Some(join_handle),
+            sender,
+        })
+    }
+
+    pub fn send_input(&self, bytes: &[u8]) {
+        let _ = self.sender.send(Msg::Input(bytes.to_vec().into()));
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        let _ = self.sender.send(Msg::Resize(alacritty_terminal::event::WindowSize {
+            num_lines: rows,
+            num_cols: cols,
+            cell_width: 0,
+            cell_height: 0,
+        }));
+    }
+
+    pub fn shutdown(&self) {
+        let _ = self.sender.send(Msg::Shutdown);
+    }
+}
+
+/// An InputWriter that forwards bytes to a LocalPtySession.
+pub struct PtyInputWriter {
+    session: Arc<Mutex<Option<LocalPtySession>>>,
+}
+
+impl PtyInputWriter {
+    pub fn new(session: Arc<Mutex<Option<LocalPtySession>>>) -> Self {
+        Self { session }
+    }
+}
+
+impl InputWriter for PtyInputWriter {
+    fn write(&self, bytes: &[u8]) {
+        if let Some(ref session) = *self.session.lock().unwrap() {
+            session.send_input(bytes);
+        }
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        if let Some(ref session) = *self.session.lock().unwrap() {
+            session.resize(cols, rows);
+        }
+    }
+}
+
+/// The main workspace view: tab bar + terminal area.
+pub struct WorkspaceView {
+    focus_handle: FocusHandle,
+    terminal: Entity<TerminalView>,
+    #[allow(dead_code)]
+    pty_session: Arc<Mutex<Option<LocalPtySession>>>,
+    tab_title: String,
+}
+
+impl WorkspaceView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle();
+
+        // Create the terminal core.
+        let scheme = ColorScheme::default();
+        let size = TerminalSize { cols: 80, rows: 24 };
+        let mut core = TerminalCore::with_history(size, &scheme, 10_000);
+
+        // Spawn a local PTY session.
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+        let term_handle = core.term_handle();
+
+        let pty_session = LocalPtySession::spawn(&shell, vec![], 80, 24, term_handle)
+            .ok()
+            .map(|s| Arc::new(Mutex::new(Some(s))));
+
+        // Create the input writer.
+        let input_writer: Option<Arc<Mutex<dyn InputWriter>>> = pty_session.as_ref().map(|session| {
+            let writer = PtyInputWriter::new(session.clone());
+            Arc::new(Mutex::new(writer)) as Arc<Mutex<dyn InputWriter>>
+        });
+
+        let config = TerminalViewConfig::default();
+        let terminal = cx.new(|cx| {
+            let mut view = TerminalView::new(core, config, cx);
+            if let Some(writer) = input_writer {
+                view = view.with_input_writer(writer);
+            }
+            view
+        });
+
+        Self {
+            focus_handle,
+            terminal,
+            pty_session: pty_session.unwrap_or_else(|| Arc::new(Mutex::new(None))),
+            tab_title: "Terminal".to_string(),
+        }
+    }
+
+    pub fn new_tab(&mut self, cx: &mut Context<Self>) {
+        // For now, just recreate the terminal (single-tab MVP).
+        // Multi-tab support will be added in a future iteration.
+        let scheme = ColorScheme::default();
+        let size = TerminalSize { cols: 80, rows: 24 };
+        let mut core = TerminalCore::with_history(size, &scheme, 10_000);
+        let term_handle = core.term_handle();
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+
+        let pty_session = LocalPtySession::spawn(&shell, vec![], 80, 24, term_handle)
+            .ok()
+            .map(|s| Arc::new(Mutex::new(Some(s))));
+
+        let input_writer: Option<Arc<Mutex<dyn InputWriter>>> = pty_session.as_ref().map(|session| {
+            let writer = PtyInputWriter::new(session.clone());
+            Arc::new(Mutex::new(writer)) as Arc<Mutex<dyn InputWriter>>
+        });
+
+        let config = TerminalViewConfig::default();
+        self.terminal = cx.new(|cx| {
+            let mut view = TerminalView::new(core, config, cx);
+            if let Some(writer) = input_writer {
+                view = view.with_input_writer(writer);
+            }
+            view
+        });
+        self.pty_session = pty_session.unwrap_or_else(|| Arc::new(Mutex::new(None)));
+        cx.notify();
+    }
+}
+
+impl Focusable for WorkspaceView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for WorkspaceView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let focus_handle = self.focus_handle.clone();
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(0x1e1e1e))
+            .track_focus(&focus_handle)
+            // Tab bar
+            .child(
+                div()
+                    .h(px(36.0))
+                    .bg(rgb(0x2d2d30))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .px(px(8.0))
+                    .border_b_1()
+                    .border_color(rgb(0x3e3e42))
+                    .child(
+                        div()
+                            .text_color(rgb(0x007acc))
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child("⚡ Tabby-Rust")
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .mx(px(8.0))
+                                    .px(px(12.0))
+                                    .py(px(4.0))
+                                    .bg(rgb(0x1e1e1e))
+                                    .rounded(px(4.0))
+                                    .text_color(rgb(0xcccccc))
+                                    .text_sm()
+                                    .child(self.tab_title.clone())
+                            )
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(0x858585))
+                            .text_xs()
+                            .child(format!("v{}", env!("CARGO_PKG_VERSION")))
+                    ),
+            )
+            // Terminal area
+            .child(
+                div()
+                    .flex_1()
+                    .child(self.terminal.clone())
+            )
+    }
+}

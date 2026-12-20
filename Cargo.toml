@@ -20,12 +20,13 @@ gpui = { path = "../gpui/crates/gpui" }
 gpui_macros = { path = "../gpui/crates/gpui_macros" }
 
 # Terminal
-alacritty_terminal = "0.26"
+alacritty_terminal = "=0.25.1"
 portable-pty = "0.9"
 
 # SSH
-russh = "0.48"
-russh-keys = "0.48"
+russh = "=0.48"
+russh-keys = "=0.48"
+russh-sftp = "=2.4"
 
 # Async
 tokio = { version = "1", features = ["full"] }

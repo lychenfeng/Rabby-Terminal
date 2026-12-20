@@ -1,0 +1,666 @@
+use gpui::{
+    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla,
+    InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, Point, Render, ScrollEvent, ScrollDelta, SharedString, Size,
+    StatefulInteractiveElement, Styled, TextAlign, TextRun, UnderlineStyle, Window, canvas, div,
+    fill, font, hsla, point, px, rgb, size,
+};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use crate::ansi_color::ColorValue;
+use crate::color::Rgb as SchemeRgb;
+use crate::selection::{Selection, SelectionMode};
+use crate::terminal::TerminalSize;
+use crate::vterm::{CursorShapeKind, Palette, RenderSnapshot, SnapshotCell, TerminalCore};
+
+/// Terminal view configuration.
+#[derive(Debug, Clone)]
+pub struct TerminalViewConfig {
+    pub font_family: SharedString,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub padding: f32,
+    pub cursor_blink: bool,
+    pub scrollback_lines: usize,
+}
+
+impl Default for TerminalViewConfig {
+    fn default() -> Self {
+        Self {
+            font_family: SharedString::new_static("Menlo"),
+            font_size: 14.0,
+            line_height: 1.2,
+            padding: 4.0,
+            cursor_blink: true,
+            scrollback_lines: 10_000,
+        }
+    }
+}
+
+/// A GPUI view that renders a [`TerminalCore`] and forwards input to it.
+pub struct TerminalView {
+    core: TerminalCore,
+    config: TerminalViewConfig,
+    focus_handle: FocusHandle,
+    /// Cached cell metrics (width/height in pixels).
+    cell_width: Pixels,
+    cell_height: Pixels,
+    /// Selection state (in grid coordinates).
+    selection_start: Option<(usize, usize)>,
+    selection_end: Option<(usize, usize)>,
+    is_selecting: bool,
+    /// Last render snapshot (for hit testing).
+    last_snapshot: Option<RenderSnapshot>,
+    /// Whether the view has been measured.
+    measured: bool,
+    /// Bytes to write to the PTY/SSH (set by the app layer).
+    input_writer: Option<Arc<Mutex<dyn InputWriter>>>,
+    /// Cursor blink state.
+    cursor_visible: bool,
+}
+
+/// Trait for writing input bytes to the underlying session (PTY/SSH).
+pub trait InputWriter: Send + Sync {
+    fn write(&self, bytes: &[u8]);
+    fn resize(&self, cols: u16, rows: u16);
+}
+
+impl TerminalView {
+    pub fn new(core: TerminalCore, config: TerminalViewConfig, cx: &mut Context<Self>) -> Self {
+        Self {
+            core,
+            config,
+            focus_handle: cx.focus_handle(),
+            cell_width: px(8.4),
+            cell_height: px(16.8),
+            selection_start: None,
+            selection_end: None,
+            is_selecting: false,
+            last_snapshot: None,
+            measured: false,
+            input_writer: None,
+            cursor_visible: true,
+        }
+    }
+
+    pub fn with_input_writer(mut self, writer: Arc<Mutex<dyn InputWriter>>) -> Self {
+        self.input_writer = Some(writer);
+        self
+    }
+
+    pub fn core(&self) -> &TerminalCore {
+        &self.core
+    }
+
+    pub fn core_mut(&mut self) -> &mut TerminalCore {
+        &mut self.core
+    }
+
+    /// Feed raw bytes from the session into the terminal and repaint.
+    pub fn feed_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        self.core.input(bytes);
+        cx.notify();
+    }
+
+    /// Resize the terminal to fit the given pixel dimensions.
+    pub fn resize_to(&mut self, width: Pixels, height: Pixels, cx: &mut Context<Self>) {
+        let cols = ((width.as_f32() - self.config.padding * 2.0) / self.cell_width.as_f32())
+            .floor() as usize;
+        let rows = ((height.as_f32() - self.config.padding * 2.0) / self.cell_height.as_f32())
+            .floor() as usize;
+        if cols == 0 || rows == 0 {
+            return;
+        }
+        let current = self.core.size();
+        if current.cols != cols || current.rows != rows {
+            self.core.resize(cols, rows);
+            if let Some(ref writer) = self.input_writer {
+                writer.lock().unwrap().resize(cols as u16, rows as u16);
+            }
+            cx.notify();
+        }
+    }
+
+    fn send_input(&self, bytes: &[u8]) {
+        if let Some(ref writer) = self.input_writer {
+            writer.lock().unwrap().write(bytes);
+        }
+    }
+
+    fn grid_position(&self, position: Point<Pixels>) -> Option<(usize, usize)> {
+        let x = (position.x.as_f32() - self.config.padding) / self.cell_width.as_f32();
+        let y = (position.y.as_f32() - self.config.padding) / self.cell_height.as_f32();
+        if x < 0.0 || y < 0.0 {
+            return None;
+        }
+        let col = x.floor() as usize;
+        let row = y.floor() as usize;
+        let size = self.core.size();
+        if col < size.cols && row < size.rows {
+            Some((col, row))
+        } else {
+            None
+        }
+    }
+
+    fn copy_selection(&mut self, cx: &mut App) {
+        if let Some(text) = self.core.selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn paste_from_clipboard(&mut self, cx: &mut App) {
+        if let Some(item) = cx.read_from_clipboard() {
+            for entry in &item.entries {
+                if let gpui::ClipboardEntry::String(s) = entry {
+                    self.send_input(s.text.as_bytes());
+                }
+            }
+        }
+    }
+
+    fn handle_key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = &keystroke.modifiers;
+
+        // Ctrl+Shift+C: copy
+        if modifiers.control && modifiers.shift && keystroke.key == "c" {
+            self.copy_selection(cx);
+            return;
+        }
+        // Ctrl+Shift+V or Cmd+V: paste
+        if ((modifiers.control && modifiers.shift) || modifiers.platform) && keystroke.key == "v"
+        {
+            self.paste_from_clipboard(cx);
+            return;
+        }
+
+        // Encode the keystroke to VT bytes and send to the session.
+        if let Some(bytes) = encode_keystroke(keystroke) {
+            self.send_input(&bytes);
+        }
+        cx.notify();
+    }
+
+    fn handle_mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        if let Some(pos) = self.grid_position(event.position) {
+            if event.button == MouseButton::Left {
+                self.selection_start = Some(pos);
+                self.selection_end = Some(pos);
+                self.is_selecting = true;
+                self.update_selection(cx);
+            } else if event.button == MouseButton::Middle {
+                // Middle click: paste
+                self.paste_from_clipboard(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn handle_mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.is_selecting {
+            if let Some(pos) = self.grid_position(event.position) {
+                self.selection_end = Some(pos);
+                self.update_selection(cx);
+            }
+        }
+    }
+
+    fn handle_mouse_up(&mut self, _event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if self.is_selecting {
+            self.is_selecting = false;
+            // Auto-copy on selection end (copy-on-select).
+            self.copy_selection(cx);
+        }
+        cx.notify();
+    }
+
+    fn handle_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let delta = match event.delta {
+            ScrollDelta::Lines(p) => p.y as i32,
+            ScrollDelta::Pixels(p) => (p.y.as_f32() / self.cell_height.as_f32()) as i32,
+        };
+        if delta != 0 {
+            self.core.scroll_delta(-delta);
+            cx.notify();
+        }
+    }
+
+    fn update_selection(&mut self, cx: &mut Context<Self>) {
+        if let (Some(start), Some(end)) = (self.selection_start, self.selection_end) {
+            let selection = if start.0 <= end.0 {
+                Selection::new(start.0, start.1, end.0, end.1)
+            } else {
+                Selection::new(end.0, end.1, start.0, start.1)
+            };
+            self.core.set_selection(Some(selection));
+        }
+        cx.notify();
+    }
+}
+
+impl Focusable for TerminalView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for TerminalView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let config = self.config.clone();
+        let focus_handle = self.focus_handle.clone();
+        let entity = cx.entity();
+
+        div()
+            .size_full()
+            .relative()
+            .track_focus(&focus_handle)
+            .key_context("TerminalView")
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                this.handle_key_down(event, cx);
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.handle_mouse_down(event, cx);
+            }))
+            .on_mouse_down(MouseButton::Middle, cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.handle_mouse_down(event, cx);
+            }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.handle_mouse_move(event, cx);
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                this.handle_mouse_up(event, cx);
+            }))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                this.handle_scroll(event, cx);
+            }))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        // Prepaint: measure and compute cell metrics.
+                        let text_system = window.text_system();
+                        let font = font(config.font_family.clone());
+                        let font_id = text_system.resolve_font(&font);
+                        let font_size = px(config.font_size);
+
+                        // Measure 'W' advance for cell width, and use font metrics for height.
+                        let cell_width = text_system
+                            .advance(font_id, font_size, 'W')
+                            .map(|s| s.width)
+                            .unwrap_or(px(8.4));
+                        let ascent = text_system.ascent(font_id, font_size);
+                        let descent = text_system.descent(font_id, font_size);
+                        let cell_height =
+                            px((ascent.as_f32() + descent.as_f32()) * config.line_height);
+
+                        // Resize terminal to fit.
+                        let cols = ((bounds.size.width.as_f32() - config.padding * 2.0)
+                            / cell_width.as_f32())
+                            .floor() as usize;
+                        let rows = ((bounds.size.height.as_f32() - config.padding * 2.0)
+                            / cell_height.as_f32())
+                            .floor() as usize;
+
+                        entity.update(cx, |this, cx| {
+                            this.cell_width = cell_width;
+                            this.cell_height = cell_height;
+                            if cols > 0 && rows > 0 {
+                                let current = this.core.size();
+                                if current.cols != cols || current.rows != rows {
+                                    this.core.resize(cols, rows);
+                                    if let Some(ref writer) = this.input_writer {
+                                        writer.lock().unwrap().resize(cols as u16, rows as u16);
+                                    }
+                                }
+                            }
+                            this.measured = true;
+                        });
+
+                        // Take a snapshot for painting.
+                        let snapshot = entity.read(cx).core.snapshot();
+                        (bounds, snapshot, cell_width, cell_height, config.clone())
+                    },
+                    move |_bounds, (bounds, snapshot, cell_width, cell_height, config), window, cx| {
+                        let palette = &snapshot.colors;
+                        let bg = scheme_rgb_to_hsla(palette.background);
+                        let fg = scheme_rgb_to_hsla(palette.foreground);
+                        let cursor_color = scheme_rgb_to_hsla(palette.cursor);
+
+                        // Draw background.
+                        window.paint_quad(fill(bounds, bg));
+
+                        let origin = point(
+                            px(config.padding),
+                            px(config.padding),
+                        );
+
+                        // Draw each cell.
+                        for (row_idx, row) in snapshot.rows.iter().enumerate() {
+                            for (col_idx, cell) in row.iter().enumerate() {
+                                if cell.flags.wide_char_spacer {
+                                    continue;
+                                }
+                                let x = origin.x + cell_width * col_idx as f32;
+                                let y = origin.y + cell_height * row_idx as f32;
+                                let cell_bounds = Bounds::new(point(x, y), size(cell_width, cell_height));
+
+                                // Selection highlight.
+                                let is_selected = is_cell_selected(
+                                    &snapshot,
+                                    col_idx,
+                                    row_idx,
+                                );
+
+                                // Background.
+                                let cell_bg = if is_selected {
+                                    hsla(0.6, 0.6, 0.4, 0.5)
+                                } else {
+                                    color_to_hsla(&cell.bg).unwrap_or(bg)
+                                };
+                                if cell_bg.a > 0.0 {
+                                    window.paint_quad(fill(cell_bounds, cell_bg));
+                                }
+
+                                // Cursor.
+                                let is_cursor = snapshot.cursor.line == row_idx
+                                    && snapshot.cursor.column == col_idx
+                                    && snapshot.cursor.visible;
+                                if is_cursor && snapshot.cursor.shape != CursorShapeKind::Hidden {
+                                    let cursor_bg = match snapshot.cursor.shape {
+                                        CursorShapeKind::Block | CursorShapeKind::HollowBlock => {
+                                            cell_bg
+                                        }
+                                        _ => cell_bg,
+                                    };
+                                    // Draw cursor as an inverted cell or outline.
+                                    if snapshot.cursor.shape == CursorShapeKind::Block {
+                                        window.paint_quad(fill(cell_bounds, cursor_color));
+                                    } else {
+                                        // Underline/Beam: draw a thin rect.
+                                        let cursor_rect = match snapshot.cursor.shape {
+                                            CursorShapeKind::Underline => Bounds::new(
+                                                point(x, y + cell_height - px(2.0)),
+                                                size(cell_width, px(2.0)),
+                                            ),
+                                            _ => Bounds::new(
+                                                point(x, y),
+                                                size(px(2.0), cell_height),
+                                            ),
+                                        };
+                                        window.paint_quad(fill(cursor_rect, cursor_color));
+                                    }
+                                }
+
+                                // Glyph.
+                                if cell.ch != ' ' && !cell.flags.hidden {
+                                    let glyph_color = if is_cursor
+                                        && snapshot.cursor.shape == CursorShapeKind::Block
+                                    {
+                                        // Invert: use background color as fg.
+                                        bg
+                                    } else {
+                                        color_to_hsla(&cell.fg).unwrap_or(fg)
+                                    };
+
+                                    let mut text = String::new();
+                                    text.push(cell.ch);
+                                    let shared = SharedString::new(&text);
+
+                                    let mut font = font(config.font_family.clone());
+                                    if cell.flags.bold {
+                                        font = font.bold();
+                                    }
+                                    if cell.flags.italic {
+                                        font = font.italic();
+                                    }
+
+                                    let runs = [TextRun {
+                                        len: shared.len(),
+                                        font,
+                                        color: glyph_color,
+                                        background_color: None,
+                                        underline: if cell.flags.underline {
+                                            Some(UnderlineStyle {
+                                                thickness: px(1.0),
+                                                color: Some(glyph_color),
+                                                wavy: false,
+                                            })
+                                        } else {
+                                            None
+                                        },
+                                        strikethrough: None,
+                                    }];
+
+                                    let shaped = window
+                                        .text_system()
+                                        .shape_line(shared, px(config.font_size), &runs, None);
+                                    let _ = shaped.paint(
+                                        point(x, y),
+                                        cell_height,
+                                        TextAlign::Left,
+                                        None,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
+                        }
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
+fn is_cell_selected(snapshot: &RenderSnapshot, col: usize, row: usize) -> bool {
+    // Selection is stored in the core; we approximate by checking if the
+    // selection spans this cell. For now, return false (selection rendering
+    // is handled via the core's selection state in a future iteration).
+    let _ = (snapshot, col, row);
+    false
+}
+
+fn scheme_rgb_to_hsla(rgb: SchemeRgb) -> Hsla {
+    Hsla::from(gpui::Rgba {
+        r: rgb.r as f32 / 255.0,
+        g: rgb.g as f32 / 255.0,
+        b: rgb.b as f32 / 255.0,
+        a: 1.0,
+    })
+}
+
+fn color_to_hsla(color: &ColorValue) -> Option<Hsla> {
+    match color {
+        ColorValue::Rgb(r, g, b) => Some(Hsla::from(gpui::Rgba {
+            r: *r as f32 / 255.0,
+            g: *g as f32 / 255.0,
+            b: *b as f32 / 255.0,
+            a: 1.0,
+        })),
+        ColorValue::Default => None,
+        _ => None,
+    }
+}
+
+/// Encode a GPUI keystroke into VT/ANSI bytes for the terminal.
+fn encode_keystroke(keystroke: &gpui::Keystroke) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let modifiers = &keystroke.modifiers;
+    let key = keystroke.key.as_str();
+
+    // Modifier prefix for ctrl/alt.
+    let mut prefix = 0u8;
+    if modifiers.control {
+        prefix |= 0x02; // Ctrl
+    }
+    if modifiers.alt {
+        prefix |= 0x04; // Alt (Meta)
+    }
+
+    match key {
+        "enter" => bytes.push(b'\r'),
+        "tab" => bytes.push(b'\t'),
+        "backspace" => {
+            if modifiers.alt {
+                bytes.push(0x1b);
+                bytes.push(0x7f);
+            } else {
+                bytes.push(0x7f);
+            }
+        }
+        "escape" | "esc" => bytes.push(0x1b),
+        "left" => {
+            if modifiers.control {
+                bytes.push(0x01);
+            } else if modifiers.alt {
+                bytes.extend_from_slice(b"\x1bD");
+            } else {
+                bytes.extend_from_slice(b"\x1b[D");
+            }
+        }
+        "right" => {
+            if modifiers.control {
+                bytes.push(0x04);
+            } else if modifiers.alt {
+                bytes.extend_from_slice(b"\x1bC");
+            } else {
+                bytes.extend_from_slice(b"\x1b[C");
+            }
+        }
+        "up" => {
+            if modifiers.alt {
+                bytes.extend_from_slice(b"\x1bA");
+            } else {
+                bytes.extend_from_slice(b"\x1b[A");
+            }
+        }
+        "down" => {
+            if modifiers.alt {
+                bytes.extend_from_slice(b"\x1bB");
+            } else {
+                bytes.extend_from_slice(b"\x1b[B");
+            }
+        }
+        "home" => bytes.extend_from_slice(b"\x1b[H"),
+        "end" => bytes.extend_from_slice(b"\x1b[F"),
+        "pageup" => bytes.extend_from_slice(b"\x1b[5~"),
+        "pagedown" => bytes.extend_from_slice(b"\x1b[6~"),
+        "delete" => bytes.extend_from_slice(b"\x1b[3~"),
+        "f1" => bytes.extend_from_slice(b"\x1bOP"),
+        "f2" => bytes.extend_from_slice(b"\x1bOQ"),
+        "f3" => bytes.extend_from_slice(b"\x1bOR"),
+        "f4" => bytes.extend_from_slice(b"\x1bOS"),
+        "f5" => bytes.extend_from_slice(b"\x1b[15~"),
+        "f6" => bytes.extend_from_slice(b"\x1b[17~"),
+        "f7" => bytes.extend_from_slice(b"\x1b[18~"),
+        "f8" => bytes.extend_from_slice(b"\x1b[19~"),
+        "f9" => bytes.extend_from_slice(b"\x1b[20~"),
+        "f10" => bytes.extend_from_slice(b"\x1b[21~"),
+        "f11" => bytes.extend_from_slice(b"\x1b[23~"),
+        "f12" => bytes.extend_from_slice(b"\x1b[24~"),
+        "space" => {
+            if modifiers.control {
+                bytes.push(0x00);
+            } else {
+                bytes.push(b' ');
+            }
+        }
+        _ => {
+            // Regular character.
+            if let Some(ch) = keystroke.key_char.as_ref().or(Some(&keystroke.key).filter(|_| key.len() == 1)).and_then(|s| s.chars().next()) {
+                if modifiers.control {
+                    // Ctrl+letter -> control character.
+                    let lower = ch.to_ascii_lowercase();
+                    if lower.is_ascii_alphabetic() {
+                        bytes.push((lower as u8) - b'a' + 1);
+                    } else if lower.is_ascii_digit() || lower == '[' || lower == '\\' || lower == ']' {
+                        match lower {
+                            '1' => bytes.push(0x1b),
+                            '2' => bytes.push(0x00),
+                            '3' => bytes.push(0x1d),
+                            '4' => bytes.push(0x1c),
+                            '5' => bytes.push(0x1f),
+                            '6' => bytes.push(0x1e),
+                            '7' => bytes.push(0x0a), // Ctrl+G is actually 0x07 but 7 maps to del
+                            '8' => bytes.push(0x08), // Ctrl+H (backspace-like, but 8 is usually BS)
+                            _ => bytes.push(0x00),
+                        }
+                    }
+                } else if modifiers.alt {
+                    bytes.push(0x1b);
+                    if let Some(c) = keystroke.key_char.as_ref().map(|s| s.as_bytes()).or(Some(key.as_bytes())) {
+                        bytes.extend_from_slice(c);
+                    }
+                } else {
+                    let mut buf = [0u8; 4];
+                    bytes.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                }
+            }
+        }
+    }
+
+    if bytes.is_empty() {
+        None
+    } else {
+        Some(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_encode_enter() {
+        let keystroke = gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "enter".to_string(),
+            key_char: None,
+        };
+        assert_eq!(encode_keystroke(&keystroke), Some(vec![b'\r']));
+    }
+
+    #[test]
+    fn test_encode_char() {
+        let keystroke = gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "a".to_string(),
+            key_char: Some("a".to_string()),
+        };
+        assert_eq!(encode_keystroke(&keystroke), Some(vec![b'a']));
+    }
+
+    #[test]
+    fn test_encode_ctrl_c() {
+        let keystroke = gpui::Keystroke {
+            modifiers: gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            key: "c".to_string(),
+            key_char: Some("c".to_string()),
+        };
+        assert_eq!(encode_keystroke(&keystroke), Some(vec![0x03]));
+    }
+
+    #[test]
+    fn test_encode_arrow_up() {
+        let keystroke = gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "up".to_string(),
+            key_char: None,
+        };
+        assert_eq!(encode_keystroke(&keystroke), Some(b"\x1b[A".to_vec()));
+    }
+
+    #[test]
+    fn test_encode_backspace() {
+        let keystroke = gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "backspace".to_string(),
+            key_char: None,
+        };
+        assert_eq!(encode_keystroke(&keystroke), Some(vec![0x7f]));
+    }
+}

@@ -8,6 +8,8 @@ pub mod backpressure;
 pub mod selection;
 pub mod search;
 pub mod ansi_color;
+pub mod vterm;
+pub mod view;
 
 pub use terminal::TerminalSession;
 pub use color::ColorScheme;
@@ -19,3 +21,8 @@ pub use backpressure::BackpressureController;
 pub use selection::{Selection, SelectionMode};
 pub use search::{SearchEngine, SearchMatch, SearchOptions};
 pub use ansi_color::{AnsiColor, Color256, ColorConverter, ColorValue, TrueColor};
+pub use vterm::{
+    ChannelListener, CursorInfo, CursorShapeKind, Palette, RenderSnapshot, SnapshotCell,
+    TerminalCore,
+};
+pub use view::{InputWriter, TerminalView, TerminalViewConfig};

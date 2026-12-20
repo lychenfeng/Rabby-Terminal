@@ -7,12 +7,14 @@ license.workspace = true
 
 [dependencies]
 tabby-core = { path = "../tabby-core" }
-# alacritty_terminal = "0.26"  # Temporarily disabled due to dependency issues
+alacritty_terminal = { workspace = true }
+gpui = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
 regex = "1"
+crossbeam-channel = "0.5"
 
 [dev-dependencies]
 serde_json = { workspace = true }
