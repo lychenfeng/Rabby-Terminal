@@ -26,5 +26,5 @@ pub use vterm::{
     ChannelListener, CursorInfo, CursorShapeKind, Palette, RenderSnapshot, SnapshotCell,
     TerminalCore,
 };
-pub use view::{InputWriter, TerminalView, TerminalViewConfig};
+pub use view::{install_key_bindings, InputWriter, TerminalView, TerminalViewConfig};
 pub use zmodem::{ZmodemEvent, ZmodemMonitor, scan_for_zmodem};

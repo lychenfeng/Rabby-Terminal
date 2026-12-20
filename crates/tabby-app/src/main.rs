@@ -537,6 +537,7 @@ fn main() {
 
     app.run(|cx: &mut App| {
         gpui_kit::init(cx);
+        tabby_terminal::install_key_bindings(cx);
 
         let bounds = Bounds::centered(None, gpui_kit::size(px(1000.0), px(680.0)), cx);
         gpui_kit::open_window(

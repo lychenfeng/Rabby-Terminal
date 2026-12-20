@@ -1,9 +1,9 @@
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, FocusHandle, Focusable, Hsla, InteractiveElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement,
-    Styled, Task, TextAlign, TextRun, UnderlineStyle, Window, canvas, div, fill, font, hsla, point,
-    px, rgb, size,
+    KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, Task, TextAlign, TextRun, UnderlineStyle, Window, canvas,
+    div, fill, font, hsla, point, px, rgb, size,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,6 +13,19 @@ use crate::color::Rgb as SchemeRgb;
 use crate::selection::Selection;
 use crate::terminal::TerminalSize;
 use crate::vterm::{CursorShapeKind, RenderSnapshot, SnapshotCell, TerminalCore};
+
+gpui_kit::actions!(terminal_view, [SendTab, SendBackTab]);
+
+const TERMINAL_KEY_CONTEXT: &str = "TerminalView";
+
+/// Register terminal key bindings that must take precedence over the
+/// window root's tab-navigation bindings.
+pub fn install_key_bindings(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", SendTab, Some(TERMINAL_KEY_CONTEXT)),
+        KeyBinding::new("shift-tab", SendBackTab, Some(TERMINAL_KEY_CONTEXT)),
+    ]);
+}
 
 /// Terminal view configuration.
 #[derive(Debug, Clone)]
@@ -296,7 +309,15 @@ impl Render for TerminalView {
             .size_full()
             .relative()
             .track_focus(&focus_handle)
-            .key_context("TerminalView")
+            .key_context(TERMINAL_KEY_CONTEXT)
+            .on_action(cx.listener(|this, _: &SendTab, _, cx| {
+                this.send_input(b"\t");
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SendBackTab, _, cx| {
+                this.send_input(b"\x1b[Z");
+                cx.notify();
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 this.handle_key_down(event, cx);
             }))
@@ -546,7 +567,13 @@ fn encode_keystroke(keystroke: &gpui_kit::Keystroke) -> Option<Vec<u8>> {
 
     match key {
         "enter" => bytes.push(b'\r'),
-        "tab" => bytes.push(b'\t'),
+        "tab" => {
+            if modifiers.shift {
+                bytes.extend_from_slice(b"\x1b[Z");
+            } else {
+                bytes.push(b'\t');
+            }
+        }
         "backspace" => {
             if modifiers.alt {
                 bytes.push(0x1b);
@@ -708,5 +735,28 @@ mod tests {
             key_char: None,
         };
         assert_eq!(encode_keystroke(&keystroke), Some(vec![0x7f]));
+    }
+
+    #[test]
+    fn test_encode_tab() {
+        let keystroke = gpui_kit::Keystroke {
+            modifiers: gpui_kit::Modifiers::default(),
+            key: "tab".to_string(),
+            key_char: None,
+        };
+        assert_eq!(encode_keystroke(&keystroke), Some(vec![b'\t']));
+    }
+
+    #[test]
+    fn test_encode_shift_tab() {
+        let keystroke = gpui_kit::Keystroke {
+            modifiers: gpui_kit::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            key: "tab".to_string(),
+            key_char: None,
+        };
+        assert_eq!(encode_keystroke(&keystroke), Some(b"\x1b[Z".to_vec()));
     }
 }
