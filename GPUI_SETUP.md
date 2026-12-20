@@ -6,8 +6,8 @@ GPUI 是 Zed 编辑器团队开发的 GPU 加速 UI 框架。在 macOS 上编译
 
 ## 当前状态
 
-- ✅ GPUI 仓库已克隆到 `/tmp/gpui`
-- ✅ Cargo.toml 已配置使用本地 GPUI
+- ✅ GPUI 仓库已克隆到项目根目录 `/Users/zengqian/Code/Tabby-Terminal/gpui`
+- ✅ Cargo.toml 已配置使用本地 GPUI（相对路径）
 - ❌ 编译失败：缺少 Metal shader 编译器
 
 ## 解决方案
@@ -37,9 +37,9 @@ cargo build -p tabby-app
 ```toml
 # Cargo.toml
 [dependencies]
-gpui = { path = "/tmp/gpui/crates/gpui", features = ["wayland"] }
+gpui = { path = "../gpui/crates/gpui", features = ["wayland"] }
 # 或
-gpui = { path = "/tmp/gpui/crates/gpui", features = ["x11"] }
+gpui = { path = "../gpui/crates/gpui", features = ["x11"] }
 ```
 
 ### 方案 3：暂时禁用 GPUI（当前方案）
@@ -68,16 +68,19 @@ GPUI 采用平台特定的渲染后端：
 
 项目结构：
 ```
-/tmp/gpui/
-├── crates/
-│   ├── gpui/                    # 核心库
-│   ├── gpui_platform/           # 平台抽象层
-│   ├── gpui_platform_apple/     # macOS 后端
-│   ├── gpui_platform_linux/     # Linux 后端
-│   ├── gpui_platform_windows/   # Windows 后端
-│   ├── gpui_renderer_metal/     # Metal 渲染器
-│   ├── gpui_renderer_wgpu/      # wgpu 渲染器（跨平台）
-│   └── gpui_renderer_d3d11/     # Direct3D 11 渲染器
+/Users/zengqian/Code/Tabby-Terminal/
+├── gpui/                        # GPUI 仓库（项目根目录）
+│   ├── crates/
+│   │   ├── gpui/                # 核心库
+│   │   ├── gpui_platform/       # 平台抽象层
+│   │   ├── gpui_platform_apple/ # macOS 后端
+│   │   ├── gpui_platform_linux/ # Linux 后端
+│   │   ├── gpui_platform_windows/ # Windows 后端
+│   │   ├── gpui_renderer_metal/ # Metal 渲染器
+│   │   ├── gpui_renderer_wgpu/  # wgpu 渲染器（跨平台）
+│   │   └── gpui_renderer_d3d11/ # Direct3D 11 渲染器
+├── Tabby-Rust/                  # 主项目
+└── Tabby-Origin/                # 原始 Tabby 源码（参考）
 ```
 
 ## 替代方案：使用 wgpu
@@ -87,7 +90,7 @@ GPUI 采用平台特定的渲染后端：
 ```toml
 # crates/tabby-app/Cargo.toml
 [dependencies]
-gpui = { path = "/tmp/gpui/crates/gpui", default-features = false, features = ["wgpu"] }
+gpui = { path = "../gpui/crates/gpui", default-features = false, features = ["wgpu"] }
 ```
 
 ## 验证安装
@@ -104,7 +107,7 @@ which metal
 # 应该输出: /Applications/Xcode.app/Contents/Developer/usr/bin/metal
 
 # 编译 GPUI
-cd /tmp/gpui
+cd /Users/zengqian/Code/Tabby-Terminal/gpui
 cargo check -p gpui
 ```
 
