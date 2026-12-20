@@ -1,10 +1,7 @@
 use anyhow::{Context, Result};
-use russh::client::{self, Config as SshConfig, Handle};
-use russh::keys::check_known_hosts_path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use crate::client::{SshCredentials, SshHandler, SshSession};
+use crate::client::{SshCredentials, SshSession};
 use crate::known_hosts::KnownHosts;
 
 /// A jump host (bastion) configuration.

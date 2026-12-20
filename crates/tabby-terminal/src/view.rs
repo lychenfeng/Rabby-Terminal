@@ -1,18 +1,17 @@
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla,
-    InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Render, ScrollEvent, ScrollDelta, SharedString, Size,
-    StatefulInteractiveElement, Styled, TextAlign, TextRun, UnderlineStyle, Window, canvas, div,
-    fill, font, hsla, point, px, rgb, size,
+    App, Bounds, ClipboardItem, Context, FocusHandle, Focusable, Hsla, InteractiveElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement,
+    Styled, TextAlign, TextRun, UnderlineStyle, Window, canvas, div, fill, font, hsla, point, px,
+    rgb, size,
 };
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use crate::ansi_color::ColorValue;
 use crate::color::Rgb as SchemeRgb;
-use crate::selection::{Selection, SelectionMode};
+use crate::selection::Selection;
 use crate::terminal::TerminalSize;
-use crate::vterm::{CursorShapeKind, Palette, RenderSnapshot, SnapshotCell, TerminalCore};
+use crate::vterm::{CursorShapeKind, RenderSnapshot, SnapshotCell, TerminalCore};
 
 /// Terminal view configuration.
 #[derive(Debug, Clone)]

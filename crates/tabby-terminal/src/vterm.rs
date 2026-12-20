@@ -1,20 +1,18 @@
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
-use alacritty_terminal::vte::{self, ansi::Processor};
+use alacritty_terminal::vte::ansi::{Color, NamedColor};
+use alacritty_terminal::vte::ansi::Processor;
 use crossbeam_channel::{Receiver, Sender};
 use std::sync::Arc;
 
 use crate::ansi_color::{AnsiColor, Color256, ColorValue};
 use crate::color::{ColorScheme, Rgb as SchemeRgb};
-use crate::cursor::{CursorShape, CursorVisibility};
 use crate::search::{SearchEngine, SearchMatch, SearchOptions};
-use crate::selection::{Selection, SelectionMode};
+use crate::selection::Selection;
 use crate::terminal::TerminalSize;
 
 pub use alacritty_terminal::event::Event as TermEvent;

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use zeroize::{Zeroize, Zeroizing};
 
 /// The service name used for keyring entries.
 const KEYRING_SERVICE: &str = "tabby-rust";

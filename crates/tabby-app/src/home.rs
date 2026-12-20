@@ -1,8 +1,7 @@
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    App, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
-use std::sync::{Arc, Mutex};
 use tabby_core::profile::{Profile, ProfileType};
 use tabby_sync::models::Group;
 
