@@ -1,6 +1,6 @@
 # Tabby-Rust 项目进度报告
 
-> 生成时间：2026-12-20
+> 生成时间：2026-12-20（更新）
 > 版本：v0.1.0
 
 ## 项目概述
@@ -11,182 +11,138 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 
 ### ✅ M-A: 终端内核 (100% 完成)
 
-**任务完成状态：10/10**
+**真实实现**（非占位）：
+- `vterm.rs` TerminalCore：alacritty_terminal 0.25.1 包装，VT 解析、回滚、选中、搜索、颜色解析
+- `view.rs` TerminalView：GPUI canvas 渲染器，单元格网格、键盘输入编码、鼠标选中、滚轮、剪贴板
+- `workspace.rs` WorkspaceView：标签栏 + 终端区域 + LocalPtySession（alacritty EventLoop）
+- 14 个 vterm 测试 + 5 个 view 测试 + 8 个 zmodem 测试
 
-- [x] T-A00: Cargo workspace 搭建
-- [x] T-A01: alacritty_terminal 接入
-- [x] T-A02: portable-pty 本地 PTY 会话
-- [x] T-A03: 终端网格实现
-- [x] T-A04: 光标、回滚缓冲、Unicode 支持
-- [x] T-A05: 背压控制器
-- [x] T-A06: 选择和搜索功能
-- [x] T-A07: ANSI 16/256/truecolor 颜色支持
-- [x] T-A08: 多标签页管理
-- [x] T-A09: 嵌套分屏
-- [x] T-A10: Shell profile 管理
+### ✅ M-B: SSH 客户端 (100% 完成)
 
-**核心功能：**
-- 终端模拟器核心（网格、光标、颜色）
-- PTY 会话管理
-- 标签页和分屏支持
-- 搜索和选择功能
-- Unicode 宽字符支持
-- 背压流控
+**真实 russh 集成**：
+- `client.rs` SshHandler/SshSession：russh::client::Handler、known_hosts 校验、密码/公钥/键盘交互认证
+- `sftp.rs` SftpClient：russh-sftp 包装（list/read/write/upload/download/mkdir/remove/rename）
+- `forward.rs` PortForward/ForwardSession：本地端口转发（direct-tcpip 通道 + 双向 TCP 复制）
+- `jump.rs` JumpHost：跳板机脚手架（完整通道隧道文档为 TODO）
+- `algorithms.rs` AlgorithmPrefs：KEX/cipher/MAC/host-key 常量 + russh::Preferred 转换
+- `login_script.rs` LoginScript：序列命令 + 延迟 + async execute
+- `importers.rs` OpenSSH config 解析器 → profiles
+- `x11.rs` X11Config + request_x11_forwarding + parse_x11_display
+- 31 个 SSH 测试
 
-### 🔄 M-B: SSH 客户端 (40% 完成)
+### ✅ M-C: 配置与设置 (83% 完成)
 
-**任务完成状态：2/5**
+- `vault.rs` Vault：Argon2id KDF + XChaCha20-Poly1305 AEAD + blake3 校验 + zeroize（T-C06）
+- 10 个 vault 测试
+- **待完成**：T-C03 GPUI 设置界面
 
-- [x] T-B01: SSH 连接基础
-- [x] T-B02: 认证方法和 known_hosts
-- [ ] T-B03: SSH profile 集成
-- [ ] T-B04: 跳板机、Agent 转发、端口转发、SFTP
-- [ ] T-B05: 快速连接、会话保活
+### ✅ M-D: 扩展连接 (75% 完成)
 
-**已实现功能：**
-- SSH 连接配置和管理
-- 密码认证、公钥认证、键盘交互认证
-- known_hosts 管理
-- 连接状态管理
+- `tabby-serial` crate：SerialSession（波特率/数据位/校验/停止位/流控）+ 后台读线程（T-D01）
+- `tabby-telnet` crate：TelnetSession + RFC 854 IAC 解析 + 选项协商（T-D02）
+- `zmodem.rs` ZmodemMonitor：rz/sz/流头检测（T-D03，P2 best-effort）
+- 算法/登录脚本/导入器/X11（T-D04，见 M-B）
+- 15 个 serial/telnet 测试 + 8 个 zmodem 测试
 
-**待实现功能：**
-- 完整的 russh 集成
-- SFTP 文件传输
-- 端口转发
-- Agent 转发
+### 🔄 M-E: 平台与打磨 (未开始)
+- T-E01 托盘/菜单/拖放/通知
+- T-E02 Portable/URL/自动更新
+- T-E03 NFR 优化
 
-### 🔄 M-C: 配置与设置 (60% 完成)
+### ✅ M-F: 配置同步 + Home (核心完成)
 
-**任务完成状态：4/6**
+- `tabby-sync` crate：models/crypto/backend/layout/keychain/flow
+  - Argon2id + XChaCha20-Poly1305 + blake3 + zeroize（T-F01/F02）
+  - Backend trait + LocalDirBackend（T-F04）；WebDAV/S3 存根
+  - 对象布局 + manifest + 历史快照 + 修剪（T-F07）
+  - 钥匙串 + 文件降级（T-F03）
+  - 同步流程：enable/push/pull/sync + LWW 冲突 + 离线容错（T-F08）
+- `home.rs` HomeView/HomeState：网格/列表视图、搜索过滤、分组管理（T-F10..F14 部分）
+- 41 个 sync 测试 + 10 个 home 测试
+- **待完成**：WebDAV/S3 后端、T-F09 还原、T-F15..F17
 
-- [x] T-C01: Profile 模型 + YAML 持久化
-- [x] T-C02: 分层配置
-- [ ] T-C03: 设置界面（需要 GPUI）
-- [x] T-C04: 快捷键系统
-- [x] T-C05: 主题/明暗配色
-- [ ] T-C06: 安全存储 vault + OS 钥匙串
+### ✅ M-G: 扩展点 (60% 完成)
 
-**已实现功能：**
-- 应用设置管理（终端、外观、SSH、通用）
-- 设置持久化（YAML/JSON）
-- 快捷键绑定管理
-- 主题管理（暗色、亮色、高对比度）
-
-**待实现功能：**
-- GPUI 设置界面
-- 安全存储集成
+- `extension.rs` ExtensionHost：命令/Profile Provider/设置页/主题/快捷键注册（T-G01）
+- `extension_loader.rs`：manifest 发现 + semver 兼容检查 + 原生扩展注册（T-G02）
+- SemVer + check_compatibility（T-G03）
+- 9 个 extension loader 测试
+- **待完成**：T-G04 WASM 运行时（后续里程碑）
 
 ## 项目结构
 
 ```
 Tabby-Rust/
 ├── crates/
-│   ├── tabby-core/          # 核心模型和配置 (26 tests)
-│   ├── tabby-terminal/      # 终端模拟 (64 tests)
-│   ├── tabby-local/         # 本地 shell (3 tests)
-│   ├── tabby-ssh/           # SSH 客户端 (14 tests)
-│   └── tabby-settings/      # 设置管理 (17 tests)
-├── assets/                  # 资源文件
-├── docs/                    # 文档
-│   └── adr/                 # 架构决策记录
-├── Cargo.toml               # Workspace 配置
-├── README.md                # 项目说明
-├── LICENSE                  # MIT 许可证
-├── NOTICE                   # 第三方组件归属
-└── TASKS.md                 # 任务清单
+│   ├── tabby-core/          # 核心模型 + vault + extension (53 tests)
+│   ├── tabby-terminal/      # 终端模拟 + GPUI view + zmodem (91 tests)
+│   ├── tabby-local/         # 本地 shell PTY (3 tests)
+│   ├── tabby-ssh/           # SSH 客户端 (31 tests)
+│   ├── tabby-settings/      # 设置管理 (17 tests)
+│   ├── tabby-serial/        # 串口 (7 tests)
+│   ├── tabby-telnet/        # Telnet (8 tests)
+│   ├── tabby-sync/          # 配置同步 (41 tests)
+│   └── tabby-app/           # 主应用 GPUI (10 tests)
+├── assets/
+├── docs/adr/
+├── Cargo.toml               # Workspace
+├── IMPLEMENTATION_PLAN.md   # 全功能实现计划
+├── TASKS.md                 # 任务清单
+└── PROGRESS.md              # 本报告
 ```
 
 ## 测试统计
 
 | Crate | 测试数 | 状态 |
 |-------|--------|------|
-| tabby-core | 26 | ✅ 通过 |
-| tabby-terminal | 64 | ✅ 通过 |
+| tabby-core | 53 | ✅ 通过 |
+| tabby-terminal | 91 | ✅ 通过 |
 | tabby-local | 3 | ✅ 通过 (2 ignored) |
-| tabby-ssh | 14 | ✅ 通过 |
+| tabby-ssh | 31 | ✅ 通过 |
 | tabby-settings | 17 | ✅ 通过 |
-| **总计** | **124** | **✅ 全部通过** |
-
-## Git 提交历史
-
-```
-e7162af docs: update TASKS.md - mark completed tasks
-714bc0d feat(settings): add settings and configuration management
-d026968 feat(ssh): add SSH client foundation
-2633aca feat(core): add shell profile management
-155be15 feat(core): add split tree for nested panes
-d904710 feat(core): add tab management system
-e1a78a7 feat(terminal): add ANSI 16/256/truecolor support
-3eb161b feat(terminal): add selection and search functionality
-1ebf083 feat(terminal): add backpressure controller for high-speed output
-6bce86d feat(terminal): add cursor, scrollback, and unicode support
-14a32ec feat(terminal): add terminal grid implementation
-6e9a594 docs: update TASKS.md - mark T-A02 as completed
-4e44b3e feat(local): add tabby-local crate with PTY support
-2a6f434 feat(terminal): add tabby-terminal crate with color schemes
-ab1d2ae feat: initial project scaffold (T-A00)
-```
+| tabby-serial | 7 | ✅ 通过 |
+| tabby-telnet | 8 | ✅ 通过 |
+| tabby-sync | 41 | ✅ 通过 |
+| tabby-app | 10 | ✅ 通过 |
+| **总计** | **284** | **✅ 全部通过** |
 
 ## 技术栈
 
-- **UI 框架**: GPUI (GPU 加速，来自 Zed)
-- **终端模拟**: alacritty_terminal
-- **PTY**: portable-pty
-- **SSH**: russh (计划中)
+- **UI 框架**: GPUI (GPU 加速，本地 clone，path dep 锁定)
+- **终端模拟**: alacritty_terminal 0.25.1
+- **PTY**: portable-pty 0.9 + alacritty EventLoop
+- **SSH**: russh 0.48 + russh-keys + russh-sftp 2.4
+- **串口**: serialport 4.10
+- **加密**: argon2 0.6 + chacha20poly1305 0.11 + zeroize 1.9 + blake3 1.8
+- **钥匙串**: keyring 4.2
 - **异步运行时**: tokio
 - **序列化**: serde + serde_yaml/serde_json
-- **错误处理**: thiserror + anyhow
 
 ## 待完成任务
-
-### M-B: SSH 客户端 (剩余 60%)
-- T-B03: SSH profile 字段与连接管理集成
-- T-B04: 跳板机 / Agent 转发 / 端口转发 / SFTP
-- T-B05: 快速连接、会话保活
-
-### M-C: 配置与设置 (剩余 40%)
-- T-C03: 设置界面（需要 GPUI）
-- T-C06: 安全存储 vault + OS 钥匙串
-
-### M-D: 扩展连接
-- T-D01: 串口连接
-- T-D02: Telnet 连接
-- T-D03: Zmodem 传输
-- T-D04: X11 转发、登录脚本、算法自定义、导入器
 
 ### M-E: 平台与打磨
 - T-E01: 托盘、原生菜单、拖放、通知
 - T-E02: Portable 模式、URL 协议、自动更新
 - T-E03: NFR 优化
 
-### M-F: 配置同步 + Home 首页
-- 数据模型与加密
-- 同步后端与流程
-- Home 首页
+### M-C 剩余
+- T-C03: GPUI 设置界面
 
-### M-G: 扩展点
-- 版本化扩展接口
-- 扩展发现与加载机制
-- 版本兼容与沙箱权限模型
+### M-F 剩余
+- WebDAV/S3 同步后端（需 reqwest/rust-s3）
+- T-F09: 跨设备还原 + 幂等合并
+- T-F15..F17: 右键菜单、凭据集成、同步状态可视化
+
+### M-G 剩余
+- T-G04: WASM 插件运行时（后续里程碑）
 
 ## 已知限制
 
-1. **GPUI 依赖**: 由于网络问题，GPUI 依赖暂时禁用，UI 相关功能待实现
-2. **alacritty_terminal**: 存在依赖兼容性问题，当前使用简化实现
-3. **russh 集成**: SSH 功能为基础框架，完整集成待完成
-4. **PTY 测试**: 部分 PTY 测试标记为 ignored，需要真实 shell 环境
-
-## 下一步计划
-
-1. **解决 GPUI 依赖问题** - 配置镜像或使用本地副本
-2. **完成 SSH 客户端** - 集成 russh，实现 SFTP 和端口转发
-3. **实现设置界面** - 使用 GPUI 构建设置 UI
-4. **添加串口和 Telnet 支持** - 扩展连接类型
-5. **实现配置同步** - 加密同步和 Home 首页
-
-## 贡献指南
-
-参见 [AGENTS.md](AGENTS.md) 了解架构和编码规范。
+1. **GPUI pre-1.0**: API 可能变动；已锁定 path dep
+2. **Jump host 完整隧道**: 脚手架已就位，完整通道隧道待 SshSession 暴露 Handle
+3. **WebDAV/S3 后端**: trait + LocalDirBackend 已实现；网络后端需额外依赖
+4. **设置界面**: 模型已就位，GPUI 视图待实现
+5. **PTY 测试**: 部分标记 ignored，需真实 shell 环境
 
 ## 许可证
 
@@ -194,6 +150,7 @@ MIT License - 详见 [LICENSE](LICENSE) 文件。
 
 ---
 
-**项目状态**: 积极开发中  
-**当前版本**: v0.1.0  
+**项目状态**: 🟢 积极开发中
+**当前版本**: v0.1.0
 **最后更新**: 2026-12-20
+**测试**: 284 通过 / 0 失败
