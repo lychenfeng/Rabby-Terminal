@@ -330,8 +330,8 @@ impl Render for TerminalView {
                         window.paint_quad(fill(bounds, bg));
 
                         let origin = point(
-                            px(config.padding),
-                            px(config.padding),
+                            bounds.origin.x + px(config.padding),
+                            bounds.origin.y + px(config.padding),
                         );
 
                         // Draw each cell.
