@@ -88,7 +88,7 @@
 ## M-G 扩展点
 
 - [x] T-G01 版本化扩展接口（命令/快捷键/Profile Provider/设置页/主题）（FR-EXT01）— **extension.rs ExtensionHost**
-- [ ] T-G02 扩展发现与加载机制（FR-EXT02）
+- [x] T-G02 扩展发现与加载机制（FR-EXT02）— **extension_loader.rs（manifest 发现 + 兼容检查）**
 - [x] T-G03 版本兼容与沙箱权限模型（FR-EXT03/04）— **SemVer + check_compatibility**
 - [ ] T-G04 WASM 插件运行时（后续里程碑）
 
