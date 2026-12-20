@@ -384,7 +384,8 @@ impl TerminalView {
         }
 
         // Encode the keystroke to VT bytes and send to the session.
-        if let Some(bytes) = encode_keystroke(keystroke) {
+        let app_cursor = self.core.mode(alacritty_terminal::term::TermMode::APP_CURSOR);
+        if let Some(bytes) = encode_keystroke(keystroke, app_cursor) {
             self.send_input(&bytes);
         }
         cx.notify();
@@ -863,7 +864,11 @@ fn color_to_hsla(color: &ColorValue) -> Option<Hsla> {
 }
 
 /// Encode a GPUI keystroke into VT/ANSI bytes for the terminal.
-fn encode_keystroke(keystroke: &gpui_kit::Keystroke) -> Option<Vec<u8>> {
+///
+/// `app_cursor` reflects DECCKM (application cursor keys): vim and other
+/// full-screen apps enable it via terminfo `smkx` (`\x1b[?1h`) and expect
+/// arrows/home/end in SS3 form (`\x1bOA` ...) rather than CSI (`\x1b[A` ...).
+fn encode_keystroke(keystroke: &gpui_kit::Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let modifiers = &keystroke.modifiers;
     let key = keystroke.key.as_str();
@@ -900,6 +905,8 @@ fn encode_keystroke(keystroke: &gpui_kit::Keystroke) -> Option<Vec<u8>> {
                 bytes.push(0x01);
             } else if modifiers.alt {
                 bytes.extend_from_slice(b"\x1bD");
+            } else if app_cursor {
+                bytes.extend_from_slice(b"\x1bOD");
             } else {
                 bytes.extend_from_slice(b"\x1b[D");
             }
@@ -909,6 +916,8 @@ fn encode_keystroke(keystroke: &gpui_kit::Keystroke) -> Option<Vec<u8>> {
                 bytes.push(0x04);
             } else if modifiers.alt {
                 bytes.extend_from_slice(b"\x1bC");
+            } else if app_cursor {
+                bytes.extend_from_slice(b"\x1bOC");
             } else {
                 bytes.extend_from_slice(b"\x1b[C");
             }
@@ -916,6 +925,8 @@ fn encode_keystroke(keystroke: &gpui_kit::Keystroke) -> Option<Vec<u8>> {
         "up" => {
             if modifiers.alt {
                 bytes.extend_from_slice(b"\x1bA");
+            } else if app_cursor {
+                bytes.extend_from_slice(b"\x1bOA");
             } else {
                 bytes.extend_from_slice(b"\x1b[A");
             }
@@ -923,12 +934,26 @@ fn encode_keystroke(keystroke: &gpui_kit::Keystroke) -> Option<Vec<u8>> {
         "down" => {
             if modifiers.alt {
                 bytes.extend_from_slice(b"\x1bB");
+            } else if app_cursor {
+                bytes.extend_from_slice(b"\x1bOB");
             } else {
                 bytes.extend_from_slice(b"\x1b[B");
             }
         }
-        "home" => bytes.extend_from_slice(b"\x1b[H"),
-        "end" => bytes.extend_from_slice(b"\x1b[F"),
+        "home" => {
+            if app_cursor {
+                bytes.extend_from_slice(b"\x1bOH");
+            } else {
+                bytes.extend_from_slice(b"\x1b[H");
+            }
+        }
+        "end" => {
+            if app_cursor {
+                bytes.extend_from_slice(b"\x1bOF");
+            } else {
+                bytes.extend_from_slice(b"\x1b[F");
+            }
+        }
         "pageup" => bytes.extend_from_slice(b"\x1b[5~"),
         "pagedown" => bytes.extend_from_slice(b"\x1b[6~"),
         "delete" => bytes.extend_from_slice(b"\x1b[3~"),
@@ -1022,7 +1047,7 @@ mod tests {
             key: "enter".to_string(),
             key_char: None,
         };
-        assert_eq!(encode_keystroke(&keystroke), Some(vec![b'\r']));
+        assert_eq!(encode_keystroke(&keystroke, false), Some(vec![b'\r']));
     }
 
     #[test]
@@ -1032,7 +1057,7 @@ mod tests {
             key: "a".to_string(),
             key_char: Some("a".to_string()),
         };
-        assert_eq!(encode_keystroke(&keystroke), Some(vec![b'a']));
+        assert_eq!(encode_keystroke(&keystroke, false), Some(vec![b'a']));
     }
 
     #[test]
@@ -1045,7 +1070,7 @@ mod tests {
             key: "c".to_string(),
             key_char: Some("c".to_string()),
         };
-        assert_eq!(encode_keystroke(&keystroke), Some(vec![0x03]));
+        assert_eq!(encode_keystroke(&keystroke, false), Some(vec![0x03]));
     }
 
     #[test]
@@ -1055,7 +1080,7 @@ mod tests {
             key: "up".to_string(),
             key_char: None,
         };
-        assert_eq!(encode_keystroke(&keystroke), Some(b"\x1b[A".to_vec()));
+        assert_eq!(encode_keystroke(&keystroke, false), Some(b"\x1b[A".to_vec()));
     }
 
     #[test]
@@ -1065,7 +1090,7 @@ mod tests {
             key: "backspace".to_string(),
             key_char: None,
         };
-        assert_eq!(encode_keystroke(&keystroke), Some(vec![0x7f]));
+        assert_eq!(encode_keystroke(&keystroke, false), Some(vec![0x7f]));
     }
 
     #[test]
@@ -1075,7 +1100,7 @@ mod tests {
             key: "tab".to_string(),
             key_char: None,
         };
-        assert_eq!(encode_keystroke(&keystroke), Some(vec![b'\t']));
+        assert_eq!(encode_keystroke(&keystroke, false), Some(vec![b'\t']));
     }
 
     #[test]
@@ -1088,6 +1113,26 @@ mod tests {
             key: "tab".to_string(),
             key_char: None,
         };
-        assert_eq!(encode_keystroke(&keystroke), Some(b"\x1b[Z".to_vec()));
+        assert_eq!(encode_keystroke(&keystroke, false), Some(b"\x1b[Z".to_vec()));
+    }
+
+    #[test]
+    fn test_encode_arrow_keys_in_application_cursor_mode() {
+        let cases = [
+            ("up", b"\x1bOA".to_vec()),
+            ("down", b"\x1bOB".to_vec()),
+            ("right", b"\x1bOC".to_vec()),
+            ("left", b"\x1bOD".to_vec()),
+            ("home", b"\x1bOH".to_vec()),
+            ("end", b"\x1bOF".to_vec()),
+        ];
+        for (key, expected) in cases {
+            let keystroke = gpui_kit::Keystroke {
+                modifiers: gpui_kit::Modifiers::default(),
+                key: key.to_string(),
+                key_char: None,
+            };
+            assert_eq!(encode_keystroke(&keystroke, true), Some(expected), "{key}");
+        }
     }
 }
