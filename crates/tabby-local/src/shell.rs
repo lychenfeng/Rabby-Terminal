@@ -1,4 +1,5 @@
 use std::env;
+use std::process::Command;
 
 /// Shell information
 #[derive(Debug, Clone)]
