@@ -13,7 +13,12 @@ pub mod x11;
 
 pub use algorithms::{cipher, host_key, kex, mac, AlgorithmPrefs};
 pub use auth::{AuthMethod, PasswordAuth, PublicKeyAuth};
-pub use client::{parse_ssh_url, ExecOutput, ShellChannel, SshCredentials, SshHandler, SshSession};
+pub use client::{
+    host_key_mismatch_from_error, parse_openssh_public_key, parse_ssh_url, replace_known_host_key,
+    ExecOutput, HostKeyError,
+    HostKeyMismatch, HostKeyPolicy, ShellChannel, SshConnectError, SshCredentials, SshHandler,
+    SshPendingSession, SshSession,
+};
 pub use connection::{SshConfig, SshConnection};
 pub use forward::{parse_forward_spec, ForwardDirection, ForwardSession, PortForward};
 pub use importers::{

@@ -116,12 +116,13 @@ pub fn run_sftp_session(
         {
             Ok(session) => session,
             Err(error) => {
-                send_error(
-                    &output,
-                    t!("sftp.session.error.connect"),
-                    &format!("{error:#}"),
-                    SftpRefresh::None,
-                );
+                let message = match error {
+                    tabby_ssh::SshConnectError::Auth { .. } => {
+                        "Password authentication rejected".to_string()
+                    }
+                    other => format!("{:#}", other.into_anyhow()),
+                };
+                send_error(&output, t!("sftp.session.error.connect"), &message, SftpRefresh::None);
                 return;
             }
         };

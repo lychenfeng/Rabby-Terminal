@@ -4,14 +4,18 @@ use alacritty_terminal::term::Term;
 use alacritty_terminal::tty;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
+    alert::Alert,
     button::{Button, ButtonVariants},
+    dialog::{DialogClose, DialogFooter},
     h_flex,
+    input::{Input, InputState},
+    label::Label,
     menu::{DropdownMenu, PopupMenuItem},
     sidebar::{
         Sidebar, SidebarCollapsible, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuItem,
     },
     tab::{Tab, TabBar},
-    ActiveTheme, Selectable, Side, Sizable,
+    v_flex, ActiveTheme, Selectable, Side, Sizable, WindowExt,
 };
 use gpui_kit::{
     div, prelude::*, px, AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable,
@@ -32,7 +36,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
 use crate::home::HomeView;
-use crate::session::{self, SessionCommand, SshLaunchConfig};
+use crate::session::{self, SessionCommand, SessionOutput, SshLaunchConfig};
 use crate::settings::{SettingsEvent, SettingsView};
 use crate::sftp_session::{self, SftpCommand, SftpRefresh, SftpResponse};
 use crate::sftp_view::SftpView;
@@ -522,7 +526,7 @@ impl WorkspaceView {
 
         let tab_id = Uuid::new_v4();
         let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SessionCommand>();
-        let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let (output_tx, output_rx) = tokio::sync::mpsc::unbounded_channel::<SessionOutput>();
         let writer: Arc<Mutex<dyn InputWriter>> = Arc::new(Mutex::new(ChannelInputWriter {
             commands: command_tx.clone(),
         }));
@@ -536,16 +540,17 @@ impl WorkspaceView {
             .name("tabby-ssh".into())
             .spawn(move || session::run_ssh_session(worker_launch, command_rx, output_tx))
         {
-            let _ = worker_output.send(
+            let _ = worker_output.send(SessionOutput::Data(
                 format!(
                     "\r\n\x1b[31m{}\x1b[0m\r\n",
                     t!("workspace.error.ssh_thread_failed", error = error)
                 )
                 .into_bytes(),
-            );
+            ));
         }
 
-        let output_task = Self::spawn_output_task(&terminal, output_rx, tab_id, cx);
+        let output_task =
+            Self::spawn_ssh_output_task(&terminal, output_rx, command_tx.clone(), launch.clone(), tab_id, cx);
 
         TabEntry {
             id: tab_id,
@@ -590,7 +595,7 @@ impl WorkspaceView {
 
         let tab_id = Uuid::new_v4();
         let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SessionCommand>();
-        let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let (output_tx, output_rx) = tokio::sync::mpsc::unbounded_channel::<SessionOutput>();
         let writer: Arc<Mutex<dyn InputWriter>> = Arc::new(Mutex::new(ChannelInputWriter {
             commands: command_tx.clone(),
         }));
@@ -602,13 +607,13 @@ impl WorkspaceView {
             .name("tabby-serial".into())
             .spawn(move || session::run_serial_session(config, command_rx, output_tx))
         {
-            let _ = worker_output.send(
+            let _ = worker_output.send(SessionOutput::Data(
                 format!(
                     "\r\n\x1b[31m{}\x1b[0m\r\n",
                     t!("workspace.error.serial_thread_failed", error = error)
                 )
                 .into_bytes(),
-            );
+            ));
         }
 
         let output_task = Self::spawn_output_task(&terminal, output_rx, tab_id, cx);
@@ -656,7 +661,7 @@ impl WorkspaceView {
 
         let tab_id = Uuid::new_v4();
         let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SessionCommand>();
-        let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let (output_tx, output_rx) = tokio::sync::mpsc::unbounded_channel::<SessionOutput>();
         let writer: Arc<Mutex<dyn InputWriter>> = Arc::new(Mutex::new(ChannelInputWriter {
             commands: command_tx.clone(),
         }));
@@ -668,13 +673,13 @@ impl WorkspaceView {
             .name("tabby-telnet".into())
             .spawn(move || session::run_telnet_session(config, command_rx, output_tx))
         {
-            let _ = worker_output.send(
+            let _ = worker_output.send(SessionOutput::Data(
                 format!(
                     "\r\n\x1b[31m{}\x1b[0m\r\n",
                     t!("workspace.error.telnet_thread_failed", error = error)
                 )
                 .into_bytes(),
-            );
+            ));
         }
 
         let output_task = Self::spawn_output_task(&terminal, output_rx, tab_id, cx);
@@ -774,7 +779,7 @@ impl WorkspaceView {
     /// keep the tab title in sync with OSC title updates.
     fn spawn_output_task(
         terminal: &Entity<TerminalView>,
-        mut output_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+        mut output_rx: tokio::sync::mpsc::UnboundedReceiver<SessionOutput>,
         tab_id: Uuid,
         cx: &mut Context<Self>,
     ) -> Task<()> {
@@ -782,7 +787,14 @@ impl WorkspaceView {
         cx.spawn(async move |this, cx| {
             let mut zmodem = ZmodemMonitor::new();
             let mut zmodem_notified = false;
-            while let Some(bytes) = output_rx.recv().await {
+            while let Some(output) = output_rx.recv().await {
+                let bytes = match output {
+                    SessionOutput::Data(bytes) => bytes,
+                    // Only SSH sessions emit password/host-key requests; those
+                    // are handled by `spawn_ssh_output_task`.
+                    SessionOutput::PasswordRequest { .. }
+                    | SessionOutput::HostKeyChanged { .. } => continue,
+                };
                 if !zmodem_notified {
                     let events = zmodem.feed(&bytes);
                     let message = if events.contains(&ZmodemEvent::ReceiveDetected) {
@@ -819,6 +831,327 @@ impl WorkspaceView {
                 }
             }
         })
+    }
+
+    /// Forward SSH session output into the terminal and, when the password is
+    /// rejected, ask the user for another one (reusing the open connection).
+    fn spawn_ssh_output_task(
+        terminal: &Entity<TerminalView>,
+        mut output_rx: tokio::sync::mpsc::UnboundedReceiver<SessionOutput>,
+        commands: UnboundedSender<SessionCommand>,
+        launch: SshLaunchConfig,
+        tab_id: Uuid,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let terminal_weak = terminal.downgrade();
+        cx.spawn(async move |this, cx| {
+            let mut zmodem = ZmodemMonitor::new();
+            let mut zmodem_notified = false;
+            while let Some(output) = output_rx.recv().await {
+                let bytes = match output {
+                    SessionOutput::Data(bytes) => bytes,
+                    SessionOutput::PasswordRequest {
+                        user,
+                        host,
+                        port,
+                        tried_password,
+                    } => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.ask_ssh_password(
+                                tab_id,
+                                &commands,
+                                &launch,
+                                &user,
+                                &host,
+                                port,
+                                tried_password,
+                                cx,
+                            );
+                        });
+                        continue;
+                    }
+                    SessionOutput::HostKeyChanged {
+                        host,
+                        port,
+                        mismatch,
+                    } => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.ask_replace_host_key(&commands, &host, port, &mismatch, cx);
+                        });
+                        continue;
+                    }
+                };
+                if !zmodem_notified {
+                    let events = zmodem.feed(&bytes);
+                    let message = if events.contains(&ZmodemEvent::ReceiveDetected) {
+                        Some(t!("workspace.zmodem.receive_detected"))
+                    } else if events.contains(&ZmodemEvent::SendDetected) {
+                        Some(t!("workspace.zmodem.send_detected"))
+                    } else {
+                        None
+                    };
+                    if let Some(message) = message {
+                        zmodem_notified = true;
+                        let notice = format!("\r\n\x1b[33m{message}\x1b[0m\r\n");
+                        let _ = terminal_weak.update(cx, |view, cx| {
+                            view.feed_input(notice.as_bytes(), cx);
+                        });
+                        std::thread::spawn(move || {
+                            let _ = crate::notifications::Notifier::notify_info(
+                                t!("workspace.zmodem.title"),
+                                &message,
+                            );
+                        });
+                    }
+                }
+                let updated = terminal_weak.update(cx, |view, cx| {
+                    view.feed_input(&bytes, cx);
+                    view.core().title().map(str::to_string)
+                });
+                match updated {
+                    Ok(Some(title)) => {
+                        let _ = this.update(cx, |this, cx| this.set_tab_title(tab_id, title, cx));
+                    }
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
+            }
+        })
+    }
+
+    /// Ask whether to replace the recorded host key after the server presented
+    /// a different one (OpenSSH "REMOTE HOST IDENTIFICATION HAS CHANGED").
+    fn ask_replace_host_key(
+        &mut self,
+        commands: &UnboundedSender<SessionCommand>,
+        host: &str,
+        port: u16,
+        mismatch: &tabby_ssh::HostKeyMismatch,
+        cx: &mut Context<Self>,
+    ) {
+        let host = host.to_string();
+        let mismatch = mismatch.clone();
+        let commands_accept = commands.clone();
+        let commands_reject = commands.clone();
+        let title = t!("workspace.ssh.host_key_title").to_string();
+        let prompt = t!(
+            "workspace.ssh.host_key_prompt",
+            host = host,
+            port = port
+        )
+        .to_string();
+        let recorded_label = t!("workspace.ssh.host_key_recorded").to_string();
+        let presented_label = t!("workspace.ssh.host_key_presented").to_string();
+        let recorded = if mismatch.recorded_keys.is_empty() {
+            t!("workspace.ssh.host_key_recorded_unknown").to_string()
+        } else {
+            mismatch.recorded_keys.join("\n")
+        };
+        let presented = format!(
+            "{}\n{}",
+            mismatch.presented_fingerprint, mismatch.presented_key
+        );
+        let warning = t!("workspace.ssh.host_key_warning").to_string();
+        let accept_label = t!("workspace.ssh.host_key_replace").to_string();
+        let cancel_label = t!("home.common.cancel").to_string();
+
+        cx.with_window(cx.entity_id(), |window, cx| {
+            window.open_dialog(cx, move |dialog, _window, cx| {
+                dialog
+                    .title(title.clone())
+                    .w(px(460.0))
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(Label::new(prompt.clone()))
+                            .child(
+                                Label::new(recorded_label.clone())
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family("monospace")
+                                    .child(recorded.clone()),
+                            )
+                            .child(
+                                Label::new(presented_label.clone())
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family("monospace")
+                                    .child(presented.clone()),
+                            )
+                            .child(Alert::warning("host-key-warning", warning.clone())),
+                    )
+                    .footer(
+                        DialogFooter::new()
+                            .child(
+                                Button::new("host-key-cancel")
+                                    .label(cancel_label.clone())
+                                    .outline()
+                                    .on_click({
+                                        let commands = commands_reject.clone();
+                                        move |_, window, cx| {
+                                            let _ =
+                                                commands.send(SessionCommand::HostKeyDecision(false));
+                                            window.close_dialog(cx);
+                                        }
+                                    }),
+                            )
+                            .child(
+                                Button::new("host-key-replace")
+                                    .label(accept_label.clone())
+                                    .primary()
+                                    .on_click({
+                                        let commands = commands_accept.clone();
+                                        move |_, window, cx| {
+                                            let _ =
+                                                commands.send(SessionCommand::HostKeyDecision(true));
+                                            window.close_dialog(cx);
+                                        }
+                                    }),
+                            ),
+                    )
+                    .on_close({
+                        let commands = commands_reject.clone();
+                        move |_, _, _| {
+                            let _ = commands.send(SessionCommand::HostKeyDecision(false));
+                        }
+                    })
+            });
+        });
+    }
+
+    /// Ask for a new SSH password after the server rejected the previous one,
+    /// then continue authentication on the same transport.
+    #[allow(clippy::too_many_arguments)]
+    fn ask_ssh_password(
+        &mut self,
+        tab_id: Uuid,
+        commands: &UnboundedSender<SessionCommand>,
+        launch: &SshLaunchConfig,
+        user: &str,
+        host: &str,
+        port: u16,
+        tried_password: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = (tab_id, launch);
+        let user = user.to_string();
+        let host = host.to_string();
+        let prompt = t!(
+            "workspace.ssh.password_prompt",
+            user = user,
+            host = host,
+            port = port
+        )
+        .to_string();
+        let hint = t!("workspace.ssh.password_hint").to_string();
+        let required = t!("workspace.ssh.password_required").to_string();
+        let title = t!("workspace.ssh.password_title").to_string();
+        let placeholder = t!("workspace.ssh.password_placeholder").to_string();
+        let submit_label = t!("workspace.ssh.password_submit").to_string();
+        let commands = commands.clone();
+        let tried_password = tried_password;
+
+        cx.with_window(cx.entity_id(), |window, cx| {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder.clone())
+                    .masked(true)
+            });
+            if let Some(password) = tried_password {
+                input.update(cx, |state, cx| state.set_value(password, window, cx));
+            }
+            let initial_focus = std::cell::Cell::new(true);
+            let error: std::rc::Rc<std::cell::RefCell<Option<String>>> = Default::default();
+            let error_for_click = error.clone();
+            let error_for_ok = error.clone();
+            let input_for_click = input.clone();
+            let input_for_ok = input.clone();
+            let commands_for_click = commands.clone();
+            let commands_for_ok = commands.clone();
+            let required_for_click = required.clone();
+            let required_for_ok = required.clone();
+
+            window.open_dialog(cx, move |dialog, window, cx| {
+                if initial_focus.replace(false) {
+                    let handle = input.focus_handle(cx);
+                    handle.focus(window, cx);
+                }
+                let message = error.borrow().clone();
+                dialog
+                    .title(title.clone())
+                    .w(px(360.0))
+                    .child(
+                        v_flex()
+                            .gap_3()
+                            .child(Label::new(prompt.clone()))
+                            .child(Input::new(&input))
+                            .child(
+                                Label::new(hint.clone())
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .when_some(message, |el, error| {
+                                el.child(Alert::error("ssh-password-error", error))
+                            }),
+                    )
+                    .footer(
+                        DialogFooter::new()
+                            .child(
+                                DialogClose::new().trigger(|button| {
+                                    button
+                                        .label(t!("home.common.cancel"))
+                                        .outline()
+                                }),
+                            )
+                            .child(
+                                Button::new("ssh-password-submit")
+                                    .label(submit_label.clone())
+                                    .primary()
+                                    .on_click({
+                                        let input = input_for_click.clone();
+                                        let commands = commands_for_click.clone();
+                                        let error = error_for_click.clone();
+                                        let required = required_for_click.clone();
+                                        move |_, window, cx| {
+                                            let password = input.read(cx).value().to_string();
+                                            if password.is_empty() {
+                                                *error.borrow_mut() = Some(required.clone());
+                                                window.refresh();
+                                                return;
+                                            }
+                                            let _ = commands.send(SessionCommand::Password(password));
+                                            window.close_dialog(cx);
+                                        }
+                                    }),
+                            ),
+                    )
+                    .on_ok({
+                        let input = input_for_ok.clone();
+                        let commands = commands_for_ok.clone();
+                        let error = error_for_ok.clone();
+                        let required = required_for_ok.clone();
+                        move |_, window, cx| {
+                            let password = input.read(cx).value().to_string();
+                            if password.is_empty() {
+                                *error.borrow_mut() = Some(required.clone());
+                                window.refresh();
+                                return false;
+                            }
+                            let _ = commands.send(SessionCommand::Password(password));
+                            window.close_dialog(cx);
+                            true
+                        }
+                    })
+            });
+        });
     }
 
     fn set_tab_title(&mut self, tab_id: Uuid, title: String, cx: &mut Context<Self>) {

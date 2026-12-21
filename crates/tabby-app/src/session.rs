@@ -9,7 +9,7 @@ use tabby_serial::{
     DataBitsConfig, FlowControlConfig, ParityConfig, SerialConfig, SerialSession, StopBitsConfig,
 };
 use tabby_ssh::sudo_password::{clear_paste_hint, paste_hint, SudoPasswordMiddleware};
-use tabby_ssh::{KnownHosts, SshCredentials, SshSession};
+use tabby_ssh::{KnownHosts, SshConnectError, SshCredentials, SshSession};
 use tabby_telnet::{TelnetConfig, TelnetSession};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -17,6 +17,11 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 pub enum SessionCommand {
     Input(Vec<u8>),
     Resize { cols: u16, rows: u16 },
+    /// A password typed into the retry prompt after the server rejected the
+    /// initial one.
+    Password(String),
+    /// The user answered the "host key changed" prompt.
+    HostKeyDecision(bool),
     Shutdown,
 }
 
@@ -64,7 +69,39 @@ impl SshLaunchConfig {
 /// Why establishing an SSH session failed.
 pub(crate) enum SshConnectFailure {
     InvalidJumpHost(String),
+    /// The transport is up but the password was rejected. The open connection
+    /// is kept so the user can retry on the same transport.
+    PasswordRequired {
+        error: SshConnectError,
+        /// Password that was just tried (shown masked in the prompt).
+        tried_password: Option<String>,
+    },
+    /// The server presented a host key that differs from known_hosts. The UI
+    /// must ask before replacing the recorded key.
+    HostKeyChanged {
+        host: String,
+        port: u16,
+        mismatch: tabby_ssh::HostKeyMismatch,
+    },
     Other(String),
+}
+
+/// Build the failure for a connect error, separating host key mismatches.
+fn map_connect_error(host: &str, port: u16, error: SshConnectError) -> SshConnectFailure {
+    let error = match error {
+        SshConnectError::Other(error) => error,
+        auth @ SshConnectError::Auth { .. } => {
+            return SshConnectFailure::Other(format!("{:#}", auth.into_anyhow()));
+        }
+    };
+    if let Some(mismatch) = tabby_ssh::host_key_mismatch_from_error(&error) {
+        return SshConnectFailure::HostKeyChanged {
+            host: host.to_string(),
+            port,
+            mismatch,
+        };
+    }
+    SshConnectFailure::Other(format!("{error:#}"))
 }
 
 /// Establish an authenticated SSH session (optionally through a jump host),
@@ -101,7 +138,7 @@ pub(crate) async fn connect_ssh_session(
             }
             None => Err(SshConnectFailure::InvalidJumpHost(spec.to_string())),
         },
-        None => SshSession::connect_accepting_new_hosts(
+        None => match SshSession::connect_accepting_new_hosts(
             &config.host,
             config.port,
             &config.user,
@@ -109,8 +146,93 @@ pub(crate) async fn connect_ssh_session(
             known_hosts,
         )
         .await
-        .map_err(|error| SshConnectFailure::Other(format!("{error:#}"))),
+        {
+            Ok(session) => Ok(session),
+            Err(error @ SshConnectError::Auth { .. }) => {
+                let tried_password = match &error {
+                    SshConnectError::Auth { password, .. } => Some(password.clone()),
+                    SshConnectError::Other(_) => None,
+                };
+                Err(SshConnectFailure::PasswordRequired {
+                    error,
+                    tried_password,
+                })
+            }
+            Err(error) => Err(map_connect_error(&config.host, config.port, error)),
+        },
     }
+}
+
+impl SshConnectFailure {
+    /// Human readable error text; used by non-interactive callers such as MCP.
+    pub(crate) fn message(self) -> String {
+        match self {
+            SshConnectFailure::InvalidJumpHost(spec) => format!("invalid jump host `{spec}`"),
+            SshConnectFailure::PasswordRequired { error, .. } => {
+                format!("SSH connect failed: {:#}", error.into_anyhow())
+            }
+            SshConnectFailure::HostKeyChanged {
+                host,
+                port,
+                mismatch,
+            } => format!(
+                "SSH connect failed: host key for {host}:{port} changed (presented {})",
+                mismatch.presented_fingerprint
+            ),
+            SshConnectFailure::Other(error) => format!("SSH connect failed: {error}"),
+        }
+    }
+}
+
+/// Retry authentication on a connection whose password was rejected.
+pub(crate) async fn retry_ssh_password(
+    error: SshConnectError,
+    password: &str,
+) -> Result<SshSession, SshConnectFailure> {
+    match SshSession::retry_password(error, password).await {
+        Ok(session) => Ok(session),
+        Err(error @ SshConnectError::Auth { .. }) => {
+            let tried_password = match &error {
+                SshConnectError::Auth { password, .. } => Some(password.clone()),
+                SshConnectError::Other(_) => None,
+            };
+            Err(SshConnectFailure::PasswordRequired {
+                error,
+                tried_password,
+            })
+        }
+        Err(error) => Err(SshConnectFailure::Other(format!(
+            "{:#}",
+            error.into_anyhow()
+        ))),
+    }
+}
+
+/// Messages emitted by an SSH session worker to the UI.
+pub enum SessionOutput {
+    /// Terminal bytes to display.
+    Data(Vec<u8>),
+    /// The server rejected the password; the UI should ask for a new one.
+    PasswordRequest {
+        user: String,
+        host: String,
+        port: u16,
+        /// Password that was just tried, or `None` if not known.
+        tried_password: Option<String>,
+    },
+    /// The server's host key differs from known_hosts; the UI must ask the
+    /// user whether to replace the recorded key.
+    HostKeyChanged {
+        host: String,
+        port: u16,
+        mismatch: tabby_ssh::HostKeyMismatch,
+    },
+}
+
+/// Parse an OpenSSH public key line back into a `PublicKey` (used to record
+/// the key the user explicitly accepted).
+fn parse_host_key(openssh: &str) -> Result<russh::keys::PublicKey> {
+    tabby_ssh::parse_openssh_public_key(openssh)
 }
 
 /// Run an interactive SSH session on a dedicated thread with its own tokio
@@ -119,7 +241,7 @@ pub(crate) async fn connect_ssh_session(
 pub fn run_ssh_session(
     config: SshLaunchConfig,
     mut commands: UnboundedReceiver<SessionCommand>,
-    output: UnboundedSender<Vec<u8>>,
+    output: UnboundedSender<SessionOutput>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -133,19 +255,21 @@ pub fn run_ssh_session(
     };
 
     runtime.block_on(async move {
+        let mut password = config.password.clone();
         let mut session = match connect_ssh_session(&config).await {
             Ok(session) => session,
-            Err(error) => {
-                match error {
-                    SshConnectFailure::InvalidJumpHost(spec) => {
-                        send_error(&output, &t!("session.error.invalid_jump_host", spec = spec))
-                    }
-                    SshConnectFailure::Other(error) => {
-                        send_error(&output, &t!("session.error.connect", error = error))
-                    }
-                }
-                return;
-            }
+            Err(failure) => match handle_auth_failure(
+                failure,
+                &config,
+                &mut password,
+                &mut commands,
+                &output,
+            )
+            .await
+            {
+                Some(session) => session,
+                None => return,
+            },
         };
 
         let mut shell = match session.open_shell(80, 24).await {
@@ -161,10 +285,10 @@ pub fn run_ssh_session(
         };
 
         // Remove the "connecting" status line printed before the handshake.
-        let _ = output.send(b"\x1b[1A\r\x1b[2K".to_vec());
+        let _ = output.send(SessionOutput::Data(b"\x1b[1A\r\x1b[2K".to_vec()));
 
         let mut sudo_password =
-            SudoPasswordMiddleware::new(config.user.clone(), config.password.clone());
+            SudoPasswordMiddleware::new(config.user.clone(), password.clone());
 
         enum Event {
             Remote(Option<ChannelMsg>),
@@ -193,17 +317,17 @@ pub fn run_ssh_session(
                 Event::Remote(Some(ChannelMsg::Eof))
                 | Event::Remote(Some(ChannelMsg::Close))
                 | Event::Remote(None) => {
-                    let _ = output.send(
+                    let _ = output.send(SessionOutput::Data(
                         format!("\r\n\x1b[33m{}\x1b[0m\r\n", t!("session.status.ended"))
                             .into_bytes(),
-                    );
+                    ));
                     break;
                 }
                 Event::Remote(_) => {}
                 Event::Command(Some(SessionCommand::Input(bytes))) => {
                     let (to_terminal, to_session) = sudo_password.feed_from_terminal(&bytes);
                     if let Some(bytes) = to_terminal {
-                        let _ = output.send(bytes);
+                        let _ = output.send(SessionOutput::Data(bytes));
                     }
                     let _ = shell.send_input(to_session).await;
                 }
@@ -216,9 +340,120 @@ pub fn run_ssh_session(
                     let _ = session.disconnect().await;
                     break;
                 }
+                Event::Command(Some(_)) => {}
             }
         }
     });
+}
+
+/// Handle a failed connect attempt. Password rejections put the session
+/// worker into an interactive prompt loop driven by `SessionCommand::Password`.
+async fn handle_auth_failure(
+    failure: SshConnectFailure,
+    config: &SshLaunchConfig,
+    password: &mut Option<String>,
+    commands: &mut UnboundedReceiver<SessionCommand>,
+    output: &UnboundedSender<SessionOutput>,
+) -> Option<SshSession> {
+    let user = config.user.as_str();
+    let host = config.host.as_str();
+    let port = config.port;
+    let mut current = failure;
+    loop {
+        match current {
+            SshConnectFailure::PasswordRequired {
+                error,
+                tried_password,
+            } => {
+                let _ = output.send(SessionOutput::PasswordRequest {
+                    user: user.to_string(),
+                    host: host.to_string(),
+                    port,
+                    tried_password,
+                });
+                loop {
+                    match commands.recv().await {
+                        Some(SessionCommand::Password(next)) => {
+                            *password = Some(next.clone());
+                            match retry_ssh_password(error, &next).await {
+                                Ok(session) => return Some(session),
+                                Err(next_failure) => {
+                                    current = next_failure;
+                                    break;
+                                }
+                            }
+                        }
+                        Some(SessionCommand::Shutdown) | None => return None,
+                        Some(_) => {}
+                    }
+                }
+            }
+            SshConnectFailure::HostKeyChanged {
+                host: hk_host,
+                port: hk_port,
+                mismatch,
+            } => {
+                let _ = output.send(SessionOutput::HostKeyChanged {
+                    host: hk_host.clone(),
+                    port: hk_port,
+                    mismatch: mismatch.clone(),
+                });
+                loop {
+                    match commands.recv().await {
+                        Some(SessionCommand::HostKeyDecision(accept)) => {
+                            if accept {
+                                match parse_host_key(&mismatch.presented_key).and_then(|key| {
+                                    tabby_ssh::replace_known_host_key(&hk_host, hk_port, &key)
+                                        .map_err(anyhow::Error::from)
+                                }) {
+                                    Ok(_) => match connect_ssh_session(config).await {
+                                        Ok(session) => return Some(session),
+                                        Err(next_failure) => {
+                                            current = next_failure;
+                                            break;
+                                        }
+                                    },
+                                    Err(error) => {
+                                        send_error(
+                                            output,
+                                            &t!(
+                                                "session.error.connect",
+                                                error = format!("{error:#}")
+                                            ),
+                                        );
+                                        return None;
+                                    }
+                                }
+                            } else {
+                                send_error(
+                                    output,
+                                    &t!(
+                                        "session.error.host_key_rejected",
+                                        host = hk_host,
+                                        port = hk_port
+                                    ),
+                                );
+                                return None;
+                            }
+                        }
+                        Some(SessionCommand::Shutdown) | None => return None,
+                        Some(_) => {}
+                    }
+                }
+            }
+            SshConnectFailure::InvalidJumpHost(spec) => {
+                send_error(
+                    output,
+                    &t!("session.error.invalid_jump_host", spec = spec),
+                );
+                return None;
+            }
+            SshConnectFailure::Other(error) => {
+                send_error(output, &t!("session.error.connect", error = error));
+                return None;
+            }
+        }
+    }
 }
 
 /// Build a serial session config from a profile's serial options.
@@ -281,7 +516,7 @@ pub fn telnet_config_from_profile(profile: &Profile) -> Option<TelnetConfig> {
 pub fn run_serial_session(
     config: SerialConfig,
     mut commands: UnboundedReceiver<SessionCommand>,
-    output: UnboundedSender<Vec<u8>>,
+    output: UnboundedSender<SessionOutput>,
 ) {
     let mut session = match SerialSession::open(config.clone()) {
         Ok(session) => session,
@@ -295,7 +530,7 @@ pub fn run_serial_session(
     };
     let reader_output = output.clone();
     if let Err(error) = session.start_reader(move |bytes| {
-        let _ = reader_output.send(bytes);
+        let _ = reader_output.send(SessionOutput::Data(bytes));
     }) {
         send_error(&output, &format!("{error:#}"));
         return;
@@ -311,7 +546,9 @@ pub fn run_serial_session(
                     );
                 }
             }
-            SessionCommand::Resize { .. } => {}
+            SessionCommand::Resize { .. }
+            | SessionCommand::Password(_)
+            | SessionCommand::HostKeyDecision(_) => {}
             SessionCommand::Shutdown => break,
         }
     }
@@ -322,7 +559,7 @@ pub fn run_serial_session(
 pub fn run_telnet_session(
     config: TelnetConfig,
     mut commands: UnboundedReceiver<SessionCommand>,
-    output: UnboundedSender<Vec<u8>>,
+    output: UnboundedSender<SessionOutput>,
 ) {
     let mut session = match TelnetSession::connect(config) {
         Ok(session) => session,
@@ -336,7 +573,7 @@ pub fn run_telnet_session(
     };
     let reader_output = output.clone();
     if let Err(error) = session.start_reader(move |bytes| {
-        let _ = reader_output.send(bytes);
+        let _ = reader_output.send(SessionOutput::Data(bytes));
     }) {
         send_error(&output, &format!("{error:#}"));
         return;
@@ -356,6 +593,7 @@ pub fn run_telnet_session(
                 // Telnet NAWS negotiation is not implemented; resize is a no-op.
                 let _ = (cols, rows);
             }
+            SessionCommand::Password(_) | SessionCommand::HostKeyDecision(_) => {}
             SessionCommand::Shutdown => break,
         }
     }
@@ -365,24 +603,24 @@ pub fn run_telnet_session(
 fn forward_remote_output(
     data: &[u8],
     sudo_password: &mut SudoPasswordMiddleware,
-    output: &UnboundedSender<Vec<u8>>,
+    output: &UnboundedSender<SessionOutput>,
 ) -> bool {
     let action = sudo_password.feed_from_session(data);
-    if action.clear_hint && output.send(clear_paste_hint()).is_err() {
+    if action.clear_hint && output.send(SessionOutput::Data(clear_paste_hint())).is_err() {
         return false;
     }
-    if output.send(data.to_vec()).is_err() {
+    if output.send(SessionOutput::Data(data.to_vec())).is_err() {
         return false;
     }
-    if action.show_hint && output.send(paste_hint()).is_err() {
+    if action.show_hint && output.send(SessionOutput::Data(paste_hint())).is_err() {
         return false;
     }
     true
 }
 
-fn send_error(output: &UnboundedSender<Vec<u8>>, message: &str) {
+fn send_error(output: &UnboundedSender<SessionOutput>, message: &str) {
     let text = format!("\r\n\x1b[31m[SSH] {message}\x1b[0m\r\n");
-    let _ = output.send(text.into_bytes());
+    let _ = output.send(SessionOutput::Data(text.into_bytes()));
 }
 
 pub(crate) fn resolve_credentials(config: &SshLaunchConfig) -> Result<SshCredentials> {
@@ -480,5 +718,47 @@ mod tests {
         let config = SshLaunchConfig::from_profile(&profile).unwrap();
         assert_eq!(config.port, 22);
         assert!(!config.user.is_empty());
+    }
+
+    #[tokio::test]
+    async fn host_key_mismatch_becomes_host_key_changed_failure() {
+        // A host key mismatch tucked inside the transport error must surface
+        // as `HostKeyChanged` with both keys, not a generic connect error.
+        let mismatch = tabby_ssh::HostKeyMismatch {
+            presented_key: "ssh-ed25519 AAAAnew".to_string(),
+            presented_fingerprint: "SHA256:new".to_string(),
+            recorded_keys: vec!["ssh-ed25519 AAAAold".to_string()],
+            recorded_line: Some(3),
+        };
+        let error = tabby_ssh::HostKeyError {
+            mismatch: Some(mismatch.clone()),
+            source: anyhow::anyhow!("transport error"),
+        };
+        let failure = map_connect_error(
+            "10.0.0.5",
+            2233,
+            SshConnectError::Other(anyhow::Error::new(error)),
+        );
+        match failure {
+            SshConnectFailure::HostKeyChanged { host, port, mismatch: got } => {
+                assert_eq!(host, "10.0.0.5");
+                assert_eq!(port, 2233);
+                assert_eq!(got, mismatch);
+            }
+            other => panic!("expected HostKeyChanged, got success={}", other.message()),
+        }
+    }
+
+    #[test]
+    fn other_connect_errors_stay_generic() {
+        let failure = map_connect_error(
+            "10.0.0.6",
+            22,
+            SshConnectError::Other(anyhow::anyhow!("connection refused")),
+        );
+        match failure {
+            SshConnectFailure::Other(message) => assert!(message.contains("connection refused")),
+            _ => panic!("expected generic failure"),
+        }
     }
 }

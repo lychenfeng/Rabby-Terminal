@@ -189,14 +189,7 @@ async fn run_ssh_command(
                 let mut session =
                     crate::session::connect_ssh_session(&launch)
                         .await
-                        .map_err(|failure| match failure {
-                            crate::session::SshConnectFailure::InvalidJumpHost(spec) => {
-                                format!("invalid jump host `{spec}`")
-                            }
-                            crate::session::SshConnectFailure::Other(error) => {
-                                format!("SSH connect failed: {error}")
-                            }
-                        })?;
+                        .map_err(|failure| failure.message())?;
                 let output = session.exec_capture(&command, Some(timeout)).await;
                 let _ = session.disconnect().await;
                 let output = output.map_err(|error| format!("SSH exec failed: {error:#}"))?;

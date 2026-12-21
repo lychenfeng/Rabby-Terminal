@@ -476,7 +476,20 @@
       "telnet_thread_failed": "Failed to start Telnet session thread: {error}"
     },
     "ssh": {
-      "connecting": "Connecting to {user}@{host}:{port} ..."
+      "connecting": "Connecting to {user}@{host}:{port} ...",
+      "password_title": "SSH password rejected",
+      "password_prompt": "The server rejected the password for {user}@{host}:{port}. Enter the password again:",
+      "password_placeholder": "SSH password",
+      "password_hint": "The connection is kept open; the password is only used for this attempt.",
+      "password_submit": "Connect",
+      "password_required": "Please enter the password",
+      "host_key_title": "Host key changed",
+      "host_key_prompt": "The host key for {host}:{port} does not match the one recorded in known_hosts. This may mean the server was reinstalled, or that the connection is being intercepted.",
+      "host_key_recorded": "Recorded key (known_hosts):",
+      "host_key_presented": "Key presented by the server:",
+      "host_key_recorded_unknown": "(could not read the recorded key)",
+      "host_key_warning": "Only replace the key if you know the server's host key changed. Replacing it trusts the new server identity.",
+      "host_key_replace": "Replace and connect"
     },
     "serial": {
       "connecting": "Connecting to serial port {port} ({baud} baud)…"
@@ -500,7 +513,8 @@
       "serial_write": "Failed to write to serial port: {error}",
       "telnet_connect": "Failed to connect to Telnet server: {error}",
       "telnet_write": "Failed to write to Telnet server: {error}",
-      "invalid_jump_host": "Invalid jump host: {spec}"
+      "invalid_jump_host": "Invalid jump host: {spec}",
+      "host_key_rejected": "Connection refused: host key for {host}:{port} was not replaced"
     },
     "status": {
       "ended": "[SSH session ended]"

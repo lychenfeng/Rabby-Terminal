@@ -11,36 +11,94 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::known_hosts::KnownHosts;
 use crate::sftp::SftpClient;
 
+/// How a host's public key is checked against `known_hosts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostKeyPolicy {
+    /// `known_hosts` is skipped entirely (`accept_keys`).
+    AcceptAny,
+    /// Reject unknown hosts and hosts whose recorded key changed.
+    Strict,
+    /// Record unknown hosts like OpenSSH `accept-new`, but reject a recorded
+    /// key that changed.
+    AcceptNew,
+}
+
+/// Information about a host key that differed from the recorded one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostKeyMismatch {
+    /// The key presented by the server during the handshake.
+    pub presented_key: String,
+    /// Fingerprint of the presented key, e.g. `SHA256:...`.
+    pub presented_fingerprint: String,
+    /// The keys currently recorded for this host in `known_hosts`.
+    pub recorded_keys: Vec<String>,
+    /// 1-based line of the first conflicting entry, if known.
+    pub recorded_line: Option<usize>,
+}
+
 /// SSH connection handler implementing russh's client::Handler.
 pub struct SshHandler {
     known_hosts: Arc<Mutex<KnownHosts>>,
     host: String,
     port: u16,
-    accept_keys: bool,
-    accept_new_hosts: bool,
+    policy: HostKeyPolicy,
+    /// Set when `check_server_key` rejected a key whose recorded entry differs.
+    host_key_error: Arc<Mutex<Option<HostKeyMismatch>>>,
+    /// known_hosts file consulted for this connection.
+    known_hosts_path: std::path::PathBuf,
+}
+
+/// The user's known_hosts file (`~/.ssh/known_hosts`, falling back to
+/// `.ssh/known_hosts` when HOME is not set).
+fn known_hosts_file_for(_host: &str) -> std::path::PathBuf {
+    std::env::var("HOME")
+        .map(|h| std::path::PathBuf::from(h).join(".ssh").join("known_hosts"))
+        .unwrap_or_else(|_| std::path::PathBuf::from(".ssh/known_hosts"))
 }
 
 impl SshHandler {
     pub fn new(known_hosts: Arc<Mutex<KnownHosts>>, host: String, port: u16) -> Self {
         Self {
             known_hosts,
-            host,
+            host: host.clone(),
             port,
-            accept_keys: false,
-            accept_new_hosts: false,
+            policy: HostKeyPolicy::Strict,
+            host_key_error: Arc::new(Mutex::new(None)),
+            known_hosts_path: known_hosts_file_for(&host),
         }
     }
 
+    /// Use an explicit known_hosts file instead of `~/.ssh/known_hosts`.
+    pub fn with_known_hosts_path(mut self, path: std::path::PathBuf) -> Self {
+        self.known_hosts_path = path;
+        self
+    }
+
     pub fn with_accept_keys(mut self, accept: bool) -> Self {
-        self.accept_keys = accept;
+        if accept {
+            self.policy = HostKeyPolicy::AcceptAny;
+        }
         self
     }
 
     /// Trust a host whose key is not yet recorded in known_hosts and remember
     /// its key in the known_hosts file (like OpenSSH `StrictHostKeyChecking=accept-new`).
     pub fn with_accept_new_hosts(mut self, accept: bool) -> Self {
-        self.accept_new_hosts = accept;
+        if accept {
+            self.policy = HostKeyPolicy::AcceptNew;
+        }
         self
+    }
+
+    /// Details of the host key mismatch recorded by the last failed check.
+    pub fn host_key_mismatch(&self) -> Option<HostKeyMismatch> {
+        self.host_key_error.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// Shared slot that receives the mismatch even if this handler is dropped
+    /// when the handshake fails.
+    pub fn host_key_error_handle(&self) -> Arc<Mutex<Option<HostKeyMismatch>>> {
+        self.host_key_error.clone()
     }
 }
 
@@ -52,20 +110,18 @@ impl Handler for SshHandler {
         &mut self,
         server_public_key: &PublicKey,
     ) -> Result<bool, Self::Error> {
-        if self.accept_keys {
+        if self.policy == HostKeyPolicy::AcceptAny {
             return Ok(true);
         }
 
         // Check against known_hosts file.
-        let known_hosts_path = std::env::var("HOME")
-            .map(|h| std::path::PathBuf::from(h).join(".ssh").join("known_hosts"))
-            .unwrap_or_else(|_| std::path::PathBuf::from(".ssh/known_hosts"));
+        let known_hosts_path = self.known_hosts_path.clone();
 
         match check_known_hosts_path(&self.host, self.port, server_public_key, &known_hosts_path) {
             Ok(true) => Ok(true),
             Ok(false) => {
                 // No matching entry for this host (unknown host).
-                if self.accept_new_hosts {
+                if self.policy == HostKeyPolicy::AcceptNew {
                     match learn_known_hosts_path(
                         &self.host,
                         self.port,
@@ -95,9 +151,38 @@ impl Handler for SshHandler {
                     Ok(false)
                 }
             }
+            Err(russh::keys::Error::KeyChanged { line }) => {
+                // A matching host entry exists but the key differs: the server
+                // was replaced or the connection is being intercepted. Reject
+                // and remember both keys so the UI can show a replacement
+                // prompt (OpenSSH "REMOTE HOST IDENTIFICATION HAS CHANGED").
+                let mismatch = HostKeyMismatch {
+                    presented_key: server_public_key
+                        .to_openssh()
+                        .unwrap_or_default()
+                        .trim_end()
+                        .to_string(),
+                    presented_fingerprint: server_public_key
+                        .fingerprint(russh::keys::ssh_key::HashAlg::Sha256)
+                        .to_string(),
+                    recorded_keys: recorded_host_keys(&known_hosts_path, &self.host, self.port),
+                    recorded_line: Some(line),
+                };
+                tracing::warn!(
+                    "Host key verification failed for {}:{}: key changed at known_hosts line {} (presented {})",
+                    self.host,
+                    self.port,
+                    line,
+                    mismatch.presented_fingerprint
+                );
+                if let Ok(mut slot) = self.host_key_error.lock() {
+                    *slot = Some(mismatch);
+                }
+                Ok(false)
+            }
             Err(error) => {
-                // A matching host entry exists but the key differs (or the
-                // file could not be parsed). Never trust a changed key.
+                // The file could not be parsed or read. Never trust a key we
+                // could not verify.
                 tracing::warn!(
                     "Host key verification failed for {}:{}: {}",
                     self.host,
@@ -110,6 +195,146 @@ impl Handler for SshHandler {
     }
 }
 
+/// Collect the `known_hosts` lines recorded for `host:port`, formatted as
+/// `<key_type> <base64>` for display in the replacement prompt.
+fn recorded_host_keys(path: &std::path::Path, host: &str, port: u16) -> Vec<String> {
+    let host_port = if port == 22 {
+        host.to_string()
+    } else {
+        format!("[{host}]:{port}")
+    };
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    content
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                return None;
+            }
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            if parts.len() < 3 {
+                return None;
+            }
+            let matches_host = parts[0]
+                .split(',')
+                .any(|pattern| !pattern.starts_with("|1|") && pattern == host_port);
+            matches_host.then(|| format!("{} {}", parts[1], parts[2]))
+        })
+        .collect()
+}
+
+/// Handshake failure caused by a host key that differs from `known_hosts`.
+///
+/// Wrapped in `anyhow::Error` so existing callers keep working; use
+/// [`host_key_mismatch_from_error`] to extract the details.
+#[derive(Debug)]
+pub struct HostKeyError {
+    pub mismatch: Option<HostKeyMismatch>,
+    pub source: anyhow::Error,
+}
+
+impl std::fmt::Display for HostKeyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.mismatch {
+            Some(mismatch) => write!(
+                f,
+                "Host key verification failed: the server's key for this host changed (presented {})",
+                mismatch.presented_fingerprint
+            ),
+            None => write!(f, "Host key verification failed"),
+        }
+    }
+}
+
+impl std::error::Error for HostKeyError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+/// Parse an OpenSSH public key line (e.g. `ssh-ed25519 AAAA... comment`) back
+/// into a key usable with [`replace_known_host_key`].
+pub fn parse_openssh_public_key(line: &str) -> Result<PublicKey> {
+    PublicKey::from_openssh(line.trim()).context("Invalid OpenSSH public key")
+}
+
+/// Replace the recorded key(s) for `host:port` in the user's `known_hosts`
+/// with `new_key` (OpenSSH `ssh-keygen -R <host>` behaviour followed by
+/// recording the new key). Used after the user confirms that a server's host
+/// key legitimately changed.
+///
+/// Returns the number of removed entries.
+pub fn replace_known_host_key(host: &str, port: u16, new_key: &PublicKey) -> Result<usize> {
+    let known_hosts_path = known_hosts_file_for(host);
+    replace_known_host_key_in(&known_hosts_path, host, port, new_key)
+}
+
+/// [`replace_known_host_key`] against an explicit known_hosts path (testable).
+pub(crate) fn replace_known_host_key_in(
+    known_hosts_path: &std::path::Path,
+    host: &str,
+    port: u16,
+    new_key: &PublicKey,
+) -> Result<usize> {
+
+    let host_port = if port == 22 {
+        host.to_string()
+    } else {
+        format!("[{host}]:{port}")
+    };
+
+    let removed = if known_hosts_path.exists() {
+        let content = std::fs::read_to_string(known_hosts_path)
+            .context("Failed to read known_hosts")?;
+        let mut kept = String::with_capacity(content.len());
+        let mut removed = 0usize;
+        for line in content.lines() {
+            let trimmed = line.trim();
+            let matches_host = !trimmed.is_empty()
+                && !trimmed.starts_with('#')
+                && trimmed
+                    .split_whitespace()
+                    .next()
+                    .map(|pattern| {
+                        pattern
+                            .split(',')
+                            .any(|entry| !entry.starts_with("|1|") && entry == host_port)
+                    })
+                    .unwrap_or(false);
+            if matches_host {
+                removed += 1;
+            } else {
+                kept.push_str(line);
+                kept.push('\n');
+            }
+        }
+        if removed > 0 {
+            std::fs::write(known_hosts_path, kept)
+                .context("Failed to rewrite known_hosts")?;
+        }
+        removed
+    } else {
+        0
+    };
+
+    learn_known_hosts_path(host, port, new_key, known_hosts_path)
+        .context("Failed to record the new host key")?;
+    Ok(removed)
+}
+
+/// Extract a host key mismatch from an error returned by connect, if present.
+pub fn host_key_mismatch_from_error(error: &anyhow::Error) -> Option<HostKeyMismatch> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<HostKeyError>())
+        .and_then(|error| error.mismatch.clone())
+}
+
+/// Upper bound for a single keyboard-interactive prompt round.
+const KEYBOARD_INTERACTIVE_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// SSH connection credentials.
 #[derive(Debug, Clone)]
 pub enum SshCredentials {
@@ -119,6 +344,185 @@ pub enum SshCredentials {
         passphrase: Option<String>,
     },
     KeyboardInteractive,
+}
+
+/// The outcome of an auth failure that happens after the transport is up.
+pub(crate) enum AuthFailure {
+    /// Username/password was rejected. The connection is still open so the
+    /// caller can let the user retry with another password.
+    Rejected {
+        pending: SshPendingSession,
+        password: String,
+    },
+    Other(anyhow::Error),
+}
+
+impl AuthFailure {
+    pub(crate) fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            AuthFailure::Rejected { password, .. } => {
+                let _ = password;
+                anyhow::anyhow!("Password authentication rejected")
+            }
+            AuthFailure::Other(error) => error,
+        }
+    }
+}
+
+/// Why establishing an SSH connection failed.
+pub enum SshConnectError {
+    /// The transport was established but the password was rejected; the
+    /// open connection is handed back so the caller can prompt for a retry.
+    Auth {
+        pending: Box<SshPendingSession>,
+        /// Password that was rejected (kept so the prompt can prefill it;
+        /// never logged).
+        password: String,
+    },
+    Other(anyhow::Error),
+}
+
+impl std::fmt::Debug for SshConnectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SshConnectError::Auth { pending, .. } => write!(
+                f,
+                "Auth rejected for {}@{}:{}",
+                pending.user, pending.host, pending.port
+            ),
+            SshConnectError::Other(error) => write!(f, "{error:#}"),
+        }
+    }
+}
+
+impl SshConnectError {
+    /// Server address details for a rejected password attempt.
+    pub fn auth_target(&self) -> Option<(&str, &str, u16)> {
+        match self {
+            SshConnectError::Auth { pending, .. } => {
+                Some((&pending.user, &pending.host, pending.port))
+            }
+            SshConnectError::Other(_) => None,
+        }
+    }
+
+    /// Convert into a plain error, dropping the retained connection. Used by
+    /// callers that do not need interactive retry.
+    pub fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            SshConnectError::Auth { .. } => {
+                tracing::warn!("Password authentication rejected");
+                anyhow::anyhow!("Password authentication rejected")
+            }
+            SshConnectError::Other(error) => error,
+        }
+    }
+}
+
+/// A connected but not yet authenticated SSH session.
+///
+/// Keeps the transport open across failed password attempts so the user can
+/// retry without a full TCP + key-exchange round trip.
+pub struct SshPendingSession {
+    handle: Handle<SshHandler>,
+    host: String,
+    port: u16,
+    user: String,
+}
+
+impl SshPendingSession {
+    /// Try password auth, falling back to keyboard-interactive (many servers,
+    /// e.g. Debian/Ubuntu OpenSSH with PAM, implement password login there).
+    pub async fn try_password(&mut self, password: &str) -> Result<bool> {
+        if self.handle.authenticate_password(&self.user, password).await? {
+            return Ok(true);
+        }
+        self.try_keyboard_interactive(&|prompts| {
+            vec![password.to_string(); prompts.len()]
+        })
+        .await
+    }
+
+    /// Try public key auth.
+    pub async fn try_public_key(&mut self, key: Arc<PrivateKey>) -> Result<bool> {
+        Ok(self.handle.authenticate_publickey(&self.user, key).await?)
+    }
+
+    /// Run keyboard-interactive auth, answering each prompt with `respond`.
+    pub async fn try_keyboard_interactive(
+        &mut self,
+        respond: &dyn Fn(&[client::Prompt]) -> Vec<String>,
+    ) -> Result<bool> {
+        let mut response = match self
+            .handle
+            .authenticate_keyboard_interactive_start(&self.user, None::<String>)
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                tracing::debug!(
+                    "keyboard-interactive not offered for {}@{}:{}: {error}",
+                    self.user,
+                    self.host,
+                    self.port
+                );
+                return Ok(false);
+            }
+        };
+        // Bound the prompt/response rounds so a misbehaving server cannot keep
+        // the connection stuck in authentication. Each wait is also bounded so
+        // a server that never answers cannot hang the connect/prompt flow.
+        for _ in 0..8 {
+            match response {
+                client::KeyboardInteractiveAuthResponse::Success => return Ok(true),
+                client::KeyboardInteractiveAuthResponse::Failure => return Ok(false),
+                client::KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                    let responses = respond(&prompts);
+                    match tokio::time::timeout(
+                        KEYBOARD_INTERACTIVE_TIMEOUT,
+                        self.handle
+                            .authenticate_keyboard_interactive_respond(responses),
+                    )
+                    .await
+                    {
+                        Ok(Ok(next)) => response = next,
+                        Ok(Err(error)) => {
+                            tracing::debug!(
+                                "keyboard-interactive response failed for {}@{}:{}: {error}",
+                                self.user,
+                                self.host,
+                                self.port
+                            );
+                            return Ok(false);
+                        }
+                        Err(_) => {
+                            tracing::debug!(
+                                "keyboard-interactive response timed out for {}@{}:{}",
+                                self.user,
+                                self.host,
+                                self.port
+                            );
+                            return Ok(false);
+                        }
+                    };
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Finish authentication and turn the pending connection into a session.
+    pub fn into_session(self) -> SshSession {
+        tracing::info!(
+            "SSH connection established to {}:{}",
+            self.host,
+            self.port
+        );
+        SshSession {
+            handle: self.handle,
+            keepalive: None,
+        }
+    }
 }
 
 /// An active SSH session wrapping a russh Handle.
@@ -137,7 +541,7 @@ impl SshSession {
         user: &str,
         credentials: SshCredentials,
         known_hosts: Arc<Mutex<KnownHosts>>,
-    ) -> Result<Self> {
+    ) -> std::result::Result<Self, SshConnectError> {
         Self::connect_with_options(host, port, user, credentials, known_hosts, false).await
     }
 
@@ -150,7 +554,7 @@ impl SshSession {
         user: &str,
         credentials: SshCredentials,
         known_hosts: Arc<Mutex<KnownHosts>>,
-    ) -> Result<Self> {
+    ) -> std::result::Result<Self, SshConnectError> {
         Self::connect_with_options(host, port, user, credentials, known_hosts, true).await
     }
 
@@ -161,20 +565,63 @@ impl SshSession {
         credentials: SshCredentials,
         known_hosts: Arc<Mutex<KnownHosts>>,
         accept_new_hosts: bool,
-    ) -> Result<Self> {
+    ) -> std::result::Result<Self, SshConnectError> {
         let mut config = SshConfig::default();
         config.keepalive_interval = Some(Duration::from_secs(30));
         config.inactivity_timeout = Some(Duration::from_secs(300));
 
+        let addr = format!("{}:{}", host, port);
+        let handle = Self::open_handle(
+            Arc::new(config),
+            host,
+            port,
+            known_hosts,
+            accept_new_hosts,
+            addr.as_str(),
+        )
+        .await?;
+
+        let pending = SshPendingSession {
+            handle,
+            host: host.to_string(),
+            port,
+            user: user.to_string(),
+        };
+        match Self::authenticate(pending, credentials).await {
+            Ok(pending) => Ok(pending.into_session()),
+            Err(AuthFailure::Rejected { pending, password }) => Err(SshConnectError::Auth {
+                pending: Box::new(pending),
+                password,
+            }),
+            Err(AuthFailure::Other(error)) => Err(SshConnectError::Other(error)),
+        }
+    }
+
+    async fn open_handle(
+        config: Arc<SshConfig>,
+        host: &str,
+        port: u16,
+        known_hosts: Arc<Mutex<KnownHosts>>,
+        accept_new_hosts: bool,
+        addr: &str,
+    ) -> std::result::Result<Handle<SshHandler>, SshConnectError> {
         let handler = SshHandler::new(known_hosts, host.to_string(), port)
             .with_accept_new_hosts(accept_new_hosts);
-
-        let addr = format!("{}:{}", host, port);
-        let handle = client::connect(Arc::new(config), addr.as_str(), handler)
-            .await
-            .context("Failed to connect to SSH server")?;
-
-        Self::authenticate(handle, host, port, user, credentials).await
+        let mismatch = handler.host_key_error_handle();
+        match client::connect(config, addr, handler).await {
+            Ok(handle) => Ok(handle),
+            Err(error) => {
+                // `connect` drops the handler when the handshake fails, so
+                // check the shared slot for a recorded host key mismatch.
+                let captured = mismatch.lock().ok().and_then(|slot| slot.clone());
+                Err(SshConnectError::Other(anyhow::Error::new(
+                    HostKeyError {
+                        mismatch: captured,
+                        source: error,
+                    },
+                )))
+            }
+        }
     }
 
     /// Connect to an SSH server over an existing byte stream (for example a
@@ -197,10 +644,57 @@ impl SshSession {
 
         let handler = SshHandler::new(known_hosts, host.to_string(), port)
             .with_accept_new_hosts(accept_new_hosts);
-        let handle = client::connect_stream(Arc::new(config), stream, handler)
+        let mismatch = handler.host_key_error_handle();
+        let handle = match client::connect_stream(Arc::new(config), stream, handler).await {
+            Ok(handle) => handle,
+            Err(error) => {
+                let captured = mismatch.lock().ok().and_then(|slot| slot.clone());
+                let host_key_error = HostKeyError {
+                    mismatch: captured,
+                    source: error,
+                };
+                return Err(if host_key_error.mismatch.is_some() {
+                    // Keep the mismatch itself as the outermost cause so
+                    // `anyhow::Error::downcast_ref` finds it.
+                    anyhow::Error::new(host_key_error)
+                } else {
+                    anyhow::Error::new(host_key_error)
+                        .context("Failed to connect to SSH server over tunnel")
+                });
+            }
+        };
+        let pending = SshPendingSession {
+            handle,
+            host: host.to_string(),
+            port,
+            user: user.to_string(),
+        };
+        Self::authenticate(pending, credentials)
             .await
-            .context("Failed to connect to SSH server over tunnel")?;
-        Self::authenticate(handle, host, port, user, credentials).await
+            .map(|pending| pending.into_session())
+            .map_err(|failure| failure.into_anyhow())
+    }
+
+    /// Finish an interactive retry after the initial password was rejected.
+    ///
+    /// `session` is the connection handed back by [`SshConnectError::Auth`];
+    /// it is re-driven with the user-supplied password.
+    pub async fn retry_password(
+        error: SshConnectError,
+        password: &str,
+    ) -> std::result::Result<Self, SshConnectError> {
+        let SshConnectError::Auth { pending, .. } = error else {
+            return Err(error);
+        };
+        let mut pending = *pending;
+        match pending.try_password(password).await {
+            Ok(true) => Ok(pending.into_session()),
+            Ok(false) => Err(SshConnectError::Auth {
+                pending: Box::new(pending),
+                password: password.to_string(),
+            }),
+            Err(error) => Err(SshConnectError::Other(error)),
+        }
     }
 
     /// Keep another session alive as the upstream transport for this one.
@@ -222,43 +716,17 @@ impl SshSession {
     }
 
     pub(crate) async fn authenticate(
-        mut handle: Handle<SshHandler>,
-        host: &str,
-        port: u16,
-        user: &str,
+        mut pending: SshPendingSession,
         credentials: SshCredentials,
-    ) -> Result<Self> {
-        // Authenticate.
+    ) -> std::result::Result<SshPendingSession, AuthFailure> {
         match credentials {
             SshCredentials::Password(password) => {
-                let success = handle
-                    .authenticate_password(user, &password)
+                let success = pending
+                    .try_password(&password)
                     .await
-                    .context("Password authentication failed")?;
+                    .map_err(AuthFailure::Other)?;
                 if !success {
-                    // Some servers expose password login via keyboard-interactive.
-                    let mut response = handle
-                        .authenticate_keyboard_interactive_start(user, None::<String>)
-                        .await
-                        .context("Keyboard interactive auth failed")?;
-                    loop {
-                        match response {
-                            client::KeyboardInteractiveAuthResponse::Success => break,
-                            client::KeyboardInteractiveAuthResponse::Failure => {
-                                bail!("Password authentication rejected");
-                            }
-                            client::KeyboardInteractiveAuthResponse::InfoRequest {
-                                prompts,
-                                ..
-                            } => {
-                                let responses = prompts.iter().map(|_| password.clone()).collect();
-                                response = handle
-                                    .authenticate_keyboard_interactive_respond(responses)
-                                    .await
-                                    .context("Keyboard interactive response failed")?;
-                            }
-                        }
-                    }
+                    return Err(AuthFailure::Rejected { pending, password });
                 }
             }
             SshCredentials::PublicKey {
@@ -266,44 +734,31 @@ impl SshSession {
                 passphrase,
             } => {
                 let key = keys::load_secret_key(&key_path, passphrase.as_deref())
-                    .context("Failed to load private key")?;
-                let success = handle
-                    .authenticate_publickey(user, Arc::new(key))
+                    .context("Failed to load private key")
+                    .map_err(AuthFailure::Other)?;
+                let success = pending
+                    .try_public_key(Arc::new(key))
                     .await
-                    .context("Public key authentication failed")?;
+                    .map_err(AuthFailure::Other)?;
                 if !success {
-                    bail!("Public key authentication rejected");
+                    return Err(AuthFailure::Other(anyhow::anyhow!(
+                        "Public key authentication rejected"
+                    )));
                 }
             }
             SshCredentials::KeyboardInteractive => {
-                let mut response = handle
-                    .authenticate_keyboard_interactive_start(user, None::<String>)
+                let success = pending
+                    .try_keyboard_interactive(&|_prompts| Vec::new())
                     .await
-                    .context("Keyboard interactive auth failed")?;
-
-                // Simple loop: respond to prompts with empty responses.
-                // A real implementation would prompt the user.
-                while let client::KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } =
-                    response
-                {
-                    let responses: Vec<String> = prompts.iter().map(|_| String::new()).collect();
-                    response = handle
-                        .authenticate_keyboard_interactive_respond(responses)
-                        .await
-                        .context("Keyboard interactive response failed")?;
-                }
-                if !matches!(response, client::KeyboardInteractiveAuthResponse::Success) {
-                    bail!("Keyboard interactive authentication rejected");
+                    .map_err(AuthFailure::Other)?;
+                if !success {
+                    return Err(AuthFailure::Other(anyhow::anyhow!(
+                        "Keyboard interactive authentication rejected"
+                    )));
                 }
             }
         }
-
-        tracing::info!("SSH connection established to {}:{}", host, port);
-
-        Ok(Self {
-            handle,
-            keepalive: None,
-        })
+        Ok(pending)
     }
 
     /// Open an interactive shell session.
@@ -581,6 +1036,112 @@ mod tests {
         assert_eq!(host, "example.com");
         assert_eq!(port, 2200);
         assert_eq!(user, Some("root".to_string()));
+    }
+
+    #[test]
+    fn replace_known_host_key_replaces_only_target_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let old_a = PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAgI5+xgJHLjITXI95urvB6juN61OMze/HDj3PZH3RwS",
+        )
+        .unwrap();
+        let old_entry = old_a.to_openssh().unwrap().trim_end().to_string();
+        let other_entry = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+        std::fs::write(
+            &path,
+            format!(
+                "old.example {old_entry}\n[10.0.0.5]:2233 ssh-ed25519 {other_entry}\nkeep.example {old_entry}\n"
+            ),
+        )
+        .unwrap();
+
+        let removed = replace_known_host_key_in(&path, "10.0.0.5", 2233, &old_a).unwrap();
+        assert_eq!(removed, 1);
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        // Hosts not replaced stay; the target entry appears exactly once with the new key.
+        assert!(content.contains("old.example"));
+        assert!(content.contains("keep.example"));
+        assert_eq!(
+            content
+                .lines()
+                .filter(|line| line.starts_with("[10.0.0.5]:2233 "))
+                .count(),
+            1
+        );
+        assert!(content.contains(&format!("[10.0.0.5]:2233 {old_entry}")));
+        assert!(!content.contains(other_entry));
+    }
+
+    #[test]
+    fn replace_known_host_key_appends_when_host_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let key = PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAgI5+xgJHLjITXI95urvB6juN61OMze/HDj3PZH3RwS",
+        )
+        .unwrap();
+        let removed = replace_known_host_key_in(&path, "new.example", 22, &key).unwrap();
+        assert_eq!(removed, 0);
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("new.example "));
+    }
+
+    #[tokio::test]
+    async fn check_server_key_detects_changed_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let old_key = PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAgI5+xgJHLjITXI95urvB6juN61OMze/HDj3PZH3RwS",
+        )
+        .unwrap();
+        let new_key = PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+        )
+        .unwrap();
+        std::fs::write(
+            &path,
+            format!("[10.0.0.5]:2233 {}\n", old_key.to_openssh().unwrap().trim_end()),
+        )
+        .unwrap();
+
+        let mut handler = SshHandler::new(Arc::new(Mutex::new(KnownHosts::new())), "10.0.0.5".into(), 2233)
+            .with_accept_new_hosts(true)
+            .with_known_hosts_path(path.clone());
+
+        // Same key: accepted.
+        assert!(handler.check_server_key(&old_key).await.unwrap());
+        assert!(handler.host_key_mismatch().is_none());
+
+        // Different key: rejected even with accept_new_hosts, and details recorded.
+        assert!(!handler.check_server_key(&new_key).await.unwrap());
+        let mismatch = handler.host_key_mismatch().expect("mismatch recorded");
+        assert!(mismatch.presented_fingerprint.starts_with("SHA256:"));
+        assert_eq!(mismatch.recorded_line, Some(1));
+        assert_eq!(mismatch.recorded_keys.len(), 1);
+        assert!(mismatch.recorded_keys[0].contains(old_key.to_openssh().unwrap().split_whitespace().nth(1).unwrap()));
+    }
+
+    #[tokio::test]
+    async fn check_server_key_accepts_unknown_host_when_configured() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("known_hosts");
+        let key = PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAgI5+xgJHLjITXI95urvB6juN61OMze/HDj3PZH3RwS",
+        )
+        .unwrap();
+
+        let mut strict = SshHandler::new(Arc::new(Mutex::new(KnownHosts::new())), "10.0.0.9".into(), 22)
+            .with_known_hosts_path(path.clone());
+        assert!(!strict.check_server_key(&key).await.unwrap());
+
+        let mut accept_new = SshHandler::new(Arc::new(Mutex::new(KnownHosts::new())), "10.0.0.9".into(), 22)
+            .with_accept_new_hosts(true)
+            .with_known_hosts_path(path.clone());
+        assert!(accept_new.check_server_key(&key).await.unwrap());
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("10.0.0.9 "));
     }
 
     #[test]

@@ -34,7 +34,8 @@ pub async fn connect_via_jumps(
             target_credentials,
             known_hosts,
         )
-        .await;
+        .await
+        .map_err(|error| error.into_anyhow());
     };
 
     let mut current = SshSession::connect_accepting_new_hosts(
@@ -45,6 +46,7 @@ pub async fn connect_via_jumps(
         known_hosts.clone(),
     )
     .await
+    .map_err(|error| error.into_anyhow())
     .with_context(|| {
         format!(
             "Failed to connect to jump host {}:{}",

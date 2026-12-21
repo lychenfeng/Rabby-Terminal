@@ -476,7 +476,20 @@
       "telnet_thread_failed": "启动 Telnet 会话线程失败：{error}"
     },
     "ssh": {
-      "connecting": "正在连接 {user}@{host}:{port} ..."
+      "connecting": "正在连接 {user}@{host}:{port} ...",
+      "password_title": "SSH 密码被拒绝",
+      "password_prompt": "服务器拒绝了 {user}@{host}:{port} 的密码，请重新输入：",
+      "password_placeholder": "SSH 密码",
+      "password_hint": "连接保持打开；新密码仅用于本次认证。",
+      "password_submit": "连接",
+      "password_required": "请输入密码",
+      "host_key_title": "主机密钥已变更",
+      "host_key_prompt": "主机 {host}:{port} 的主机密钥与 known_hosts 中记录的不一致。可能是服务器已重装，也可能是连接被劫持。",
+      "host_key_recorded": "已记录的密钥（known_hosts）：",
+      "host_key_presented": "服务器当前提供的密钥：",
+      "host_key_recorded_unknown": "（无法读取已记录的密钥）",
+      "host_key_warning": "只有在你确认服务器主机密钥确实变了的情况下才替换。替换后将信任新的服务器身份。",
+      "host_key_replace": "替换并连接"
     },
     "serial": {
       "connecting": "正在连接串口 {port}（{baud} baud）…"
@@ -500,7 +513,8 @@
       "serial_write": "写入串口失败：{error}",
       "telnet_connect": "连接 Telnet 服务器失败：{error}",
       "telnet_write": "写入 Telnet 服务器失败：{error}",
-      "invalid_jump_host": "无效的跳板机：{spec}"
+      "invalid_jump_host": "无效的跳板机：{spec}",
+      "host_key_rejected": "已取消连接：未替换 {host}:{port} 的主机密钥"
     },
     "status": {
       "ended": "[SSH 会话已结束]"
