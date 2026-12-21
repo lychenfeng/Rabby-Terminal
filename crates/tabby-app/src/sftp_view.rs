@@ -3849,11 +3849,12 @@ impl SftpView {
                 .into_any_element()
         };
 
+        // Grow with the list up to a fixed cap, then scroll inside `body`.
+        let panel_height = (32.0 + self.transfers.len() as f32 * 56.0).clamp(120.0, 220.0);
         Some(
             v_flex()
                 .flex_none()
-                .max_h(px(220.0))
-                .min_h(px(120.0))
+                .h(px(panel_height))
                 .border_t_1()
                 .border_color(cx.theme().border)
                 .bg(cx.theme().background)
