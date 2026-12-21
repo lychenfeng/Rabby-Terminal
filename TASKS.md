@@ -2,7 +2,7 @@
 
 > 依据 `../REQUIREMENTS.md`（v2.0 完整版）与 `../AGENTS.md`（架构）拆分。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 已完成
-> **当前状态：M-A/M-B/M-C/M-D/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分) 已完成，431 测试通过（4 ignored）**。
+> **当前状态：M-A/M-B/M-C/M-D/M-E(大部分)/M-F(核心+Home+设置页同步)/M-G(部分)/M-H(MCP 服务) 已完成，470 测试通过（4 ignored）**。
 
 ## 里程碑（对应 `REQUIREMENTS.md` §18）
 
@@ -13,6 +13,7 @@
 - **M-E 平台与打磨** — 托盘 / 菜单 / 拖放 / 通知 / 便携 / 自动更新
 - **M-F 配置同步 + Home 首页** — 加密同步（WebDAV / S3）与分组首页
 - **M-G 扩展点** — 稳定扩展接口（WASM 后续）
+- **M-H MCP 服务** — 外部 AI Agent 经 Streamable HTTP 调用工具，黑白名单命令策略
 
 ---
 
@@ -102,6 +103,17 @@
 - [x] T-G02 扩展发现与加载机制（FR-EXT02）— **extension_loader.rs（manifest 发现 + 兼容检查）**
 - [x] T-G03 版本兼容与沙箱权限模型（FR-EXT03/04）— **SemVer + check_compatibility**
 - [ ] T-G04 WASM 插件运行时（后续里程碑）
+
+---
+
+## M-H MCP 服务（外部 AI Agent 接入）
+
+- [x] T-H01 命令策略引擎（`tabby-core/mcp.rs`）— **`McpSettings` + `check_command`：控制操作符/命令替换逐段校验、deny 优先、denylist/allowlist/read_only、glob 匹配、环境前缀与全路径归一化；16 个单测**
+- [x] T-H02 MCP 服务端（`tabby-mcp`）— **`rmcp` 3.16 + Streamable HTTP（POST + SSE）仅监听 127.0.0.1，8 个开箱即用工具，Bearer Token 鉴权 + allowed_hosts/allowed_origins 防护；9 单测 + 9 端到端测试**
+- [x] T-H03 精确命令执行 — **`exec_local` 独立进程组捕获精确 stdout/stderr/exit code（超时强杀、输出上限）；SSH 标签页经 `SshSession::exec_capture` 远程 exec 返回 `ExecOutput`**
+- [x] T-H04 应用接入 — **`tabby-app/mcp_service.rs`（`UiBackend` + `McpController`，UI 请求经通道转发到 GPUI 前台任务；token 存钥匙串）；WorkspaceView MCP 方法与 `TerminalCore::text_lines`**
+- [x] T-H05 设置界面与菜单 — **设置页独立「MCP」分区（启用/端口/令牌/策略/黑白名单/权限开关/状态/客户端示例）；Home 顶部栏「MCP」菜单一键开关并跳转 MCP 设置；`settings.yaml` 的 `mcp` 字段全部可界面配置；中英文 i18n**
+- [x] T-H06 文档 — **`docs/adr/003-mcp-server.md`**
 
 ---
 

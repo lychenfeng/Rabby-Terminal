@@ -353,7 +353,10 @@ async fn run_download_command(
     let total = if is_dir {
         0
     } else {
-        sftp.metadata(&remote).await.map(|meta| meta.size).unwrap_or(0)
+        sftp.metadata(&remote)
+            .await
+            .map(|meta| meta.size)
+            .unwrap_or(0)
     };
     let output_progress = output.clone();
     let progress_name = name.clone();
@@ -406,7 +409,9 @@ async fn run_upload_command(
     let total = if is_dir {
         0
     } else {
-        std::fs::metadata(&local).map(|meta| meta.len()).unwrap_or(0)
+        std::fs::metadata(&local)
+            .map(|meta| meta.len())
+            .unwrap_or(0)
     };
     let output_progress = output.clone();
     let progress_name = name.clone();

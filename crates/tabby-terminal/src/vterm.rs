@@ -4,8 +4,8 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use alacritty_terminal::vte::ansi::Processor;
+use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use crossbeam_channel::{Receiver, Sender};
 use std::sync::Arc;
 
@@ -312,8 +312,7 @@ impl TerminalCore {
                 }
                 alacritty_terminal::vte::ansi::CursorShape::Hidden => CursorShapeKind::Hidden,
             },
-            visible: cursor_style.shape
-                != alacritty_terminal::vte::ansi::CursorShape::Hidden,
+            visible: cursor_style.shape != alacritty_terminal::vte::ansi::CursorShape::Hidden,
             blinking: cursor_style.blinking,
         };
 
@@ -351,7 +350,8 @@ impl TerminalCore {
 
     fn resolve_color(&self, color: Color, term: &Term<ChannelListener>) -> ColorValue {
         match color {
-            Color::Named(NamedColor::Foreground) | Color::Named(NamedColor::Background)
+            Color::Named(NamedColor::Foreground)
+            | Color::Named(NamedColor::Background)
             | Color::Named(NamedColor::Cursor) => ColorValue::Default,
             Color::Named(named) => {
                 let index = named as usize;
@@ -398,6 +398,42 @@ impl TerminalCore {
         }
         if !current.is_empty() {
             lines.push(current);
+        }
+        lines
+    }
+
+    /// Read the terminal grid as plain text lines.
+    ///
+    /// When `include_scrollback` is false only the visible screen lines are
+    /// returned (accounting for the current display offset); when true the
+    /// whole scrollback history plus screen is returned. Trailing spaces on
+    /// each line and trailing blank lines are trimmed. `max_lines` keeps only
+    /// the last N lines.
+    pub fn text_lines(&self, include_scrollback: bool, max_lines: Option<usize>) -> Vec<String> {
+        use alacritty_terminal::index::Line;
+        let term = self.term.lock_unfair();
+        let grid = term.grid();
+        let offset = grid.display_offset() as i32;
+        let (start_line, end_line) = if include_scrollback {
+            (grid.topmost_line(), grid.bottommost_line())
+        } else {
+            (Line(-offset), Line(grid.screen_lines() as i32 - 1 - offset))
+        };
+        let mut lines = Vec::new();
+        let mut line = start_line;
+        while line <= end_line {
+            let row = &grid[line];
+            let text: String = row.into_iter().map(|cell| cell.c).collect();
+            lines.push(text.trim_end().to_string());
+            line = Line(line.0 + 1);
+        }
+        while lines.last().is_some_and(|line| line.is_empty()) {
+            lines.pop();
+        }
+        if let Some(max_lines) = max_lines {
+            if lines.len() > max_lines {
+                lines.drain(0..lines.len() - max_lines);
+            }
         }
         lines
     }
@@ -452,9 +488,7 @@ impl TerminalCore {
         while start > 0 {
             match cells[start - 1] {
                 Some(c) if !is_word_separator(c) => start -= 1,
-                None if start >= 2
-                    && cells[start - 2].is_some_and(|c| !is_word_separator(c)) =>
-                {
+                None if start >= 2 && cells[start - 2].is_some_and(|c| !is_word_separator(c)) => {
                     start -= 2;
                 }
                 _ => break,
@@ -496,19 +530,26 @@ impl TerminalCore {
 
         let (start_y, start_x, end_y, end_x) =
             if (selection.end_y, selection.end_x) < (selection.start_y, selection.start_x) {
-                (selection.end_y, selection.end_x, selection.start_y, selection.start_x)
+                (
+                    selection.end_y,
+                    selection.end_x,
+                    selection.start_y,
+                    selection.start_x,
+                )
             } else {
-                (selection.start_y, selection.start_x, selection.end_y, selection.end_x)
+                (
+                    selection.start_y,
+                    selection.start_x,
+                    selection.end_y,
+                    selection.end_x,
+                )
             };
 
         let mut cells: Vec<Vec<Option<char>>> = vec![vec![None; cols]; rows];
         for indexed in grid.display_iter() {
             let row = indexed.point.line.0 as usize;
             let col = indexed.point.column.0 as usize;
-            if row < rows
-                && col < cols
-                && !indexed.cell.flags.contains(Flags::WIDE_CHAR_SPACER)
-            {
+            if row < rows && col < cols && !indexed.cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                 cells[row][col] = Some(indexed.cell.c);
             }
         }
@@ -594,15 +635,41 @@ impl TerminalCore {
     }
 }
 
-
 /// Characters that delimit a word for double-click selection.
 fn is_word_separator(c: char) -> bool {
     c.is_whitespace()
         || matches!(
             c,
-            '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | ',' | ';' | '|'
-                | '\\' | '，' | '。' | '！' | '？' | '；' | '：' | '、' | '（' | '）' | '【'
-                | '】' | '《' | '》' | '“' | '”' | '‘' | '’'
+            '(' | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '<'
+                | '>'
+                | '"'
+                | '\''
+                | ','
+                | ';'
+                | '|'
+                | '\\'
+                | '，'
+                | '。'
+                | '！'
+                | '？'
+                | '；'
+                | '：'
+                | '、'
+                | '（'
+                | '）'
+                | '【'
+                | '】'
+                | '《'
+                | '》'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
         )
 }
 
@@ -660,6 +727,24 @@ mod tests {
     }
 
     #[test]
+    fn test_text_lines_visible_and_scrollback() {
+        let mut core = TerminalCore::with_history(
+            TerminalSize { cols: 20, rows: 3 },
+            &ColorScheme::default(),
+            100,
+        );
+        core.input(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+        let visible = core.text_lines(false, None);
+        assert_eq!(visible, vec!["three", "four", "five"]);
+        let with_scrollback = core.text_lines(true, None);
+        assert_eq!(with_scrollback, vec!["one", "two", "three", "four", "five"]);
+        let limited = core.text_lines(true, Some(2));
+        assert_eq!(limited, vec!["four", "five"]);
+        let visible_limited = core.text_lines(false, Some(1));
+        assert_eq!(visible_limited, vec!["five"]);
+    }
+
+    #[test]
     fn test_ansi_color() {
         let mut core = TerminalCore::new(TerminalSize::default(), &ColorScheme::default());
         // Red foreground
@@ -669,7 +754,11 @@ mod tests {
         // fg should be red-ish (205, 49, 49) or similar
         match snapshot.rows[0][0].fg {
             ColorValue::Rgb(r, g, b) => {
-                assert!(r > 150, "expected red-ish foreground, got {:?}", snapshot.rows[0][0].fg);
+                assert!(
+                    r > 150,
+                    "expected red-ish foreground, got {:?}",
+                    snapshot.rows[0][0].fg
+                );
                 assert!(g < 100);
                 assert!(b < 100);
             }

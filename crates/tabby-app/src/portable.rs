@@ -23,7 +23,9 @@ pub fn is_portable() -> bool {
     // Explicit env override.
     for var in [PORTABLE_ENV_VAR, LEGACY_PORTABLE_ENV_VAR] {
         if let Ok(val) = std::env::var(var) {
-            return val == "1" || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("yes");
+            return val == "1"
+                || val.eq_ignore_ascii_case("true")
+                || val.eq_ignore_ascii_case("yes");
         }
     }
 
@@ -112,10 +114,16 @@ fn executable_dir() -> Option<PathBuf> {
 /// Enable portable mode by creating the marker file and data dir.
 pub fn enable_portable() -> std::io::Result<PathBuf> {
     let exe_dir = executable_dir().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, "Cannot locate executable directory")
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Cannot locate executable directory",
+        )
     })?;
     std::fs::create_dir_all(exe_dir.join("data"))?;
-    std::fs::write(exe_dir.join("portable.txt"), "rabby-terminal portable mode\n")?;
+    std::fs::write(
+        exe_dir.join("portable.txt"),
+        "rabby-terminal portable mode\n",
+    )?;
     Ok(exe_dir.join("data"))
 }
 

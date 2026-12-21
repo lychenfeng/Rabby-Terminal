@@ -1,7 +1,7 @@
-use anyhow::{Context, Result, bail};
-use russh::client::{self, Handler, Config as SshConfig, Handle};
+use anyhow::{bail, Context, Result};
+use russh::client::{self, Config as SshConfig, Handle, Handler};
 use russh::keys::known_hosts::learn_known_hosts_path;
-use russh::keys::{self, PrivateKey, PublicKey, check_known_hosts_path};
+use russh::keys::{self, check_known_hosts_path, PrivateKey, PublicKey};
 use russh::ChannelMsg;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
@@ -91,11 +91,7 @@ impl Handler for SshHandler {
                         }
                     }
                 } else {
-                    tracing::warn!(
-                        "Host {}:{} not found in known_hosts",
-                        self.host,
-                        self.port
-                    );
+                    tracing::warn!("Host {}:{} not found in known_hosts", self.host, self.port);
                     Ok(false)
                 }
             }
@@ -255,8 +251,7 @@ impl SshSession {
                                 prompts,
                                 ..
                             } => {
-                                let responses =
-                                    prompts.iter().map(|_| password.clone()).collect();
+                                let responses = prompts.iter().map(|_| password.clone()).collect();
                                 response = handle
                                     .authenticate_keyboard_interactive_respond(responses)
                                     .await
@@ -373,6 +368,85 @@ impl SshSession {
         Ok(output)
     }
 
+    /// Run a command and capture its stdout, stderr and exit code.
+    pub async fn exec_capture(
+        &mut self,
+        command: &str,
+        timeout: Option<Duration>,
+    ) -> Result<ExecOutput> {
+        let mut channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .context("Failed to open session channel")?;
+
+        channel
+            .exec(false, command.as_bytes())
+            .await
+            .context("Failed to execute command")?;
+
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut exit_code: Option<i32> = None;
+        let mut exit_signal: Option<String> = None;
+        let mut closed = false;
+
+        let collect = async {
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
+                    ChannelMsg::ExtendedData { data, ext } => {
+                        if ext == 1 {
+                            stderr.extend_from_slice(&data);
+                        }
+                    }
+                    ChannelMsg::ExitStatus { exit_status } => {
+                        exit_code = Some(exit_status as i32);
+                    }
+                    ChannelMsg::ExitSignal { signal_name, .. } => {
+                        exit_signal = Some(format!("{signal_name:?}"));
+                    }
+                    ChannelMsg::Eof | ChannelMsg::Close => {
+                        closed = true;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        };
+
+        let timed_out = match timeout {
+            Some(limit) => match tokio::time::timeout(limit, collect).await {
+                Ok(()) => false,
+                Err(_) => true,
+            },
+            None => {
+                collect.await;
+                false
+            }
+        };
+
+        let _ = closed;
+        if timed_out {
+            let _ = channel.close().await;
+            return Ok(ExecOutput {
+                stdout: String::from_utf8_lossy(&stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&stderr).into_owned(),
+                exit_code: None,
+                signal: exit_signal,
+                timed_out: true,
+            });
+        }
+
+        Ok(ExecOutput {
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            exit_code,
+            signal: exit_signal,
+            timed_out: false,
+        })
+    }
+
     /// Disconnect from the server.
     pub async fn disconnect(&mut self) -> Result<()> {
         self.handle
@@ -380,6 +454,16 @@ impl SshSession {
             .await?;
         Ok(())
     }
+}
+
+/// Result of running a remote command through an SSH exec channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExecOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: Option<i32>,
+    pub signal: Option<String>,
+    pub timed_out: bool,
 }
 
 /// An interactive shell channel.

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use argon2::{Algorithm, Argon2, ParamsBuilder, Version};
 use chacha20poly1305::aead::{Aead, Generate, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -251,8 +251,7 @@ impl Vault {
             .iter()
             .map(|(k, v)| (k.clone(), v.as_bytes().to_vec()))
             .collect();
-        let plaintext =
-            serde_json::to_vec(&secrets_map).context("Failed to serialize vault")?;
+        let plaintext = serde_json::to_vec(&secrets_map).context("Failed to serialize vault")?;
         let checksum = blake3::hash(&plaintext).as_bytes().to_vec();
         let ciphertext = self.encrypt_with_key(key, &plaintext)?;
 
@@ -306,8 +305,8 @@ impl Vault {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("Failed to create vault directory: {:?}", parent))?;
         }
-        let content = serde_json::to_string_pretty(vault_file)
-            .context("Failed to serialize vault file")?;
+        let content =
+            serde_json::to_string_pretty(vault_file).context("Failed to serialize vault file")?;
         std::fs::write(&self.path, content)
             .with_context(|| format!("Failed to write vault file: {:?}", self.path))?;
         Ok(())
@@ -360,7 +359,9 @@ mod tests {
     fn test_vault_put_get() {
         let (_dir, mut vault) = temp_vault();
         vault.initialize("password").unwrap();
-        vault.put("ssh-password", Secret::from_string("s3cret")).unwrap();
+        vault
+            .put("ssh-password", Secret::from_string("s3cret"))
+            .unwrap();
 
         let secret = vault.get("ssh-password").unwrap();
         assert_eq!(secret.as_string().unwrap(), "s3cret");

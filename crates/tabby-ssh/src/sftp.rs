@@ -28,7 +28,6 @@ fn plan_transfer(existing_size: Option<u64>, source_size: u64) -> TransferPlan {
     }
 }
 
-
 /// High-level SFTP client wrapping russh-sftp.
 pub struct SftpClient {
     session: SftpSession,
@@ -387,7 +386,10 @@ impl SftpClient {
 
     /// Close the SFTP session.
     pub async fn close(self) -> Result<()> {
-        self.session.close().await.context("Failed to close SFTP session")?;
+        self.session
+            .close()
+            .await
+            .context("Failed to close SFTP session")?;
         Ok(())
     }
 }

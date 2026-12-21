@@ -10,7 +10,11 @@ use anyhow::{Context, Result};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RabbyUrl {
     /// `rabby-terminal://ssh/user@host:port` — open an SSH connection.
-    Ssh { user: Option<String>, host: String, port: Option<u16> },
+    Ssh {
+        user: Option<String>,
+        host: String,
+        port: Option<u16>,
+    },
     /// `rabby-terminal://ssh?host=...&user=...&port=...` — query-param form.
     SshQuery {
         host: String,
@@ -221,7 +225,8 @@ mod tests {
 
     #[test]
     fn test_parse_ssh_query() {
-        let url = parse_rabby_url("rabby-terminal://ssh?host=example.com&user=root&port=22").unwrap();
+        let url =
+            parse_rabby_url("rabby-terminal://ssh?host=example.com&user=root&port=22").unwrap();
         assert_eq!(
             url,
             RabbyUrl::SshQuery {
@@ -234,7 +239,10 @@ mod tests {
 
     #[test]
     fn test_parse_local() {
-        assert_eq!(parse_rabby_url("rabby-terminal://local").unwrap(), RabbyUrl::Local);
+        assert_eq!(
+            parse_rabby_url("rabby-terminal://local").unwrap(),
+            RabbyUrl::Local
+        );
     }
 
     #[test]
@@ -263,12 +271,18 @@ mod tests {
 
     #[test]
     fn test_parse_settings() {
-        assert_eq!(parse_rabby_url("rabby-terminal://settings").unwrap(), RabbyUrl::Settings);
+        assert_eq!(
+            parse_rabby_url("rabby-terminal://settings").unwrap(),
+            RabbyUrl::Settings
+        );
     }
 
     #[test]
     fn test_parse_home() {
-        assert_eq!(parse_rabby_url("rabby-terminal://home").unwrap(), RabbyUrl::Home);
+        assert_eq!(
+            parse_rabby_url("rabby-terminal://home").unwrap(),
+            RabbyUrl::Home
+        );
     }
 
     #[test]

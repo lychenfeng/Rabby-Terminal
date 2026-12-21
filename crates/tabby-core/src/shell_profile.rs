@@ -248,8 +248,7 @@ impl ShellProfileManager {
 
     /// Get default profile
     pub fn default_profile(&self) -> Option<&ShellProfile> {
-        self.default_profile_id
-            .and_then(|id| self.get_profile(id))
+        self.default_profile_id.and_then(|id| self.get_profile(id))
     }
 
     /// Get default profile (mutable)
@@ -313,11 +312,8 @@ mod tests {
     fn test_shell_profile_manager() {
         let mut manager = ShellProfileManager::new();
 
-        let profile = ShellProfile::new(
-            "Test".to_string(),
-            ShellType::Bash,
-            "/bin/bash".to_string(),
-        );
+        let profile =
+            ShellProfile::new("Test".to_string(), ShellType::Bash, "/bin/bash".to_string());
 
         let id = manager.add_profile(profile);
         assert_eq!(manager.profiles().len(), 1);
@@ -400,11 +396,8 @@ mod tests {
 
     #[test]
     fn test_shell_profile_command_building() {
-        let mut profile = ShellProfile::new(
-            "Test".to_string(),
-            ShellType::Bash,
-            "/bin/bash".to_string(),
-        );
+        let mut profile =
+            ShellProfile::new("Test".to_string(), ShellType::Bash, "/bin/bash".to_string());
 
         profile.use_login_shell = true;
         profile.add_argument("-c".to_string());

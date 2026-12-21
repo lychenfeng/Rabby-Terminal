@@ -50,8 +50,7 @@ impl KnownHosts {
             return Ok(());
         }
 
-        let content = std::fs::read_to_string(path)
-            .context("Failed to read known_hosts file")?;
+        let content = std::fs::read_to_string(path).context("Failed to read known_hosts file")?;
 
         for line in content.lines() {
             let line = line.trim();
@@ -101,8 +100,7 @@ impl KnownHosts {
             }
         }
 
-        std::fs::write(path, content)
-            .context("Failed to write known_hosts file")?;
+        std::fs::write(path, content).context("Failed to write known_hosts file")?;
 
         Ok(())
     }
@@ -150,7 +148,12 @@ impl KnownHosts {
     }
 
     /// Verify host key
-    pub fn verify_host_key(&self, hostname: &str, key_type: &str, key: &str) -> HostKeyVerification {
+    pub fn verify_host_key(
+        &self,
+        hostname: &str,
+        key_type: &str,
+        key: &str,
+    ) -> HostKeyVerification {
         if let Some(entries) = self.entries.get(hostname) {
             for entry in entries {
                 if entry.key_type == key_type && entry.key == key {

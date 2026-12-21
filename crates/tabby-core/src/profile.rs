@@ -162,10 +162,7 @@ impl Profile {
             id: Uuid::new_v4(),
             name,
             icon: None,
-            options: ProfileOptions::Telnet(TelnetOptions {
-                host,
-                port: None,
-            }),
+            options: ProfileOptions::Telnet(TelnetOptions { host, port: None }),
             group_id: None,
             sort_index: 0,
             created_at: now.clone(),

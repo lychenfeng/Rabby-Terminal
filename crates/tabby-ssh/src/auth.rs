@@ -68,8 +68,7 @@ impl PublicKeyAuth {
             anyhow::bail!("Private key file not found: {}", self.private_key_path);
         }
 
-        let key_data = std::fs::read_to_string(path)
-            .context("Failed to read private key file")?;
+        let key_data = std::fs::read_to_string(path).context("Failed to read private key file")?;
 
         tracing::info!("Loading private key from: {}", self.private_key_path);
 
@@ -120,7 +119,10 @@ impl KeyboardInteractiveAuth {
     ///
     /// This is a placeholder implementation.
     pub async fn authenticate(&self) -> Result<()> {
-        tracing::info!("Authenticating with keyboard interactive for user: {}", self.username);
+        tracing::info!(
+            "Authenticating with keyboard interactive for user: {}",
+            self.username
+        );
 
         // Placeholder: In real implementation, this would:
         // 1. Handle server challenges
@@ -197,10 +199,7 @@ mod tests {
 
     #[test]
     fn test_public_key_auth_creation() {
-        let auth = PublicKeyAuth::new(
-            "user".to_string(),
-            "/home/user/.ssh/id_rsa".to_string(),
-        );
+        let auth = PublicKeyAuth::new("user".to_string(), "/home/user/.ssh/id_rsa".to_string());
 
         assert_eq!(auth.username, "user");
         assert_eq!(auth.private_key_path, "/home/user/.ssh/id_rsa");
@@ -209,11 +208,8 @@ mod tests {
 
     #[test]
     fn test_public_key_auth_with_passphrase() {
-        let auth = PublicKeyAuth::new(
-            "user".to_string(),
-            "/home/user/.ssh/id_rsa".to_string(),
-        )
-        .with_passphrase("secret".to_string());
+        let auth = PublicKeyAuth::new("user".to_string(), "/home/user/.ssh/id_rsa".to_string())
+            .with_passphrase("secret".to_string());
 
         assert_eq!(auth.passphrase, Some("secret".to_string()));
     }

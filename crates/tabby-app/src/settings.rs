@@ -6,18 +6,19 @@ use gpui_kit::component::{
     form::{Field, Form},
     group_box::GroupBox,
     h_flex,
-    input::{Input, InputContentType, InputEvent, InputState},
+    input::{Input, InputContentType, InputEvent, InputState, Textarea, TextareaState},
     label::Label,
     select::{Select, SelectEvent, SelectState},
     sidebar::{Sidebar, SidebarCollapsible, SidebarHeader, SidebarMenu, SidebarMenuItem},
     switch::Switch,
-    v_flex, ActiveTheme, Disableable, IndexPath, Sizable, WindowExt,
+    v_flex, ActiveTheme, Disableable, IndexPath, Sizable, Size, WindowExt,
 };
 use gpui_kit::{
-    div, prelude::*, px, App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement, Render, SharedString, Styled, Subscription, Window,
+    div, prelude::*, px, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window,
 };
 use tabby_core::i18n;
+use tabby_core::mcp::parse_rule_lines;
 use tabby_core::profile::{Profile, ProfileOptions};
 use tabby_core::t;
 use tabby_core::{Account, AccountAuthType};
@@ -42,6 +43,8 @@ pub enum SettingsEvent {
     Close,
     /// The user requested a sync operation (test / sync / restore).
     Sync(Box<SettingsSyncRequest>),
+    /// The MCP bearer token was regenerated and stored in the keychain.
+    McpTokenChanged(String),
     /// Saved accounts were added, edited or deleted.
     AccountsChanged,
     /// Any persisted setting changed.
@@ -56,6 +59,7 @@ pub enum SettingsSection {
     Ssh,
     Accounts,
     Sync,
+    Mcp,
     General,
 }
 
@@ -67,6 +71,7 @@ impl SettingsSection {
             SettingsSection::Ssh => "SSH",
             SettingsSection::Accounts => t!("settings.section.accounts"),
             SettingsSection::Sync => t!("settings.section.sync"),
+            SettingsSection::Mcp => t!("settings.section.mcp"),
             SettingsSection::General => t!("settings.section.general"),
         }
     }
@@ -78,6 +83,7 @@ impl SettingsSection {
             SettingsSection::Ssh => IconName::Shield,
             SettingsSection::Accounts => IconName::Lock,
             SettingsSection::Sync => IconName::Cloud,
+            SettingsSection::Mcp => IconName::Bot,
             SettingsSection::General => IconName::Settings,
         }
     }
@@ -156,6 +162,19 @@ pub struct SettingsView {
     account_key_path_input: Entity<InputState>,
     account_secret_input: Entity<InputState>,
     account_auth_select: Entity<StringSelect>,
+    /// MCP policy select (denylist / allowlist / read_only).
+    mcp_policy_select: Entity<StringSelect>,
+    /// MCP listen port input.
+    mcp_port_input: Entity<InputState>,
+    /// MCP bearer token (loaded from keychain; never persisted in settings.yaml).
+    mcp_token: String,
+    mcp_token_loaded: bool,
+    /// Multi-line allow / deny rule editors.
+    mcp_allow_input: Entity<TextareaState>,
+    mcp_deny_input: Entity<TextareaState>,
+    loading_mcp_fields: bool,
+    /// Last MCP status shown in the section.
+    mcp_status: Option<(String, bool)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -348,6 +367,45 @@ impl SettingsView {
             selected_row(&account_auth_options, "password"),
         );
 
+        let mcp_policy_value = manager.settings().mcp.policy.clone();
+        let mcp_policy_options = select_options(vec![
+            (
+                "denylist".to_string(),
+                t!("settings.mcp.policy.denylist").to_string(),
+            ),
+            (
+                "allowlist".to_string(),
+                t!("settings.mcp.policy.allowlist").to_string(),
+            ),
+            (
+                "read_only".to_string(),
+                t!("settings.mcp.policy.read_only").to_string(),
+            ),
+        ]);
+        let mcp_policy_select = make_select(
+            window,
+            cx,
+            mcp_policy_options.clone(),
+            selected_row(&mcp_policy_options, &mcp_policy_value),
+        );
+        let mcp_port_input = cx.new(|cx| {
+            InputState::new(window, cx).default_value(format!("{}", manager.settings().mcp.port))
+        });
+        let mcp_allow_text = manager.settings().mcp.allow.join("\n");
+        let mcp_deny_text = manager.settings().mcp.deny.join("\n");
+        let mcp_allow_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(5)
+                .placeholder(t!("settings.mcp.allow_placeholder"))
+                .default_value(mcp_allow_text)
+        });
+        let mcp_deny_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(5)
+                .placeholder(t!("settings.mcp.deny_placeholder"))
+                .default_value(mcp_deny_text)
+        });
+
         let mut view = Self {
             manager,
             active_section: SettingsSection::Appearance,
@@ -386,6 +444,14 @@ impl SettingsView {
             account_key_path_input,
             account_secret_input,
             account_auth_select,
+            mcp_policy_select,
+            mcp_port_input,
+            mcp_token: String::new(),
+            mcp_token_loaded: false,
+            mcp_allow_input,
+            mcp_deny_input,
+            loading_mcp_fields: false,
+            mcp_status: None,
             _subscriptions: Vec::new(),
         };
 
@@ -583,6 +649,63 @@ impl SettingsView {
                 }
             },
         ));
+        subscriptions.push(cx.subscribe_in(
+            &view.mcp_policy_select,
+            window,
+            |this, _select, event: &SelectEvent<Vec<Choice<String>>>, window, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    this.manager.settings_mut().mcp.policy = value.clone();
+                    this.mcp_status = None;
+                    this.load_mcp_fields(window, cx);
+                    this.persist(cx);
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &view.mcp_port_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    if let Ok(port) = input.read(cx).value().trim().parse::<u16>() {
+                        if port > 0 && this.manager.settings().mcp.port != port {
+                            this.manager.settings_mut().mcp.port = port;
+                            this.mcp_status = None;
+                            this.persist(cx);
+                        }
+                    }
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &view.mcp_allow_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if !matches!(event, InputEvent::Change) || this.loading_mcp_fields {
+                    return;
+                }
+                let rules = parse_rule_lines(input.read(cx).value().as_ref());
+                if this.manager.settings().mcp.allow != rules {
+                    this.manager.settings_mut().mcp.allow = rules;
+                    this.mcp_status = None;
+                    this.persist(cx);
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &view.mcp_deny_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if !matches!(event, InputEvent::Change) || this.loading_mcp_fields {
+                    return;
+                }
+                let rules = parse_rule_lines(input.read(cx).value().as_ref());
+                if this.manager.settings().mcp.deny != rules {
+                    this.manager.settings_mut().mcp.deny = rules;
+                    this.mcp_status = None;
+                    this.persist(cx);
+                }
+            },
+        ));
         view._subscriptions = subscriptions;
 
         view
@@ -599,6 +722,9 @@ impl SettingsView {
 
     pub fn set_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.active_section = section;
+        if section == SettingsSection::Mcp {
+            self.load_mcp_token(cx);
+        }
         cx.notify();
     }
 
@@ -622,6 +748,13 @@ impl SettingsView {
                 format!("{}", self.account_vault.accounts().len())
             }
             SettingsSection::Sync => self.manager.settings().sync.backend.clone(),
+            SettingsSection::Mcp => {
+                if self.manager.settings().mcp.enabled {
+                    self.manager.settings().mcp.policy.clone()
+                } else {
+                    "off".to_string()
+                }
+            }
             SettingsSection::General => self.manager.settings().general.language.clone(),
         }
     }
@@ -634,6 +767,7 @@ impl SettingsView {
             SettingsSection::Ssh,
             SettingsSection::Accounts,
             SettingsSection::Sync,
+            SettingsSection::Mcp,
             SettingsSection::General,
         ];
 
@@ -864,6 +998,283 @@ impl SettingsView {
                     cx,
                 )),
         )
+    }
+
+    /// Load the MCP bearer token from the keychain (generating one on first use).
+    fn load_mcp_token(&mut self, cx: &mut Context<Self>) {
+        if self.mcp_token_loaded {
+            return;
+        }
+        self.mcp_token_loaded = true;
+        match crate::mcp_service::load_or_create_token() {
+            Ok(token) => self.mcp_token = token,
+            Err(error) => {
+                self.mcp_status = Some((
+                    t!("settings.mcp.status.error", error = format!("{error:#}")),
+                    true,
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Flip the MCP enabled flag (used by the Home MCP menu) and persist it.
+    pub fn set_mcp_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.manager.settings().mcp.enabled != enabled {
+            self.manager.settings_mut().mcp.enabled = enabled;
+            self.mcp_status = None;
+            self.persist(cx);
+        }
+    }
+
+    /// Replace the MCP server status shown in the MCP section.
+    pub fn set_mcp_status(
+        &mut self,
+        status: crate::mcp_service::McpServerStatus,
+        cx: &mut Context<Self>,
+    ) {
+        self.mcp_status = Some(match status {
+            crate::mcp_service::McpServerStatus::Disabled => {
+                (t!("settings.mcp.status.disabled").to_string(), false)
+            }
+            crate::mcp_service::McpServerStatus::Running { endpoint } => (
+                t!("settings.mcp.status.running", endpoint = endpoint),
+                false,
+            ),
+            crate::mcp_service::McpServerStatus::Error { message } => {
+                (t!("settings.mcp.status.error", error = message), true)
+            }
+        });
+        cx.notify();
+    }
+
+    /// Reload the allow/deny text areas from settings.
+    fn load_mcp_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let allow = self.manager.settings().mcp.allow.join("\n");
+        let deny = self.manager.settings().mcp.deny.join("\n");
+        self.loading_mcp_fields = true;
+        let allow_input = self.mcp_allow_input.clone();
+        allow_input.update(cx, |state, cx| state.set_value(allow, window, cx));
+        let deny_input = self.mcp_deny_input.clone();
+        deny_input.update(cx, |state, cx| state.set_value(deny, window, cx));
+        self.loading_mcp_fields = false;
+    }
+
+    fn regenerate_mcp_token(&mut self, cx: &mut Context<Self>) {
+        match crate::mcp_service::regenerate_token() {
+            Ok(token) => {
+                self.mcp_token = token.clone();
+                self.mcp_token_loaded = true;
+                self.mcp_status = Some((t!("settings.mcp.token_regenerated").to_string(), false));
+                cx.emit(SettingsEvent::McpTokenChanged(token));
+            }
+            Err(error) => {
+                self.mcp_status = Some((
+                    t!("settings.mcp.status.error", error = format!("{error:#}")),
+                    true,
+                ));
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_mcp(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mcp = self.manager.settings().mcp.clone();
+        let endpoint = format!("http://127.0.0.1:{}/mcp", mcp.port);
+        let token_display = if self.mcp_token.is_empty() {
+            t!("settings.mcp.token_placeholder").to_string()
+        } else {
+            self.mcp_token.clone()
+        };
+        let status_view = self.mcp_status.as_ref().map(|(message, is_error)| {
+            if *is_error {
+                Alert::error("mcp-status", message.clone())
+            } else {
+                Alert::success("mcp-status", message.clone())
+            }
+            .into_any_element()
+        });
+        let client_command = format!(
+            "claude mcp add --transport http rabby {endpoint} --header \"Authorization: Bearer <token>\""
+        );
+
+        v_flex()
+            .gap_4()
+            .child(
+                Label::new(t!("settings.mcp.hint"))
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground),
+            )
+            .child(
+                GroupBox::new().title(t!("settings.mcp.title")).child(
+                    v_flex()
+                        .gap_4()
+                        .child(self.toggle_row(
+                            "toggle-mcp-enabled",
+                            t!("settings.mcp.enable"),
+                            mcp.enabled,
+                            cx.listener(|this, checked, _, cx| {
+                                this.manager.settings_mut().mcp.enabled = *checked;
+                                this.mcp_status = None;
+                                this.persist(cx);
+                            }),
+                            cx,
+                        ))
+                        .child(self.setting_row(
+                            t!("settings.mcp.transport"),
+                            Label::new(t!("settings.mcp.transport_streamable_http")).text_sm(),
+                            cx,
+                        ))
+                        .child(self.setting_row(
+                            t!("settings.mcp.port"),
+                            Input::new(&self.mcp_port_input).w(px(120.0)),
+                            cx,
+                        ))
+                        .child(self.setting_row(
+                            t!("settings.mcp.endpoint"),
+                            Label::new(endpoint.clone()).text_sm(),
+                            cx,
+                        ))
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    Label::new(t!("settings.mcp.token"))
+                                        .id("mcp-token-label")
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_md()
+                                                .border_1()
+                                                .border_color(cx.theme().border)
+                                                .bg(cx.theme().muted)
+                                                .font_family("monospace")
+                                                .text_xs()
+                                                .child(token_display.clone()),
+                                        )
+                                        .child(
+                                            Button::new("mcp-token-copy")
+                                                .outline()
+                                                .small()
+                                                .label(t!("settings.mcp.token_copy"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(
+                                                            this.mcp_token.clone(),
+                                                        ),
+                                                    );
+                                                    this.mcp_status = Some((
+                                                        t!("settings.mcp.token_copied").to_string(),
+                                                        false,
+                                                    ));
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("mcp-token-regenerate")
+                                                .outline()
+                                                .small()
+                                                .label(t!("settings.mcp.token_regenerate"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.regenerate_mcp_token(cx);
+                                                })),
+                                        ),
+                                ),
+                        )
+                        .child(self.setting_row(
+                            t!("settings.mcp.policy.label"),
+                            self.select_control(&self.mcp_policy_select),
+                            cx,
+                        ))
+                        .child(self.toggle_row(
+                            "toggle-mcp-allow-commands",
+                            t!("settings.mcp.allow_commands"),
+                            mcp.allow_commands,
+                            cx.listener(|this, checked, _, cx| {
+                                this.manager.settings_mut().mcp.allow_commands = *checked;
+                                this.mcp_status = None;
+                                this.persist(cx);
+                            }),
+                            cx,
+                        ))
+                        .child(self.toggle_row(
+                            "toggle-mcp-allow-session",
+                            t!("settings.mcp.allow_session_control"),
+                            mcp.allow_session_control,
+                            cx.listener(|this, checked, _, cx| {
+                                this.manager.settings_mut().mcp.allow_session_control = *checked;
+                                this.mcp_status = None;
+                                this.persist(cx);
+                            }),
+                            cx,
+                        ))
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    Label::new(t!("settings.mcp.allow_list"))
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                                .child(
+                                    Textarea::new(&self.mcp_allow_input)
+                                        .with_size(Size::Small)
+                                        .h(px(120.0)),
+                                ),
+                        )
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    Label::new(t!("settings.mcp.deny_list"))
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                                .child(
+                                    Textarea::new(&self.mcp_deny_input)
+                                        .with_size(Size::Small)
+                                        .h(px(120.0)),
+                                ),
+                        )
+                        .children(status_view)
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    Label::new(t!("settings.mcp.client_hint"))
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .bg(cx.theme().muted)
+                                        .font_family("monospace")
+                                        .text_xs()
+                                        .child(client_command),
+                                ),
+                        )
+                        .child(
+                            Label::new(t!("settings.mcp.footer_note"))
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground),
+                        ),
+                ),
+            )
     }
 
     fn render_general(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1929,6 +2340,7 @@ impl Render for SettingsView {
             SettingsSection::Ssh => self.render_ssh(cx).into_any_element(),
             SettingsSection::Accounts => self.render_accounts(cx).into_any_element(),
             SettingsSection::Sync => self.render_sync(cx).into_any_element(),
+            SettingsSection::Mcp => self.render_mcp(cx).into_any_element(),
             SettingsSection::General => self.render_general(cx).into_any_element(),
         };
 

@@ -120,12 +120,11 @@ pub fn openssh_hosts_to_profiles(hosts: &[OpenSSHHost]) -> Vec<Profile> {
         .iter()
         .filter(|h| h.pattern != "*") // Skip the wildcard default block.
         .map(|h| {
-            let name = h
-                .hostname
-                .as_ref()
-                .unwrap_or(&h.pattern)
-                .clone();
-            let mut profile = Profile::new_ssh(name, h.hostname.clone().unwrap_or_else(|| h.pattern.clone()));
+            let name = h.hostname.as_ref().unwrap_or(&h.pattern).clone();
+            let mut profile = Profile::new_ssh(
+                name,
+                h.hostname.clone().unwrap_or_else(|| h.pattern.clone()),
+            );
             if let ProfileOptions::Ssh(ref mut ssh_opts) = profile.options {
                 if let Some(port) = h.port {
                     ssh_opts.port = Some(port);

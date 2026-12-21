@@ -11,6 +11,8 @@ pub struct AppSettings {
     pub general: GeneralSettings,
     #[serde(default)]
     pub sync: SyncSettings,
+    #[serde(default)]
+    pub mcp: tabby_core::mcp::McpSettings,
 }
 
 impl Default for AppSettings {
@@ -21,6 +23,7 @@ impl Default for AppSettings {
             ssh: SshSettings::default(),
             general: GeneralSettings::default(),
             sync: SyncSettings::default(),
+            mcp: tabby_core::mcp::McpSettings::default(),
         }
     }
 }
@@ -407,6 +410,46 @@ mod tests {
         assert_eq!(loaded.settings().sync.s3_bucket, "my-bucket");
         assert!(!loaded.settings().sync.s3_path_style);
         assert_eq!(loaded.settings().sync.namespace, "home/tabby");
+    }
+
+    #[test]
+    fn test_mcp_settings_defaults_and_roundtrip() {
+        let settings = AppSettings::default();
+        assert!(!settings.mcp.enabled);
+        assert_eq!(settings.mcp.port, tabby_core::mcp::DEFAULT_MCP_PORT);
+        assert_eq!(settings.mcp.transport, "streamable-http");
+        assert_eq!(settings.mcp.policy, "denylist");
+        assert!(settings.mcp.allow_commands);
+        assert!(settings.mcp.deny.iter().any(|rule| rule == "sudo"));
+
+        let temp_dir = TempDir::new().unwrap();
+        let path = temp_dir.path().join("settings.yaml");
+        let mut manager = SettingsManager::new();
+        manager.path = Some(path.clone());
+        manager.settings_mut().mcp.enabled = true;
+        manager.settings_mut().mcp.port = 8123;
+        manager.settings_mut().mcp.policy = "allowlist".to_string();
+        manager.settings_mut().mcp.allow = vec!["ls".to_string()];
+        manager.save().unwrap();
+        let loaded = SettingsManager::from_file(path).unwrap();
+        assert!(loaded.settings().mcp.enabled);
+        assert_eq!(loaded.settings().mcp.port, 8123);
+        assert_eq!(loaded.settings().mcp.policy, "allowlist");
+        assert_eq!(loaded.settings().mcp.allow, vec!["ls".to_string()]);
+    }
+
+    #[test]
+    fn test_old_settings_without_mcp_section_loads_defaults() {
+        let temp_dir = TempDir::new().unwrap();
+        let path = temp_dir.path().join("settings.yaml");
+        let mut value = serde_yaml::to_value(AppSettings::default()).unwrap();
+        if let Some(map) = value.as_mapping_mut() {
+            map.remove(serde_yaml::Value::String("mcp".to_string()));
+        }
+        std::fs::write(&path, serde_yaml::to_string(&value).unwrap()).unwrap();
+        let loaded = SettingsManager::from_file(path).unwrap();
+        assert!(!loaded.settings().mcp.enabled);
+        assert_eq!(loaded.settings().mcp.policy, "denylist");
     }
 
     #[test]

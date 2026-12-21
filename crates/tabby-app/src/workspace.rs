@@ -178,6 +178,17 @@ enum TabSession {
 }
 
 impl TabSession {
+    fn kind(&self) -> &'static str {
+        match self {
+            TabSession::Local { .. } => "local",
+            TabSession::Ssh { .. } => "ssh",
+            TabSession::Serial { .. } => "serial",
+            TabSession::Telnet { .. } => "telnet",
+            TabSession::Sftp { .. } => "sftp",
+            TabSession::None => "terminal",
+        }
+    }
+
     fn shutdown(&self) {
         match self {
             TabSession::Local { session } => {
@@ -210,6 +221,9 @@ struct TabEntry {
     session: TabSession,
     /// Resolved SSH profile for SSH terminal tabs (used by the tab menu to open SFTP).
     ssh_profile: Option<Profile>,
+    /// Launch config for SSH terminal tabs, used by MCP `run_command` to open
+    /// exec channels against the same target.
+    ssh_launch: Option<SshLaunchConfig>,
     /// Keeps the output-forwarding task alive for as long as the tab exists.
     _output_task: Option<Task<()>>,
 }
@@ -219,6 +233,10 @@ struct TabEntry {
 enum ActiveTab {
     Home,
     Tab(Uuid),
+}
+
+fn parse_tab_id(id: &str) -> anyhow::Result<Uuid> {
+    Uuid::parse_str(id.trim()).map_err(|_| anyhow::anyhow!("invalid tab id `{id}`"))
 }
 
 /// Map the generic "Monospace" option to a real platform font family.
@@ -346,7 +364,8 @@ impl WorkspaceView {
     }
 
     /// Open a new tab for the given connection profile and make it active.
-    pub fn open_profile(&mut self, profile: &Profile, cx: &mut Context<Self>) {
+    /// Returns the id of the newly opened tab.
+    pub fn open_profile(&mut self, profile: &Profile, cx: &mut Context<Self>) -> Uuid {
         let title = profile.name.clone();
         let tab = match &profile.options {
             ProfileOptions::Local { command } => self.build_local_tab(title, command.clone(), cx),
@@ -354,7 +373,7 @@ impl WorkspaceView {
             ProfileOptions::Serial(_) => self.build_serial_tab(profile, title, cx),
             ProfileOptions::Telnet(_) => self.build_telnet_tab(profile, title, cx),
         };
-        self.push_tab(tab, cx);
+        self.push_tab(tab, cx)
     }
 
     /// Open a new SFTP browser tab for the given SSH profile.
@@ -363,18 +382,19 @@ impl WorkspaceView {
         self.push_tab(tab, cx);
     }
 
-    /// Open a new local shell tab.
-    pub fn new_tab(&mut self, cx: &mut Context<Self>) {
+    /// Open a new local shell tab. Returns the id of the newly opened tab.
+    pub fn new_tab(&mut self, cx: &mut Context<Self>) -> Uuid {
         let tab = self.build_local_tab(t!("workspace.tab.local_terminal").to_string(), None, cx);
-        self.push_tab(tab, cx);
+        self.push_tab(tab, cx)
     }
 
-    fn push_tab(&mut self, tab: TabEntry, cx: &mut Context<Self>) {
+    fn push_tab(&mut self, tab: TabEntry, cx: &mut Context<Self>) -> Uuid {
         let id = tab.id;
         self.tabs.push(tab);
         self.active = ActiveTab::Tab(id);
         self.show_settings = false;
         cx.notify();
+        id
     }
 
     fn build_local_tab(
@@ -456,6 +476,7 @@ impl WorkspaceView {
                     content: TabContent::Terminal(terminal),
                     session: TabSession::Local { session },
                     ssh_profile: None,
+                    ssh_launch: None,
                     _output_task: Some(output_task),
                 }
             }
@@ -510,9 +531,10 @@ impl WorkspaceView {
             cx.new(|cx| TerminalView::new(core, view_config, cx).with_input_writer(writer));
 
         let worker_output = output_tx.clone();
+        let worker_launch = launch.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("tabby-ssh".into())
-            .spawn(move || session::run_ssh_session(launch, command_rx, output_tx))
+            .spawn(move || session::run_ssh_session(worker_launch, command_rx, output_tx))
         {
             let _ = worker_output.send(
                 format!(
@@ -533,6 +555,7 @@ impl WorkspaceView {
                 commands: command_tx,
             },
             ssh_profile: Some(profile.clone()),
+            ssh_launch: Some(launch.clone()),
             _output_task: Some(output_task),
         }
     }
@@ -598,6 +621,7 @@ impl WorkspaceView {
                 commands: command_tx,
             },
             ssh_profile: None,
+            ssh_launch: None,
             _output_task: Some(output_task),
         }
     }
@@ -663,6 +687,7 @@ impl WorkspaceView {
                 commands: command_tx,
             },
             ssh_profile: None,
+            ssh_launch: None,
             _output_task: Some(output_task),
         }
     }
@@ -716,6 +741,7 @@ impl WorkspaceView {
                 commands: command_tx,
             },
             ssh_profile: None,
+            ssh_launch: None,
             _output_task: Some(output_task),
         }
     }
@@ -739,6 +765,7 @@ impl WorkspaceView {
             content: TabContent::Terminal(terminal),
             session: TabSession::None,
             ssh_profile: None,
+            ssh_launch: None,
             _output_task: None,
         }
     }
@@ -819,6 +846,115 @@ impl WorkspaceView {
             self.active = ActiveTab::Tab(id);
             cx.notify();
         }
+    }
+
+    /// Switch to a tab by its string id (used by the MCP backend).
+    pub fn switch_tab_by_str(&mut self, id: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        let id = parse_tab_id(id)?;
+        if self.tabs.iter().any(|tab| tab.id == id) {
+            self.active = ActiveTab::Tab(id);
+            self.show_settings = false;
+            cx.notify();
+            Ok(())
+        } else {
+            anyhow::bail!("unknown tab id `{id}`")
+        }
+    }
+
+    /// Close a tab by its string id (used by the MCP backend).
+    pub fn close_tab_by_str(&mut self, id: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        let id = parse_tab_id(id)?;
+        if self.tabs.iter().any(|tab| tab.id == id) {
+            self.close_tab(id, cx);
+            Ok(())
+        } else {
+            anyhow::bail!("unknown tab id `{id}`")
+        }
+    }
+
+    /// Describe all terminal tabs for the MCP `list_tabs` tool.
+    pub fn mcp_tabs(&self, cx: &App) -> Vec<tabby_mcp::TabInfo> {
+        self.tabs
+            .iter()
+            .map(|tab| {
+                let (cols, rows) = match &tab.content {
+                    TabContent::Terminal(view) => {
+                        let size = view.read(cx).core().size();
+                        (size.cols, size.rows)
+                    }
+                    TabContent::Sftp(_) => (0, 0),
+                };
+                tabby_mcp::TabInfo {
+                    id: tab.id.to_string(),
+                    title: tab.title.to_string(),
+                    kind: tab.session.kind().to_string(),
+                    active: self.active == ActiveTab::Tab(tab.id),
+                    cols,
+                    rows,
+                }
+            })
+            .collect()
+    }
+
+    /// Find a terminal tab and return its id string, defaulting to the active
+    /// tab. Returns an error when the requested id does not exist or is an
+    /// SFTP tab.
+    fn resolve_terminal_tab(&self, tab_id: Option<&str>) -> anyhow::Result<Uuid> {
+        let id = match tab_id {
+            Some(id) => parse_tab_id(id)?,
+            None => match self.active {
+                ActiveTab::Tab(id) => id,
+                ActiveTab::Home => {
+                    anyhow::bail!("no active terminal tab; pass tab_id or open a tab first")
+                }
+            },
+        };
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+            anyhow::bail!("unknown tab id `{id}`");
+        };
+        if !matches!(tab.content, TabContent::Terminal(_)) {
+            anyhow::bail!("tab `{id}` is not a terminal tab");
+        }
+        Ok(id)
+    }
+
+    /// Read terminal screen text for the MCP `get_screen` tool.
+    pub fn mcp_screen_text(
+        &self,
+        tab_id: Option<&str>,
+        max_lines: Option<usize>,
+        include_scrollback: bool,
+        cx: &App,
+    ) -> anyhow::Result<String> {
+        let id = self.resolve_terminal_tab(tab_id)?;
+        let tab = self
+            .tabs
+            .iter()
+            .find(|tab| tab.id == id)
+            .expect("resolved tab exists");
+        let TabContent::Terminal(view) = &tab.content else {
+            anyhow::bail!("tab `{id}` is not a terminal tab");
+        };
+        let lines = view
+            .read(cx)
+            .core()
+            .text_lines(include_scrollback, max_lines);
+        Ok(lines.join("\n"))
+    }
+
+    /// Describe a tab after opening it.
+    pub fn mcp_tab_info(&self, id: Uuid, cx: &App) -> Option<tabby_mcp::TabInfo> {
+        self.mcp_tabs(cx)
+            .into_iter()
+            .find(|tab| tab.id == id.to_string())
+    }
+
+    /// SSH launch config for a tab, if it is an SSH terminal tab.
+    pub fn mcp_ssh_launch(&self, id: Uuid) -> Option<SshLaunchConfig> {
+        self.tabs
+            .iter()
+            .find(|tab| tab.id == id)
+            .and_then(|tab| tab.ssh_launch.clone())
     }
 
     pub fn close_tab(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -994,16 +1130,13 @@ impl WorkspaceView {
                 .h_full()
                 .header(
                     SidebarHeader::new().child(
-                        h_flex()
-                            .gap_1()
-                            .child(crate::icons::app_logo(18.0))
-                            .child(
-                                div()
-                                    .text_color(cx.theme().primary)
-                                    .text_sm()
-                                    .font_weight(gpui_kit::FontWeight::BOLD)
-                                    .child("Rabby Terminal"),
-                            ),
+                        h_flex().gap_1().child(crate::icons::app_logo(18.0)).child(
+                            div()
+                                .text_color(cx.theme().primary)
+                                .text_sm()
+                                .font_weight(gpui_kit::FontWeight::BOLD)
+                                .child("Rabby Terminal"),
+                        ),
                     ),
                 )
                 .child(SidebarMenu::new().children(items))

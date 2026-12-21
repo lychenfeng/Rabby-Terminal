@@ -93,9 +93,7 @@ impl ForwardSession {
                         let th = target_host.clone();
                         let tp = target_port;
                         tokio::spawn(async move {
-                            if let Err(e) =
-                                forward_connection(handle, stream, &th, tp).await
-                            {
+                            if let Err(e) = forward_connection(handle, stream, &th, tp).await {
                                 tracing::debug!("Forward connection error: {}", e);
                             }
                         });
@@ -168,7 +166,10 @@ pub fn parse_forward_spec(spec: &str) -> Result<PortForward> {
     // Parse bind_port:target_host:target_port
     let parts: Vec<&str> = spec.split(':').collect();
     if parts.len() != 3 {
-        anyhow::bail!("Invalid forward spec '{}': expected bind_port:target_host:target_port", spec);
+        anyhow::bail!(
+            "Invalid forward spec '{}': expected bind_port:target_host:target_port",
+            spec
+        );
     }
 
     let bind_port: u16 = parts[0]

@@ -70,10 +70,7 @@ impl SplitPane {
 #[serde(tag = "type")]
 pub enum SplitNode {
     #[serde(rename = "leaf")]
-    Leaf {
-        id: Uuid,
-        terminal_id: Uuid,
-    },
+    Leaf { id: Uuid, terminal_id: Uuid },
     #[serde(rename = "branch")]
     Branch(SplitPane),
 }
@@ -208,8 +205,7 @@ impl SplitTree {
 
         if let SplitNode::Branch(ref mut pane) = node {
             for child in &mut pane.children {
-                if Self::replace_node_with_branch(child, target_id, branch_id, direction, leaf_id)
-                {
+                if Self::replace_node_with_branch(child, target_id, branch_id, direction, leaf_id) {
                     return true;
                 }
             }
@@ -265,7 +261,9 @@ impl SplitTree {
 
     /// Find node by ID
     pub fn find_node(&self, node_id: Uuid) -> Option<&SplitNode> {
-        self.root.as_ref().and_then(|root| Self::find_node_recursive(root, node_id))
+        self.root
+            .as_ref()
+            .and_then(|root| Self::find_node_recursive(root, node_id))
     }
 
     /// Recursively find node

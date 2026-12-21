@@ -44,7 +44,8 @@ impl LoginScript {
 
     /// Add a command step with a delay.
     pub fn add_command_with_delay(&mut self, command: &str, delay_ms: u64) -> &mut Self {
-        self.steps.push(LoginScriptStep::new(command).with_delay(delay_ms));
+        self.steps
+            .push(LoginScriptStep::new(command).with_delay(delay_ms));
         self
     }
 
@@ -63,9 +64,7 @@ impl LoginScript {
             if step.delay_ms > 0 {
                 tokio::time::sleep(Duration::from_millis(step.delay_ms)).await;
             }
-            writer
-                .write_all(step.command.as_bytes())
-                .await?;
+            writer.write_all(step.command.as_bytes()).await?;
             // Send a newline to execute the command.
             writer.write_all(b"\n").await?;
         }

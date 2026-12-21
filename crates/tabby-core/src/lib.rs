@@ -4,6 +4,7 @@ pub mod extension;
 pub mod extension_loader;
 pub mod group;
 pub mod i18n;
+pub mod mcp;
 pub mod profile;
 pub mod redact;
 pub mod shell_profile;

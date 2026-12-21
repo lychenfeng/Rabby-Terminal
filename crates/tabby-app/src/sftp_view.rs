@@ -1157,7 +1157,13 @@ impl SftpView {
                 self.remote_connected,
                 cx,
                 |this, window, cx| {
-                    this.open_dialog(SftpDialogKind::NewFolder, ActivePane::Remote, String::new(), window, cx);
+                    this.open_dialog(
+                        SftpDialogKind::NewFolder,
+                        ActivePane::Remote,
+                        String::new(),
+                        window,
+                        cx,
+                    );
                 },
             ))
             .child(self.render_action_button(
@@ -1168,7 +1174,13 @@ impl SftpView {
                 cx,
                 |this, window, cx| {
                     if let Some(entry) = this.remote_selected_entry().cloned() {
-                        this.open_dialog(SftpDialogKind::Rename, ActivePane::Remote, entry.name, window, cx);
+                        this.open_dialog(
+                            SftpDialogKind::Rename,
+                            ActivePane::Remote,
+                            entry.name,
+                            window,
+                            cx,
+                        );
                     }
                 },
             ))
@@ -1179,7 +1191,13 @@ impl SftpView {
                 can_act,
                 cx,
                 |this, window, cx| {
-                    this.open_dialog(SftpDialogKind::Delete, ActivePane::Remote, String::new(), window, cx);
+                    this.open_dialog(
+                        SftpDialogKind::Delete,
+                        ActivePane::Remote,
+                        String::new(),
+                        window,
+                        cx,
+                    );
                 },
             ));
 

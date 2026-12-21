@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-use crate::extension::{Extension, ExtensionHost, check_compatibility};
+use crate::extension::{check_compatibility, Extension, ExtensionHost};
 
 /// Metadata describing an extension package (manifest).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -120,11 +120,7 @@ mod tests {
 
     #[test]
     fn test_key_binding_creation() {
-        let binding = KeyBinding::new(
-            "n".to_string(),
-            vec![Modifier::Ctrl],
-            "new_tab".to_string(),
-        );
+        let binding = KeyBinding::new("n".to_string(), vec![Modifier::Ctrl], "new_tab".to_string());
 
         assert_eq!(binding.key, "n");
         assert_eq!(binding.modifiers.len(), 1);
@@ -133,11 +129,7 @@ mod tests {
 
     #[test]
     fn test_key_binding_matches() {
-        let binding = KeyBinding::new(
-            "n".to_string(),
-            vec![Modifier::Ctrl],
-            "new_tab".to_string(),
-        );
+        let binding = KeyBinding::new("n".to_string(), vec![Modifier::Ctrl], "new_tab".to_string());
 
         assert!(binding.matches("n", &[Modifier::Ctrl]));
         assert!(!binding.matches("n", &[Modifier::Shift]));
@@ -148,11 +140,7 @@ mod tests {
     fn test_hotkey_manager() {
         let mut manager = HotkeyManager::new();
 
-        let binding = KeyBinding::new(
-            "n".to_string(),
-            vec![Modifier::Ctrl],
-            "new_tab".to_string(),
-        );
+        let binding = KeyBinding::new("n".to_string(), vec![Modifier::Ctrl], "new_tab".to_string());
 
         manager.add_binding(binding);
 

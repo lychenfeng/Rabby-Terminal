@@ -41,8 +41,8 @@ pub fn master_password() -> Option<String> {
 }
 
 fn env_file_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os(ENV_FILE_VAR)
-        .or_else(|| std::env::var_os(LEGACY_ENV_FILE_VAR))
+    if let Some(path) =
+        std::env::var_os(ENV_FILE_VAR).or_else(|| std::env::var_os(LEGACY_ENV_FILE_VAR))
     {
         return Some(PathBuf::from(path));
     }

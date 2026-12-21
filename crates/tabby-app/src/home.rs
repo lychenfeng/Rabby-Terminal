@@ -8,7 +8,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     label::Label,
-    menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
+    menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     select::{Select, SelectEvent, SelectState},
     status_bar::StatusBar,
     v_flex, ActiveTheme, IndexPath, Sizable, WindowExt,
@@ -37,6 +37,10 @@ pub enum HomeEvent {
     ProfilesChanged,
     /// Show the settings view.
     OpenSettings,
+    /// Toggle the embedded MCP server on/off from the Home menu.
+    ToggleMcp,
+    /// Show the settings view on the MCP section.
+    OpenMcpSettings,
 }
 
 /// View mode for the Home page.
@@ -308,6 +312,8 @@ pub struct HomeView {
     on_connect: Option<Box<dyn Fn(&Profile) + 'static>>,
     /// Sync status for the status bar (FR-F17).
     sync_status: Option<SyncStatusInfo>,
+    /// Whether the embedded MCP server is enabled (shown in the Home menu).
+    mcp_enabled: bool,
     /// Vault for credential lookup (FR-HC01/HC02).
     vault: Option<tabby_core::Vault>,
     /// Transient status/error message shown under the search bar.
@@ -481,6 +487,7 @@ impl HomeView {
             group_dialog: None,
             on_connect: None,
             sync_status: None,
+            mcp_enabled: false,
             vault: None,
             status_message: None,
             selected_profile: None,
@@ -558,6 +565,19 @@ impl HomeView {
     pub fn set_sync_status(&mut self, status: SyncStatusInfo, cx: &mut Context<Self>) {
         self.sync_status = Some(status);
         cx.notify();
+    }
+
+    /// Reflect whether the embedded MCP server is enabled in the Home menu.
+    pub fn set_mcp_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.mcp_enabled != enabled {
+            self.mcp_enabled = enabled;
+            cx.notify();
+        }
+    }
+
+    /// Whether the embedded MCP server is currently enabled.
+    pub fn mcp_enabled(&self) -> bool {
+        self.mcp_enabled
     }
 
     /// Focus the home view so keyboard navigation works.
@@ -1703,6 +1723,9 @@ impl HomeView {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        let view_menu = view.clone();
+        let view_toggle = view.clone();
         h_flex()
             .h(px(48.0))
             .flex_none()
@@ -1749,6 +1772,36 @@ impl HomeView {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_connection_form(window, cx);
                     })),
+            )
+            .child(
+                Button::new("home-mcp")
+                    .outline()
+                    .small()
+                    .icon(IconName::Bot)
+                    .label(if self.mcp_enabled {
+                        t!("home.action.mcp_enabled")
+                    } else {
+                        t!("home.action.mcp_disabled")
+                    })
+                    .dropdown_menu(move |menu, _, _| {
+                        let view_menu = view_menu.clone();
+                        let view_toggle = view_toggle.clone();
+                        menu.item(PopupMenuItem::new(t!("home.action.mcp_settings")).on_click(
+                            move |_, _, cx| {
+                                view_menu.update(cx, |_, cx| {
+                                    cx.emit(HomeEvent::OpenMcpSettings);
+                                });
+                            },
+                        ))
+                        .separator()
+                        .item(
+                            PopupMenuItem::new(t!("home.action.mcp")).on_click(move |_, _, cx| {
+                                view_toggle.update(cx, |_, cx| {
+                                    cx.emit(HomeEvent::ToggleMcp);
+                                });
+                            }),
+                        )
+                    }),
             )
             .child(
                 Button::new("home-settings")

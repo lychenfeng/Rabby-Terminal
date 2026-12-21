@@ -4,9 +4,7 @@
 //! painted with the theme color through GPUI's SVG alpha mask.
 
 use gpui_kit::component::Icon;
-use gpui_kit::{
-    img, px, AnyElement, Hsla, Image, ImageFormat, ImageSource, IntoElement, Styled,
-};
+use gpui_kit::{img, px, AnyElement, Hsla, Image, ImageFormat, ImageSource, IntoElement, Styled};
 use std::sync::{Arc, LazyLock};
 
 /// A selectable built-in icon with its stable persistence id.
@@ -48,12 +46,8 @@ pub const OS_ICONS: &[IconDef] = &[
 /// Compact, multi-color brand mark used inline in the UI (title bars).
 const APP_LOGO_SVG: &[u8] = include_bytes!("../../../assets/icons/app/logo.svg");
 
-static APP_LOGO_IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
-    Arc::new(Image::from_bytes(
-        ImageFormat::Svg,
-        APP_LOGO_SVG.to_vec(),
-    ))
-});
+static APP_LOGO_IMAGE: LazyLock<Arc<Image>> =
+    LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Svg, APP_LOGO_SVG.to_vec())));
 
 /// Render the application logo at the given pixel size.
 ///

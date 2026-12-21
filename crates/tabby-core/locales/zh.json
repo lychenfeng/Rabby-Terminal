@@ -5,7 +5,8 @@
       "terminal": "终端",
       "accounts": "账号",
       "sync": "同步",
-      "general": "通用"
+      "general": "通用",
+      "mcp": "MCP"
     },
     "sidebar": {
       "back": "← 返回首页"
@@ -173,6 +174,41 @@
         "underline": "下划线",
         "bar": "竖线"
       }
+    },
+    "mcp": {
+      "title": "MCP 服务",
+      "hint": "通过回环地址上的 Streamable HTTP（POST + SSE）向外部 AI Agent 暴露兔兔终端工具。默认关闭。",
+      "enable": "启用 MCP 服务",
+      "transport": "传输协议",
+      "transport_streamable_http": "Streamable HTTP（POST + SSE）",
+      "port": "端口（仅监听 127.0.0.1）",
+      "endpoint": "服务地址",
+      "token": "访问令牌（Bearer Token）",
+      "token_placeholder": "保存在系统钥匙串中",
+      "token_copy": "复制",
+      "token_regenerate": "重新生成",
+      "token_copied": "令牌已复制到剪贴板",
+      "token_regenerated": "令牌已重新生成，已连接的客户端需要更新 Authorization 请求头",
+      "policy": {
+        "label": "命令策略",
+        "denylist": "黑名单（默认允许）",
+        "allowlist": "白名单（默认拒绝）",
+        "read_only": "只读（禁止执行命令）"
+      },
+      "allow_commands": "允许执行 run_command 工具",
+      "allow_session_control": "允许会话控制工具（打开/关闭/切换标签页、打开连接）",
+      "allow_list": "白名单（每行一条 glob 规则，白名单模式下生效）",
+      "allow_placeholder": "ls\ngit status\ngit log *",
+      "deny_list": "黑名单（每行一条 glob 规则，始终优先于白名单）",
+      "deny_placeholder": "rm -rf *\nsudo\nshutdown",
+      "status": {
+        "running": "服务运行中：{endpoint}",
+        "stopped": "服务已停止",
+        "error": "服务错误：{error}",
+        "disabled": "MCP 未启用，打开「启用 MCP 服务」后启动。"
+      },
+      "client_hint": "客户端配置（Streamable HTTP）：",
+      "footer_note": "黑白名单仅约束通过 MCP run_command 工具发起的命令，不影响在终端中手动输入的命令。"
     }
   },
   "app": {
@@ -295,7 +331,11 @@
       "switch_to_grid": "切换为网格视图",
       "edit": "✎ 编辑",
       "delete": "删除",
-      "rename": "重命名"
+      "rename": "重命名",
+      "mcp": "MCP",
+      "mcp_settings": "MCP 设置",
+      "mcp_enabled": "MCP：开",
+      "mcp_disabled": "MCP：关"
     },
     "profile": {
       "local_terminal_name": "本地终端"

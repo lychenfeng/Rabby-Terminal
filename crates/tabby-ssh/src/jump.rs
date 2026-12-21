@@ -45,7 +45,12 @@ pub async fn connect_via_jumps(
         known_hosts.clone(),
     )
     .await
-    .with_context(|| format!("Failed to connect to jump host {}:{}", first.host, first.port))?;
+    .with_context(|| {
+        format!(
+            "Failed to connect to jump host {}:{}",
+            first.host, first.port
+        )
+    })?;
 
     for next in &jumps[1..] {
         let channel = current.open_direct_tcpip(&next.host, next.port).await?;
@@ -75,7 +80,9 @@ pub async fn connect_via_jumps(
         true,
     )
     .await
-    .with_context(|| format!("Failed to connect to {target_host}:{target_port} through jump host"))?;
+    .with_context(|| {
+        format!("Failed to connect to {target_host}:{target_port} through jump host")
+    })?;
     target.set_keepalive(current);
     Ok(target)
 }

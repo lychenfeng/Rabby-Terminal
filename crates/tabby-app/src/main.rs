@@ -20,6 +20,7 @@ mod choice;
 mod dev_env;
 mod home;
 mod icons;
+mod mcp_service;
 mod notifications;
 mod portable;
 mod session;
@@ -48,15 +49,15 @@ struct TabbyApp {
     /// System tray icon; must be kept alive while the app runs.
     #[allow(dead_code)]
     tray: Option<tray::TrayManager>,
+    /// Embedded MCP server controller (off unless enabled in settings).
+    mcp: mcp_service::McpController,
+    /// Backend passed to the MCP server; created once and reused across restarts.
+    mcp_backend: std::sync::Arc<mcp_service::UiBackend>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl TabbyApp {
-    fn new(
-        window: &mut Window,
-        startup_url: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn new(window: &mut Window, startup_url: Option<String>, cx: &mut Context<Self>) -> Self {
         let config_path = portable::config_path();
         let first_run = !config_path.exists();
         let mut config = config::load_config(&config_path).unwrap_or_default();
@@ -166,6 +167,18 @@ impl TabbyApp {
                     this.workspace
                         .update(cx, |workspace, cx| workspace.open_settings(cx));
                 }
+                HomeEvent::OpenMcpSettings => {
+                    this.settings_view.update(cx, |view, cx| {
+                        view.set_section(settings::SettingsSection::Mcp, cx);
+                    });
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.open_settings(cx));
+                }
+                HomeEvent::ToggleMcp => {
+                    let enabled = !this.home.read(cx).mcp_enabled();
+                    this.settings_view
+                        .update(cx, |view, cx| view.set_mcp_enabled(enabled, cx));
+                }
                 HomeEvent::ProfilesChanged => {
                     let (profiles, groups): (Vec<Profile>, Vec<tabby_core::Group>) = {
                         let home = this.home.read(cx);
@@ -195,6 +208,10 @@ impl TabbyApp {
                     this.handle_sync_request((**request).clone(), cx);
                 }
                 SettingsEvent::AccountsChanged => this.handle_accounts_changed(cx),
+                SettingsEvent::McpTokenChanged(token) => {
+                    this.mcp.set_token(token.clone());
+                    this.apply_mcp_settings(cx);
+                }
                 SettingsEvent::Changed => {
                     let theme_name = this
                         .settings_view
@@ -215,6 +232,7 @@ impl TabbyApp {
                     this.workspace.update(cx, |workspace, cx| {
                         workspace.apply_settings(cx);
                     });
+                    this.apply_mcp_settings(cx);
                     cx.refresh_windows();
                 }
                 SettingsEvent::Close => {}
@@ -240,7 +258,8 @@ impl TabbyApp {
                 while let Some(action) = tray_rx.recv().await {
                     let _ = this.update(cx, |this, cx| match action {
                         tray::TrayAction::NewTab => {
-                            this.workspace.update(cx, |workspace, cx| workspace.new_tab(cx));
+                            this.workspace
+                                .update(cx, |workspace, cx| workspace.new_tab(cx));
                         }
                         tray::TrayAction::Settings => {
                             this.workspace
@@ -256,8 +275,32 @@ impl TabbyApp {
             .detach();
         }
 
+        // Bridge MCP UI requests from the MCP server thread to the GPUI
+        // foreground task. The channel lives for the whole app lifetime.
+        let (mcp_ui_tx, mut mcp_ui_rx) =
+            tokio::sync::mpsc::unbounded_channel::<mcp_service::McpUiRequest>();
+        let mcp_backend = std::sync::Arc::new(mcp_service::UiBackend::new(mcp_ui_tx));
+        cx.spawn(async move |this, cx| {
+            while let Some(request) = mcp_ui_rx.recv().await {
+                if this
+                    .update(cx, |this, cx| {
+                        this.handle_mcp_ui_request(request, cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         // Check for updates on startup when enabled.
-        if settings_view.read(cx).settings().general.check_updates_on_start {
+        if settings_view
+            .read(cx)
+            .settings()
+            .general
+            .check_updates_on_start
+        {
             std::thread::Builder::new()
                 .name("tabby-updater".into())
                 .spawn(|| {
@@ -266,10 +309,8 @@ impl TabbyApp {
                         updater::UpdateCheck::UpdateAvailable { latest } => {
                             let body = t!("app.update.available", latest = latest);
                             tracing::info!("{body}");
-                            let _ = notifications::Notifier::notify_info(
-                                t!("app.update.title"),
-                                &body,
-                            );
+                            let _ =
+                                notifications::Notifier::notify_info(t!("app.update.title"), &body);
                         }
                         updater::UpdateCheck::UpToDate => {
                             tracing::info!("Already running the latest version");
@@ -291,11 +332,14 @@ impl TabbyApp {
             last_sync_credentials: None,
             sync_in_flight: false,
             tray,
+            mcp: mcp_service::McpController::new(),
+            mcp_backend,
             _subscriptions: vec![home_subscription, settings_subscription],
         };
         if app.settings_view.read(cx).is_accounts_unlocked() {
             app.handle_accounts_changed(cx);
         }
+        app.apply_mcp_settings(cx);
         if let Some(url) = startup_url {
             app.open_url(&url, cx);
         }
@@ -317,7 +361,8 @@ impl TabbyApp {
                     .update(cx, |workspace, cx| workspace.open_profile(&profile, cx));
             }
             Ok(RabbyUrl::Local) => {
-                self.workspace.update(cx, |workspace, cx| workspace.new_tab(cx));
+                self.workspace
+                    .update(cx, |workspace, cx| workspace.new_tab(cx));
             }
             Ok(RabbyUrl::Serial { port, baud }) => {
                 let mut profile = Profile::new_serial(port.clone(), port);
@@ -344,6 +389,129 @@ impl TabbyApp {
             Ok(RabbyUrl::Home) | Ok(RabbyUrl::Unknown(_)) => {}
             Err(error) => tracing::warn!("Invalid rabby-terminal URL: {error:#}"),
         }
+    }
+
+    /// Start, restart or stop the embedded MCP server to match the current
+    /// settings and report the resulting status in the MCP settings section.
+    fn apply_mcp_settings(&mut self, cx: &mut Context<Self>) {
+        let settings = self.settings_view.read(cx).settings().mcp.clone();
+        let enabled = settings.enabled;
+        let status = self.mcp.apply(settings, self.mcp_backend.clone());
+        if let mcp_service::McpServerStatus::Error { message } = &status {
+            tracing::warn!("MCP server failed to start: {message}");
+        }
+        self.settings_view
+            .update(cx, |view, cx| view.set_mcp_status(status, cx));
+        self.home
+            .update(cx, |home, cx| home.set_mcp_enabled(enabled, cx));
+    }
+
+    /// Execute one MCP backend request on the GPUI foreground task.
+    fn handle_mcp_ui_request(
+        &mut self,
+        request: mcp_service::McpUiRequest,
+        cx: &mut Context<Self>,
+    ) {
+        use mcp_service::McpUiRequest;
+        match request {
+            McpUiRequest::ListTabs(reply) => {
+                let tabs = self.workspace.read(cx).mcp_tabs(cx);
+                let _ = reply.send(Ok(tabs));
+            }
+            McpUiRequest::GetScreen {
+                tab_id,
+                max_lines,
+                include_scrollback,
+                reply,
+            } => {
+                let result = self
+                    .workspace
+                    .read(cx)
+                    .mcp_screen_text(tab_id.as_deref(), max_lines, include_scrollback, cx)
+                    .map_err(|error| error.to_string());
+                let _ = reply.send(result);
+            }
+            McpUiRequest::OpenLocalTab(reply) => {
+                let id = self
+                    .workspace
+                    .update(cx, |workspace, cx| workspace.new_tab(cx));
+                let info = self
+                    .workspace
+                    .read(cx)
+                    .mcp_tab_info(id, cx)
+                    .ok_or_else(|| "tab was opened but could not be described".to_string());
+                let _ = reply.send(info);
+            }
+            McpUiRequest::OpenProfile(id_or_name, reply) => {
+                let result = self.open_profile_for_mcp(&id_or_name, cx);
+                let _ = reply.send(result);
+            }
+            McpUiRequest::SelectTab(tab_id, reply) => {
+                let result = self
+                    .workspace
+                    .update(cx, |workspace, cx| workspace.switch_tab_by_str(&tab_id, cx))
+                    .map_err(|error| error.to_string());
+                let _ = reply.send(result);
+            }
+            McpUiRequest::CloseTab(tab_id, reply) => {
+                let result = self
+                    .workspace
+                    .update(cx, |workspace, cx| workspace.close_tab_by_str(&tab_id, cx))
+                    .map_err(|error| error.to_string());
+                let _ = reply.send(result);
+            }
+            McpUiRequest::ListProfiles(reply) => {
+                let profiles = self.home.read(cx).state().connections.clone();
+                let groups = self.home.read(cx).state().groups.clone();
+                let infos = profiles
+                    .iter()
+                    .map(|item| {
+                        let group_name = item
+                            .profile
+                            .group_id
+                            .and_then(|group_id| groups.iter().find(|g| g.id == group_id))
+                            .map(|group| group.name.clone());
+                        mcp_service::profile_info(&item.profile, group_name)
+                    })
+                    .collect();
+                let _ = reply.send(Ok(infos));
+            }
+            McpUiRequest::SshLaunch(tab_id, reply) => {
+                let launch = uuid::Uuid::parse_str(tab_id.trim())
+                    .ok()
+                    .and_then(|id| self.workspace.read(cx).mcp_ssh_launch(id));
+                let _ = reply.send(launch);
+            }
+        }
+    }
+
+    fn open_profile_for_mcp(
+        &mut self,
+        id_or_name: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<tabby_mcp::TabInfo, String> {
+        let profiles: Vec<Profile> = self
+            .home
+            .read(cx)
+            .state()
+            .connections
+            .iter()
+            .map(|item| item.profile.clone())
+            .collect();
+        let profile = mcp_service::find_profile(&profiles, id_or_name)
+            .ok_or_else(|| format!("profile `{id_or_name}` not found"))?;
+        let resolved = self
+            .settings_view
+            .read(cx)
+            .resolve_profile_account(&profile)
+            .map_err(|error| format!("{error:#}"))?;
+        let id = self
+            .workspace
+            .update(cx, |workspace, cx| workspace.open_profile(&resolved, cx));
+        self.workspace
+            .read(cx)
+            .mcp_tab_info(id, cx)
+            .ok_or_else(|| "profile was opened but the tab could not be described".to_string())
     }
 
     fn handle_sync_request(&mut self, request: SettingsSyncRequest, cx: &mut Context<Self>) {

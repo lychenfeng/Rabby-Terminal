@@ -28,10 +28,7 @@ impl Default for X11Config {
 ///
 /// This sends an `x11-req` channel request to the server. After acceptance,
 /// the server will forward X11 connections through the SSH channel.
-pub async fn request_x11_forwarding(
-    handle: &Handle<SshHandler>,
-    config: &X11Config,
-) -> Result<()> {
+pub async fn request_x11_forwarding(handle: &Handle<SshHandler>, config: &X11Config) -> Result<()> {
     // Open a session channel for X11 forwarding.
     let mut channel = handle
         .channel_open_session()
@@ -50,10 +47,7 @@ pub async fn request_x11_forwarding(
         .await
         .context("Failed to request X11 forwarding")?;
 
-    tracing::info!(
-        "X11 forwarding requested for display {}",
-        config.display
-    );
+    tracing::info!("X11 forwarding requested for display {}", config.display);
 
     Ok(())
 }

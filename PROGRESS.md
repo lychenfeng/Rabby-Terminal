@@ -99,6 +99,19 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
   - 网格/列表视图切换；连接卡片/行支持拖拽排序与拖入分组/未分组；右键上下文菜单（连接/打开 SFTP（仅 SSH）/编辑/克隆/移动到分组/删除）；SSH 卡片/行提供 SFTP 快捷按钮
 - tabby-sync 70 个测试（含 WebDAV / S3 本地模拟服务集成测试）+ tabby-app 75 个测试（2 ignored）+ tabby-core 74 个测试
 
+### ✅ M-H: MCP 服务（外部 AI Agent 接入）
+
+- `tabby-core/src/mcp.rs`：`McpSettings` + `CommandPolicy` 纯逻辑策略引擎——命令按 shell 控制操作符（`;` `&&` `||` `|` `&` 换行）与命令替换（`$(...)`、反引号）切段逐段校验；`deny` 始终优先于 `allow`；`denylist`（默认）/ `allowlist` / `read_only` 三种模式；glob 匹配程序名与整段命令；环境变量前缀与完整路径归一化；解析失败保守拒绝；16 个单测
+- `crates/tabby-mcp/`（新 crate，`rmcp` 3.16 + `axum` + `tokio`）：`RabbyMcpServer` 实现 `ServerHandler`，暴露 8 个工具（`list_tabs` / `get_screen` / `run_command` / `list_profiles` / `open_profile` / `new_local_tab` / `select_tab` / `close_tab`）；`RunningMcpServer` 在独立线程 + tokio runtime 中以 **Streamable HTTP（POST + SSE）** 仅监听 `127.0.0.1`；Bearer Token 鉴权中间件（常量时间比较、401）、`allowed_hosts` 防 DNS rebinding、`allowed_origins` 拒绝浏览器跨站 Origin；`/health` 探活
+- `exec.rs`：`exec_local` 以独立子进程（`sh -c` / `cmd /C`，独立进程组）执行命令，捕获精确 `stdout` / `stderr` / `exit code`（含信号名），带超时与进程组 `SIGKILL`、1 MiB 输出上限
+- `crates/tabby-ssh/src/client.rs`：`SshSession::exec_capture` 经 SSH exec 通道返回精确 stdout/stderr/exit code（`ExecOutput`）；`tabby-app/src/session.rs` 提取 `connect_ssh_session` 复用跳板机连接
+- `tabby-app/src/mcp_service.rs`：`UiBackend` 实现 `McpBackend`，通过 tokio `mpsc` + `oneshot` 把 UI 操作转发到 GPUI 前台任务（不阻塞 UI 线程）；`run_command` 指定 SSH 标签页时在独立线程上远程 exec，否则本地执行；`McpController` 按设置启停/重启服务；token 存系统钥匙串（`mcp-token`），首次启用自动生成
+- `tabby-app/src/workspace.rs`：`mcp_tabs` / `mcp_screen_text` / `switch_tab_by_str` / `close_tab_by_str` / `mcp_ssh_launch`；`tabby-terminal/src/vterm.rs` `text_lines` 支持可见区或回滚历史读取
+- 设置界面新增独立「MCP」分区：启用开关、传输（仅 Streamable HTTP）、端口、地址、令牌（显示/复制/重新生成）、策略模式、`run_command` 与会话控制开关、白名单/黑名单多行编辑、运行状态与客户端配置示例；`settings.yaml` 的 `mcp` 字段全部可在界面配置（旧配置缺省自动补默认）
+- Home 顶部栏新增「MCP」菜单按钮：显示开关状态，一键开启/关闭并进入「MCP 设置」
+- 测试：tabby-core mcp 16 + tabby-mcp 9 单测与 9 个端到端测试（鉴权/工具列表/黑白名单/复合命令/allowlist/运行时策略变更/Origin/Host 校验）
+- ADR：`docs/adr/003-mcp-server.md`
+
 ### ✅ M-G: 扩展点 (60% 完成)
 
 - `extension.rs` ExtensionHost：命令/Profile Provider/设置页/主题/快捷键注册（T-G01）
@@ -112,15 +125,16 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 ```
 Tabby-Rust/
 ├── crates/
-│   ├── tabby-core/          # 核心模型 + account + group/config + vault + i18n + extension (74 tests)
-│   ├── tabby-terminal/      # 终端模拟 + GPUI view + zmodem (104 tests)
+│   ├── tabby-core/          # 核心模型 + account + group/config + vault + i18n + extension + mcp 策略 (90 tests)
+│   ├── tabby-terminal/      # 终端模拟 + GPUI view + zmodem (105 tests)
 │   ├── tabby-local/         # 本地 shell PTY (3 tests, 2 ignored)
 │   ├── tabby-ssh/           # SSH / SFTP 客户端 + sudo 密码助手 (69 tests)
 │   ├── tabby-settings/      # 设置管理 (21 tests)
 │   ├── tabby-serial/        # 串口 (7 tests)
 │   ├── tabby-telnet/        # Telnet (8 tests)
 │   ├── tabby-sync/          # 配置同步 (70 tests)
-│   └── tabby-app/           # 主应用 GPUI (75 tests, 2 ignored)
+│   ├── tabby-mcp/           # 嵌入式 MCP 服务（Streamable HTTP + 命令策略执行）(18 tests)
+│   └── tabby-app/           # 主应用 GPUI (77 tests, 2 ignored)
 ├── assets/
 ├── docs/adr/
 ├── Cargo.toml               # Workspace
@@ -133,16 +147,17 @@ Tabby-Rust/
 
 | Crate | 测试数 | 状态 |
 |-------|--------|------|
-| tabby-core | 74 | ✅ 通过 |
-| tabby-terminal | 104 | ✅ 通过 |
+| tabby-core | 90 | ✅ 通过 |
+| tabby-terminal | 105 | ✅ 通过 |
 | tabby-local | 3 | ✅ 通过 (2 ignored) |
 | tabby-ssh | 69 | ✅ 通过 |
-| tabby-settings | 21 | ✅ 通过 |
+| tabby-settings | 23 | ✅ 通过 |
 | tabby-serial | 7 | ✅ 通过 |
 | tabby-telnet | 8 | ✅ 通过 |
 | tabby-sync | 70 | ✅ 通过 |
-| tabby-app | 75 | ✅ 通过 (2 ignored) |
-| **总计** | **431** | **✅ 全部通过 (4 ignored)** |
+| tabby-mcp | 18 | ✅ 通过 |
+| tabby-app | 77 | ✅ 通过 (2 ignored) |
+| **总计** | **470** | **✅ 全部通过 (4 ignored)** |
 
 ## 技术栈
 
@@ -168,6 +183,7 @@ Tabby-Rust/
 - 多语言 UI（英文 / 中文）与连接 OS 图标选择器
 - 品牌更名为 Rabby Terminal、应用图标与托盘图标、GitLab CI 打包发布流水线
 - 托盘菜单接入、启动 URL 分发、启动检查更新通知、Zmodem 检测提示
+- 嵌入式 MCP 服务：Streamable HTTP（POST + SSE）+ Bearer Token + 黑白名单命令策略 + 精确 stdout/stderr/exit code + 设置页 MCP 分区 + Home MCP 菜单
 
 ## 待完成任务
 

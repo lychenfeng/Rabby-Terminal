@@ -151,7 +151,6 @@ impl SshConnection {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

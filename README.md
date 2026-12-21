@@ -28,6 +28,7 @@ Rabby Terminal is a native rewrite of [Tabby](https://github.com/Eugeny/tabby) (
 - Configurable profiles and settings, encrypted account vault
 - Configuration sync (WebDAV/S3) with client-side encryption
 - Home page with grouped connections, search, keyboard navigation and drag-and-drop reordering
+- Embedded MCP server (Streamable HTTP, loopback only, Bearer token) for external AI agents: list/inspect tabs, open connections, and run commands with exact stdout/stderr/exit code under a configurable allow/deny policy (deny list by default)
 
 ## SFTP File Browser
 
@@ -43,8 +44,27 @@ SFTP opens in its own tab, separate from terminal tabs:
 
 See [docs/sftp.md](docs/sftp.md) for the detailed design, architecture and known limitations.
 
+## MCP Server (AI Agent Integration)
+
+Rabby Terminal can expose its tools to external MCP clients (Claude Code, Cursor, Zed, …) over Streamable HTTP (`POST /mcp` + SSE) bound to loopback only. The server is **off by default**; enable it in **Settings → MCP** (or the `MCP` menu on the Home page).
+
+- **Endpoint**: `http://127.0.0.1:7642/mcp` (port configurable), `Authorization: Bearer <token>`; the token is generated on first enable and stored in the system keychain (copy/regenerate in Settings → MCP).
+- **Tools**: `list_tabs`, `get_screen`, `run_command`, `list_profiles`, `open_profile`, `new_local_tab`, `select_tab`, `close_tab`.
+- **Command policy**: applies only to the MCP `run_command` tool (typing in the terminal is unaffected). Modes: `denylist` (default), `allowlist`, `read_only`; deny rules always win; compound commands (`;`, `&&`, `||`, `|`, `&`, newlines, `$(...)`, backticks) are checked segment by segment.
+- **Exact results**: `run_command` runs each command in its own subprocess (or an SSH exec channel when a tab of an SSH session is given) and returns exact `stdout`, `stderr` and `exit_code`.
+
+Example client registration:
+
+```bash
+claude mcp add --transport http rabby http://127.0.0.1:7642/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+See [docs/adr/003-mcp-server.md](docs/adr/003-mcp-server.md) for the design.
+
 ## Documentation
 
+- [docs/adr/003-mcp-server.md](docs/adr/003-mcp-server.md) — MCP server: architecture, tools, command policy and security
 - [docs/sftp.md](docs/sftp.md) — SFTP dual-pane browser: usage, architecture and limitations
 - [docs/ci-cd.md](docs/ci-cd.md) — GitLab CI packaging, runners and release flow
 - [docs/adr/001-architecture.md](docs/adr/001-architecture.md) — architecture overview

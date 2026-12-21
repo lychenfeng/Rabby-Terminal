@@ -5,7 +5,8 @@
       "terminal": "Terminal",
       "accounts": "Accounts",
       "sync": "Sync",
-      "general": "General"
+      "general": "General",
+      "mcp": "MCP"
     },
     "sidebar": {
       "back": "← Back to Home"
@@ -173,6 +174,41 @@
         "underline": "Underline",
         "bar": "Bar"
       }
+    },
+    "mcp": {
+      "title": "MCP Server",
+      "hint": "Expose Rabbit Terminal tools to external AI agents over Streamable HTTP (POST + SSE) on loopback. Off by default.",
+      "enable": "Enable MCP server",
+      "transport": "Transport",
+      "transport_streamable_http": "Streamable HTTP (POST + SSE)",
+      "port": "Port (loopback 127.0.0.1)",
+      "endpoint": "Endpoint",
+      "token": "Bearer token",
+      "token_placeholder": "Stored in system keychain",
+      "token_copy": "Copy",
+      "token_regenerate": "Regenerate",
+      "token_copied": "Token copied to clipboard",
+      "token_regenerated": "Token regenerated; connected clients must update their Authorization header",
+      "policy": {
+        "label": "Command policy",
+        "denylist": "Deny list (default allow)",
+        "allowlist": "Allow list (default deny)",
+        "read_only": "Read-only (no commands)"
+      },
+      "allow_commands": "Allow run_command tool",
+      "allow_session_control": "Allow session control tools (open/close/select tabs, open profiles)",
+      "allow_list": "Allow list (one glob per line, used in allowlist mode)",
+      "allow_placeholder": "ls\ngit status\ngit log *",
+      "deny_list": "Deny list (one glob per line, always evaluated first)",
+      "deny_placeholder": "rm -rf *\nsudo\nshutdown",
+      "status": {
+        "running": "Server running at {endpoint}",
+        "stopped": "Server stopped",
+        "error": "Server error: {error}",
+        "disabled": "MCP is disabled. Turn on \"Enable MCP server\" to start it."
+      },
+      "client_hint": "Client config (Streamable HTTP):",
+      "footer_note": "The allow/deny list only constrains commands issued through the MCP run_command tool; typing in the terminal is unaffected."
     }
   },
   "app": {
@@ -295,7 +331,11 @@
       "switch_to_grid": "Switch to grid view",
       "edit": "✎ Edit",
       "delete": "Delete",
-      "rename": "Rename"
+      "rename": "Rename",
+      "mcp": "MCP",
+      "mcp_settings": "MCP settings",
+      "mcp_enabled": "MCP: on",
+      "mcp_disabled": "MCP: off"
     },
     "profile": {
       "local_terminal_name": "Local terminal"

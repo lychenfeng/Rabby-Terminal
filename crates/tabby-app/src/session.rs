@@ -5,10 +5,10 @@ use anyhow::Result;
 use russh::ChannelMsg;
 use tabby_core::profile::{Profile, ProfileOptions};
 use tabby_core::t;
-use tabby_ssh::sudo_password::{clear_paste_hint, paste_hint, SudoPasswordMiddleware};
 use tabby_serial::{
     DataBitsConfig, FlowControlConfig, ParityConfig, SerialConfig, SerialSession, StopBitsConfig,
 };
+use tabby_ssh::sudo_password::{clear_paste_hint, paste_hint, SudoPasswordMiddleware};
 use tabby_ssh::{KnownHosts, SshCredentials, SshSession};
 use tabby_telnet::{TelnetConfig, TelnetSession};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -21,6 +21,7 @@ pub enum SessionCommand {
 }
 
 /// Parameters needed to open an interactive SSH shell.
+#[derive(Clone, Debug)]
 pub struct SshLaunchConfig {
     pub host: String,
     pub port: u16,
@@ -55,11 +56,60 @@ impl SshLaunchConfig {
                 .private_key_passphrase
                 .clone()
                 .filter(|passphrase| !passphrase.is_empty()),
-            jump_host: ssh
-                .jump_host
-                .clone()
-                .filter(|jump| !jump.trim().is_empty()),
+            jump_host: ssh.jump_host.clone().filter(|jump| !jump.trim().is_empty()),
         })
+    }
+}
+
+/// Why establishing an SSH session failed.
+pub(crate) enum SshConnectFailure {
+    InvalidJumpHost(String),
+    Other(String),
+}
+
+/// Establish an authenticated SSH session (optionally through a jump host),
+/// resolving credentials from the launch config.
+pub(crate) async fn connect_ssh_session(
+    config: &SshLaunchConfig,
+) -> Result<SshSession, SshConnectFailure> {
+    let credentials =
+        resolve_credentials(config).map_err(|error| SshConnectFailure::Other(error.to_string()))?;
+    let known_hosts = Arc::new(Mutex::new(KnownHosts::new()));
+    match config.jump_host.as_deref() {
+        Some(spec) => match tabby_ssh::parse_jump_spec(spec) {
+            Some(fields) => {
+                let jump = tabby_ssh::JumpHost {
+                    host: fields.host,
+                    port: fields.port.unwrap_or(22),
+                    user: fields
+                        .user
+                        .clone()
+                        .or_else(default_username)
+                        .unwrap_or_else(|| config.user.clone()),
+                    credentials: credentials.clone(),
+                };
+                tabby_ssh::connect_via_jumps(
+                    &[jump],
+                    &config.host,
+                    config.port,
+                    &config.user,
+                    credentials,
+                    known_hosts,
+                )
+                .await
+                .map_err(|error| SshConnectFailure::Other(format!("{error:#}")))
+            }
+            None => Err(SshConnectFailure::InvalidJumpHost(spec.to_string())),
+        },
+        None => SshSession::connect_accepting_new_hosts(
+            &config.host,
+            config.port,
+            &config.user,
+            credentials,
+            known_hosts,
+        )
+        .await
+        .map_err(|error| SshConnectFailure::Other(format!("{error:#}"))),
     }
 }
 
@@ -83,65 +133,17 @@ pub fn run_ssh_session(
     };
 
     runtime.block_on(async move {
-        let credentials = match resolve_credentials(&config) {
-            Ok(credentials) => credentials,
-            Err(error) => {
-                send_error(&output, &error.to_string());
-                return;
-            }
-        };
-
-        let known_hosts = Arc::new(Mutex::new(KnownHosts::new()));
-        let connect = match config.jump_host.as_deref() {
-            Some(spec) => match tabby_ssh::parse_jump_spec(spec) {
-                Some(fields) => {
-                    let jump = tabby_ssh::JumpHost {
-                        host: fields.host,
-                        port: fields.port.unwrap_or(22),
-                        user: fields
-                            .user
-                            .clone()
-                            .or_else(default_username)
-                            .unwrap_or_else(|| config.user.clone()),
-                        credentials: credentials.clone(),
-                    };
-                    tabby_ssh::connect_via_jumps(
-                        &[jump],
-                        &config.host,
-                        config.port,
-                        &config.user,
-                        credentials,
-                        known_hosts,
-                    )
-                    .await
-                }
-                None => {
-                    send_error(
-                        &output,
-                        &t!("session.error.invalid_jump_host", spec = spec),
-                    );
-                    return;
-                }
-            },
-            None => {
-                SshSession::connect_accepting_new_hosts(
-                    &config.host,
-                    config.port,
-                    &config.user,
-                    credentials,
-                    known_hosts,
-                )
-                .await
-            }
-        };
-
-        let mut session = match connect {
+        let mut session = match connect_ssh_session(&config).await {
             Ok(session) => session,
             Err(error) => {
-                send_error(
-                    &output,
-                    &t!("session.error.connect", error = format!("{error:#}")),
-                );
+                match error {
+                    SshConnectFailure::InvalidJumpHost(spec) => {
+                        send_error(&output, &t!("session.error.invalid_jump_host", spec = spec))
+                    }
+                    SshConnectFailure::Other(error) => {
+                        send_error(&output, &t!("session.error.connect", error = error))
+                    }
+                }
                 return;
             }
         };
@@ -234,7 +236,12 @@ pub fn serial_config_from_profile(profile: &Profile) -> Option<SerialConfig> {
         2 => StopBitsConfig::Two,
         _ => StopBitsConfig::One,
     };
-    let parity = match serial.parity.as_deref().map(str::to_ascii_lowercase).as_deref() {
+    let parity = match serial
+        .parity
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("odd") => ParityConfig::Odd,
         Some("even") => ParityConfig::Even,
         _ => ParityConfig::None,
@@ -279,7 +286,10 @@ pub fn run_serial_session(
     let mut session = match SerialSession::open(config.clone()) {
         Ok(session) => session,
         Err(error) => {
-            send_error(&output, &t!("session.error.serial_open", error = format!("{error:#}")));
+            send_error(
+                &output,
+                &t!("session.error.serial_open", error = format!("{error:#}")),
+            );
             return;
         }
     };
@@ -317,7 +327,10 @@ pub fn run_telnet_session(
     let mut session = match TelnetSession::connect(config) {
         Ok(session) => session,
         Err(error) => {
-            send_error(&output, &t!("session.error.telnet_connect", error = format!("{error:#}")));
+            send_error(
+                &output,
+                &t!("session.error.telnet_connect", error = format!("{error:#}")),
+            );
             return;
         }
     };
