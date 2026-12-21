@@ -12,8 +12,8 @@
 | `package` | `package:linux:x86_64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-linux-x86_64.tar.gz`、`rabby-terminal-linux-amd64.deb` |
 | `package` | `package:linux:arm64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-linux-aarch64.tar.gz`、`rabby-terminal-linux-arm64.deb` |
 | `package` | `package:macos` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-macos-universal.dmg`、`rabby-terminal-macos-universal.zip`（arm64 + x86_64 通用二进制） |
-| `package` | `package:windows:x64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-windows-x64.zip`，Runner 装有 NSIS 时另出 `rabby-terminal-windows-x64-setup.exe` |
-| `package` | `package:windows:arm64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-windows-arm64.zip`，Runner 装有 NSIS 时另出 `rabby-terminal-windows-arm64-setup.exe` |
+| `package` | `package:windows:x64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-windows-x64.zip`，Runner 装有 Inno Setup 6 时另出 `rabby-terminal-windows-x64-setup.exe` |
+| `package` | `package:windows:arm64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-windows-arm64.zip`，Runner 装有 Inno Setup 6 时另出 `rabby-terminal-windows-arm64-setup.exe` |
 | `release` | `release` | `v*` 标签 | 创建 GitLab Release，链接指向 Package Registry 中的安装包 |
 
 各 `package` 作业完成后会把 `dist/` 下的文件上传到 **Generic Package Registry**（`rabby-terminal/<标签名>/<文件名>`），
@@ -97,11 +97,15 @@ shell executor（PowerShell 5.1 即可），Runner 用户 `PATH` 中需要：
 - Rust（rustup，MSVC 工具链）
 - Visual Studio Build Tools（“使用 C++ 的桌面开发” + Windows SDK）
 - **CMake** 和 **NASM**（`aws-lc-sys` 构建需要；可 `choco install cmake nasm`）
-- **NSIS**（可选，`choco install nsis`；装了就额外产出 `-setup.exe` 安装程序，没装只产出 `.zip`）
+- **Inno Setup 6**（可选，`winget install JRSoftware.InnoSetup`；装了就额外产出 `-setup.exe` 安装程序，没装只产出 `.zip`）
 - Git
 
 注意 GitLab Runner 默认以服务账号运行，可能拿不到你登录用户配置的 `PATH`。请确认
-`cargo`、`cmake`、`nasm`、`makensis` 对 Runner 服务账号可见（必要时写入系统 PATH 并重启 Runner 服务）。
+`cargo`、`cmake`、`nasm`、`ISCC`（Inno Setup 编译器，位于 `C:\Program Files (x86)\Inno Setup 6\ISCC.exe`）对 Runner 服务账号可见（必要时写入系统 PATH 并重启 Runner 服务）。
+
+Windows 安装程序由 `scripts/ci/windows-installer.iss`（Inno Setup 6）生成，向导位图、中文语言文件与位图生成脚本都在 `scripts/ci/inno/` 下；
+安装器同时提供简体中文与英文界面，支持按用户安装与桌面快捷方式可选。需要修改安装界面时改 `.iss`，重新生成位图可运行
+`python scripts/ci/inno/generate-wizard-images.py`（需 Python 3 + Pillow）。
 
 注册：
 

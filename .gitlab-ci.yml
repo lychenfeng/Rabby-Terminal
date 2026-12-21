@@ -218,8 +218,8 @@ release:
       | Linux x86_64 | `.deb` / `.tar.gz` |
       | Linux arm64 | `.deb` / `.tar.gz` |
       | macOS (universal, arm64 + x86_64) | `.dmg` / `.zip` |
-      | Windows x64 | setup `.exe` (when NSIS is available on the runner) / `.zip` |
-      | Windows arm64 | setup `.exe` (when NSIS is available on the runner) / `.zip` |
+      | Windows x64 | setup `.exe` (Inno Setup 6 on the runner) / `.zip` |
+      | Windows arm64 | setup `.exe` (Inno Setup 6 on the runner) / `.zip` |
 
       All files are uploaded to the project Package Registry and linked below.
       Builds are unsigned unless signing credentials are provided on the runners.

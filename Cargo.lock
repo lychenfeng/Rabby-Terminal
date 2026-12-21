@@ -9435,6 +9435,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "crossbeam-channel",
+ "embed-resource",
  "gpui-kit",
  "notify-rust",
  "russh",

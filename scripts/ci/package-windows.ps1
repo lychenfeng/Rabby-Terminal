@@ -1,5 +1,5 @@
 # Build a release binary for Windows and package it as a .zip archive and,
-# when NSIS (makensis) is available, an installer .exe.
+# when Inno Setup (ISCC.exe) is available, an installer .exe.
 #
 # Usage: scripts/ci/package-windows.ps1 [-Arch x64|arm64]
 param(
@@ -50,21 +50,48 @@ if (Test-Path $Zip) {
 }
 Compress-Archive -Path $Binary -DestinationPath $Zip -Force
 
-$Nsis = Get-Command makensis -ErrorAction SilentlyContinue
-if ($Nsis) {
-    $Setup = Join-Path $Dist "rabby-terminal-windows-$Arch-setup.exe"
+function Find-Iscc {
+    $command = Get-Command iscc -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    $candidates = @(
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+    )
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) { return $candidate }
+    }
+    return $null
+}
+
+$Iscc = Find-Iscc
+if ($Iscc) {
+    $SetupBase = "rabby-terminal-windows-$Arch-setup"
+    $Setup = Join-Path $Dist "$SetupBase.exe"
     if (Test-Path $Setup) {
         Remove-Item $Setup -Force
     }
-    $NsiScript = Join-Path $RootDir "scripts\ci\windows-installer.nsi"
+    $IssScript = Join-Path $RootDir "scripts\ci\windows-installer.iss"
     $Icon = Join-Path $RootDir "assets\icons\app\icon.ico"
-    & makensis "/DVERSION=$NumericVersion" "/DARCH=$Arch" "/DBINARY=$Binary" "/DICON=$Icon" "/DOUTFILE=$Setup" "$NsiScript"
+    $License = Join-Path $RootDir "LICENSE"
+    $IsccArgs = @(
+        "/Qp",
+        "/O$Dist",
+        "/F$SetupBase",
+        "/DVERSION=$NumericVersion",
+        "/DARCH=$Arch",
+        "/DBINARY=$Binary",
+        "/DICON=$Icon",
+        "/DLICENSEFILE=$License",
+        $IssScript
+    )
+    & $Iscc @IsccArgs
     if ($LASTEXITCODE -ne 0) {
-        throw "makensis failed"
+        throw "ISCC (Inno Setup) failed"
     }
 }
 else {
-    Write-Warning "makensis (NSIS) not found; skipping the installer .exe. Install NSIS (e.g. 'choco install nsis') on the runner to build it."
+    Write-Warning "ISCC (Inno Setup) not found; skipping the installer .exe. Install Inno Setup 6 (e.g. 'winget install JRSoftware.InnoSetup') on the runner to build it."
 }
 
 Get-ChildItem $Dist | Format-Table Name, Length
