@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Result;
 use russh::ChannelMsg;
@@ -9,9 +9,25 @@ use tabby_serial::{
     DataBitsConfig, FlowControlConfig, ParityConfig, SerialConfig, SerialSession, StopBitsConfig,
 };
 use tabby_ssh::sudo_password::{clear_paste_hint, paste_hint, SudoPasswordMiddleware};
-use tabby_ssh::{KnownHosts, SshConnectError, SshCredentials, SshSession};
+use tabby_ssh::{KnownHosts, ShellChannel, SshConnectError, SshCredentials, SshSession};
 use tabby_telnet::{TelnetConfig, TelnetSession};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::{watch, Mutex as AsyncMutex};
+
+/// Runtime that owns the russh connection driver for sessions that can be
+/// shared with cloned tabs. It outlives individual tab workers so closing the
+/// original tab does not tear down the connection while clones still use it.
+fn ssh_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("tabby-ssh-conn")
+            .enable_all()
+            .build()
+            .expect("failed to build SSH connection runtime")
+    })
+}
 
 /// Commands sent from the UI thread to an SSH session worker.
 pub enum SessionCommand {
@@ -106,11 +122,27 @@ fn map_connect_error(host: &str, port: u16, error: SshConnectError) -> SshConnec
 
 /// Establish an authenticated SSH session (optionally through a jump host),
 /// resolving credentials from the launch config.
+///
+/// The connection driver is spawned on the shared SSH runtime so the session
+/// survives the tab worker that created it and can be reused by cloned tabs.
 pub(crate) async fn connect_ssh_session(
     config: &SshLaunchConfig,
 ) -> Result<SshSession, SshConnectFailure> {
-    let credentials =
-        resolve_credentials(config).map_err(|error| SshConnectFailure::Other(error.to_string()))?;
+    let config = config.clone();
+    let task = ssh_runtime().spawn(async move { connect_ssh_session_inner(config).await });
+    match task.await {
+        Ok(result) => result,
+        Err(_) => Err(SshConnectFailure::Other(
+            "SSH connection worker was cancelled".to_string(),
+        )),
+    }
+}
+
+async fn connect_ssh_session_inner(
+    config: SshLaunchConfig,
+) -> Result<SshSession, SshConnectFailure> {
+    let credentials = resolve_credentials(&config)
+        .map_err(|error| SshConnectFailure::Other(error.to_string()))?;
     let known_hosts = Arc::new(Mutex::new(KnownHosts::new()));
     match config.jump_host.as_deref() {
         Some(spec) => match tabby_ssh::parse_jump_spec(spec) {
@@ -235,11 +267,94 @@ fn parse_host_key(openssh: &str) -> Result<russh::keys::PublicKey> {
     tabby_ssh::parse_openssh_public_key(openssh)
 }
 
+#[derive(Clone, Debug)]
+enum SharedSshState {
+    Pending,
+    Ready,
+    Failed(String),
+    Closed,
+}
+
+/// An authenticated SSH connection that can back several terminal tabs.
+///
+/// The owning tab publishes the connection once authenticated; cloned tabs
+/// wait for it and open additional shell channels on the same transport
+/// instead of reconnecting.
+pub struct SharedSshConnection {
+    session: AsyncMutex<Option<SshSession>>,
+    state_tx: watch::Sender<SharedSshState>,
+}
+
+impl SharedSshConnection {
+    pub fn new() -> Self {
+        let (state_tx, _) = watch::channel(SharedSshState::Pending);
+        Self {
+            session: AsyncMutex::new(None),
+            state_tx,
+        }
+    }
+
+    async fn publish(&self, session: SshSession) {
+        *self.session.lock().await = Some(session);
+        let _ = self.state_tx.send(SharedSshState::Ready);
+    }
+
+    pub(crate) fn fail(&self, message: String) {
+        let _ = self.state_tx.send(SharedSshState::Failed(message));
+    }
+
+    async fn open_shell(&self, cols: u32, rows: u32) -> Result<ShellChannel> {
+        let mut state_rx = self.state_tx.subscribe();
+        loop {
+            let state = state_rx.borrow_and_update().clone();
+            match state {
+                SharedSshState::Pending => {
+                    if state_rx.changed().await.is_err() {
+                        anyhow::bail!("{}", t!("session.error.reuse_unavailable"));
+                    }
+                }
+                SharedSshState::Ready => break,
+                SharedSshState::Failed(message) => anyhow::bail!("{message}"),
+                SharedSshState::Closed => anyhow::bail!(t!("session.error.reuse_unavailable")),
+            }
+        }
+        let mut guard = self.session.lock().await;
+        let Some(session) = guard.as_mut() else {
+            anyhow::bail!("{}", t!("session.error.reuse_unavailable"));
+        };
+        session.open_shell(cols, rows).await
+    }
+}
+
+impl Default for SharedSshConnection {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for SharedSshConnection {
+    fn drop(&mut self) {
+        let _ = self.state_tx.send(SharedSshState::Closed);
+        if let Some(mut session) = self.session.get_mut().take() {
+            ssh_runtime().spawn(async move {
+                let _ = session.disconnect().await;
+            });
+        }
+    }
+}
+
 /// Run an interactive SSH session on a dedicated thread with its own tokio
 /// runtime; terminal output is forwarded to `output` and UI input arrives on
 /// `commands`.
+///
+/// When `reuse_only` is false this worker establishes the connection and
+/// publishes it on `shared` for cloned tabs to reuse. When true it attaches to
+/// the connection already owned by another tab and only opens a new shell
+/// channel.
 pub fn run_ssh_session(
     config: SshLaunchConfig,
+    shared: Arc<SharedSshConnection>,
+    reuse_only: bool,
     mut commands: UnboundedReceiver<SessionCommand>,
     output: UnboundedSender<SessionOutput>,
 ) {
@@ -249,6 +364,7 @@ pub fn run_ssh_session(
     {
         Ok(runtime) => runtime,
         Err(error) => {
+            shared.fail(t!("session.error.reuse_unavailable").to_string());
             send_error(&output, &t!("session.error.ssh_runtime", error = error));
             return;
         }
@@ -256,30 +372,35 @@ pub fn run_ssh_session(
 
     runtime.block_on(async move {
         let mut password = config.password.clone();
-        let mut session = match connect_ssh_session(&config).await {
-            Ok(session) => session,
-            Err(failure) => match handle_auth_failure(
-                failure,
-                &config,
-                &mut password,
-                &mut commands,
-                &output,
-            )
-            .await
-            {
-                Some(session) => session,
-                None => return,
-            },
-        };
+        if !reuse_only {
+            let session = match connect_ssh_session(&config).await {
+                Ok(session) => session,
+                Err(failure) => match handle_auth_failure(
+                    failure,
+                    &config,
+                    &mut password,
+                    &mut commands,
+                    &output,
+                )
+                .await
+                {
+                    Some(session) => session,
+                    None => {
+                        shared.fail(t!("session.error.reuse_unavailable").to_string());
+                        return;
+                    }
+                },
+            };
+            shared.publish(session).await;
+        }
 
-        let mut shell = match session.open_shell(80, 24).await {
+        let mut shell = match shared.open_shell(80, 24).await {
             Ok(shell) => shell,
             Err(error) => {
                 send_error(
                     &output,
                     &t!("session.error.open_shell", error = format!("{error:#}")),
                 );
-                let _ = session.disconnect().await;
                 return;
             }
         };
@@ -337,7 +458,6 @@ pub fn run_ssh_session(
                 Event::Command(Some(SessionCommand::Shutdown)) | Event::Command(None) => {
                     sudo_password.reset();
                     let _ = shell.close().await;
-                    let _ = session.disconnect().await;
                     break;
                 }
                 Event::Command(Some(_)) => {}
@@ -747,6 +867,24 @@ mod tests {
             }
             other => panic!("expected HostKeyChanged, got success={}", other.message()),
         }
+    }
+
+    #[tokio::test]
+    async fn shared_connection_reports_failure_to_waiting_clone() {
+        let shared = Arc::new(SharedSshConnection::new());
+        let waiter = {
+            let shared = shared.clone();
+            tokio::spawn(async move { shared.open_shell(80, 24).await })
+        };
+        tokio::task::yield_now().await;
+        shared.fail("connection failed".to_string());
+        let error = waiter
+            .await
+            .expect("waiting task should not panic")
+            .err()
+            .expect("clone should fail when the owner fails")
+            .to_string();
+        assert!(error.contains("connection failed"), "{error}");
     }
 
     #[test]

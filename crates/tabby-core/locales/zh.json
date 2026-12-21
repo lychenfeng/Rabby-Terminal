@@ -467,7 +467,8 @@
     "tab": {
       "local_terminal": "本地终端",
       "home": "⌂ 首页",
-      "new": "+ 新建标签"
+      "new": "+ 新建标签",
+      "clone": "克隆"
     },
     "error": {
       "local_shell_failed": "启动本地 shell 失败: {error}",
@@ -482,6 +483,7 @@
     },
     "ssh": {
       "connecting": "正在连接 {user}@{host}:{port} ...",
+      "reusing": "正在复用 SSH 连接 {user}@{host}:{port} ...",
       "password_title": "SSH 密码被拒绝",
       "password_prompt": "服务器拒绝了 {user}@{host}:{port} 的密码，请重新输入：",
       "password_placeholder": "SSH 密码",
@@ -513,6 +515,7 @@
       "ssh_runtime": "无法启动 SSH 运行时: {error}",
       "connect": "连接失败: {error}",
       "open_shell": "打开远程终端失败: {error}",
+      "reuse_unavailable": "原 SSH 会话不可用",
       "no_credentials": "未配置密码或私钥（请在连接中填写密码或私钥路径，或在 ~/.ssh 下放置 id_ed25519 / id_rsa）",
       "serial_open": "打开串口失败：{error}",
       "serial_write": "写入串口失败：{error}",

@@ -9583,6 +9583,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "tabby-core",
+ "tabby-settings",
  "tempfile",
  "tokio",
  "tracing",

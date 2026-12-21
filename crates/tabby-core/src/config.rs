@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::group::Group;
 use crate::profile::Profile;
+use crate::tombstone::{Tombstone, TombstoneKind};
 
 /// Application configuration
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -13,6 +14,9 @@ pub struct AppConfig {
     pub groups: Vec<Group>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_profile_id: Option<String>,
+    /// Deleted profile/group ids kept until other devices apply the deletion.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tombstones: Vec<Tombstone>,
 }
 
 impl AppConfig {
@@ -38,6 +42,15 @@ impl AppConfig {
 
     pub fn profile_count(&self) -> usize {
         self.profiles.len()
+    }
+
+    pub fn record_tombstone(&mut self, kind: TombstoneKind, id: uuid::Uuid) {
+        self.tombstones.retain(|t| !t.matches(kind, id));
+        self.tombstones.push(Tombstone::new(kind, id));
+    }
+
+    pub fn clear_tombstone(&mut self, kind: TombstoneKind, id: uuid::Uuid) {
+        self.tombstones.retain(|t| !t.matches(kind, id));
     }
 }
 

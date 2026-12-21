@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tabby_core::profile::{Profile, ProfileOptions};
 use tabby_core::t;
-use tabby_core::{Account, AccountAuthType, Secret, Vault};
+use tabby_core::{Account, AccountAuthType, Secret, Tombstone, TombstoneKind, Vault};
 use tabby_sync::models::{SecretKind, SecretRecord};
 use uuid::Uuid;
 
@@ -23,6 +23,9 @@ struct AccountBundle {
     /// Account id (string) -> password or private key passphrase.
     #[serde(default)]
     secrets: HashMap<String, String>,
+    /// Deleted account ids kept until other devices apply the deletion.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tombstones: Vec<Tombstone>,
 }
 
 /// Default path for the encrypted account vault.
@@ -146,6 +149,9 @@ impl AccountVault {
         if !self.unlocked {
             bail!(t!("account_vault.error.locked"));
         }
+        self.bundle
+            .tombstones
+            .retain(|t| !t.matches(TombstoneKind::Account, account.id));
         if let Some(existing) = self
             .bundle
             .accounts
@@ -173,7 +179,18 @@ impl AccountVault {
             .accounts
             .retain(|account| account.id != account_id);
         self.bundle.secrets.remove(&account_id.to_string());
+        self.bundle
+            .tombstones
+            .retain(|t| !t.matches(TombstoneKind::Account, account_id));
+        self.bundle
+            .tombstones
+            .push(Tombstone::new(TombstoneKind::Account, account_id));
         self.persist()
+    }
+
+    /// Deleted account tombstones for the sync payload.
+    pub fn sync_tombstones(&self) -> Vec<Tombstone> {
+        self.bundle.tombstones.clone()
     }
 
     /// Snapshot accounts and their secrets as sync payload records (FR-D02).
@@ -208,8 +225,9 @@ impl AccountVault {
     /// encrypted.
     pub fn apply_synced(
         &mut self,
-        accounts: Vec<Account>,
+        mut accounts: Vec<Account>,
         secrets: &[SecretRecord],
+        tombstones: &[Tombstone],
         master_password: &str,
     ) -> Result<()> {
         if !self.unlocked {
@@ -218,6 +236,27 @@ impl AccountVault {
             }
             self.unlock(master_password)?;
         }
+        let mut merged_tombstones = self.bundle.tombstones.clone();
+        for tombstone in tombstones {
+            if tombstone.kind != TombstoneKind::Account {
+                continue;
+            }
+            if let Some(existing) = merged_tombstones
+                .iter_mut()
+                .find(|t| t.kind == tombstone.kind && t.id == tombstone.id)
+            {
+                if tombstone.is_newer_than(existing) {
+                    *existing = tombstone.clone();
+                }
+            } else {
+                merged_tombstones.push(tombstone.clone());
+            }
+        }
+        accounts.retain(|account| {
+            !merged_tombstones
+                .iter()
+                .any(|t| t.matches(TombstoneKind::Account, account.id))
+        });
         let mut secret_map: HashMap<String, String> = HashMap::new();
         for record in secrets {
             if !matches!(
@@ -248,6 +287,7 @@ impl AccountVault {
         self.bundle = AccountBundle {
             accounts,
             secrets: secret_map,
+            tombstones: merged_tombstones,
         };
         self.persist()
     }
@@ -449,7 +489,7 @@ mod tests {
         let target_path = dir.path().join("target.vault");
         let mut target = AccountVault::new(target_path.clone());
         target
-            .apply_synced(accounts.clone(), &secrets, "master-pw")
+            .apply_synced(accounts.clone(), &secrets, &[], "master-pw")
             .unwrap();
         assert!(target.is_unlocked());
         assert!(target_path.exists());
@@ -481,5 +521,48 @@ mod tests {
         };
         assert_eq!(ssh.user.as_deref(), Some("deploy"));
         assert_eq!(ssh.password.as_deref(), Some("top-secret"));
+    }
+    #[test]
+    fn test_vault_delete_tombstone_removes_restored_account() {
+        use tabby_core::{Tombstone, TombstoneKind};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut vault = AccountVault::new(dir.path().join("accounts.vault"));
+        vault.unlock("master-pw").unwrap();
+        let account = Account::new("A".to_string(), "a".to_string());
+        let id = account.id;
+        vault.upsert(account.clone(), "pw").unwrap();
+        vault.delete(id).unwrap();
+        let tombstones = vault.sync_tombstones();
+        assert_eq!(tombstones.len(), 1);
+        assert!(tombstones[0].matches(TombstoneKind::Account, id));
+
+        vault
+            .apply_synced(vec![account], &[], &tombstones, "master-pw")
+            .unwrap();
+        assert!(vault.accounts().is_empty());
+        assert_eq!(vault.sync_tombstones().len(), 1);
+    }
+
+    #[test]
+    fn test_vault_upsert_clears_tombstone() {
+        use tabby_core::{Tombstone, TombstoneKind};
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut vault = AccountVault::new(dir.path().join("accounts.vault"));
+        vault.unlock("master-pw").unwrap();
+        let account = Account::new("A".to_string(), "a".to_string());
+        let id = account.id;
+        vault
+            .apply_synced(
+                vec![],
+                &[],
+                &[Tombstone::new(TombstoneKind::Account, id)],
+                "master-pw",
+            )
+            .unwrap();
+        assert_eq!(vault.sync_tombstones().len(), 1);
+        vault.upsert(account, "pw").unwrap();
+        assert!(vault.sync_tombstones().is_empty());
     }
 }

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub use tabby_core::{Account, AccountAuthType, Group};
+pub use tabby_core::{Account, AccountAuthType, Group, Tombstone, TombstoneKind};
 
 /// The kind of a secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +87,7 @@ impl Manifest {
     }
 }
 
-/// The full sync payload: profiles + groups + secrets (FR-D01..D05).
+/// The full sync payload: profiles + groups + secrets + settings (FR-D01..D05).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SyncPayload {
     #[serde(default)]
@@ -98,6 +98,12 @@ pub struct SyncPayload {
     pub accounts: Vec<Account>,
     #[serde(default)]
     pub secrets: Vec<SecretRecord>,
+    /// Non-secret application settings (FR-D04, FR-D05).
+    #[serde(default)]
+    pub settings: Option<tabby_settings::AppSettings>,
+    /// Deleted entity ids so deletions propagate across devices.
+    #[serde(default)]
+    pub tombstones: Vec<Tombstone>,
 }
 
 impl SyncPayload {
@@ -110,6 +116,8 @@ impl SyncPayload {
             && self.groups.is_empty()
             && self.accounts.is_empty()
             && self.secrets.is_empty()
+            && self.settings.is_none()
+            && self.tombstones.is_empty()
     }
 }
 

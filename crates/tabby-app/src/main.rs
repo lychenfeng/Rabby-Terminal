@@ -8,8 +8,8 @@ use gpui_kit::component::{
     v_flex, WindowExt,
 };
 use gpui_kit::{
-    prelude::*, px, App, Bounds, Context, Entity, Focusable, Subscription, Window, WindowBounds,
-    WindowOptions,
+    prelude::*, px, AnyWindowHandle, App, Bounds, Context, Entity, Focusable, Subscription, Window,
+    WindowBounds, WindowOptions,
 };
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -55,6 +55,7 @@ mod workspace;
 struct TabbyApp {
     #[allow(dead_code)]
     config: AppConfig,
+    window_handle: AnyWindowHandle,
     config_path: PathBuf,
     home: Entity<HomeView>,
     workspace: Entity<WorkspaceView>,
@@ -76,6 +77,7 @@ struct TabbyApp {
 
 impl TabbyApp {
     fn new(window: &mut Window, startup_url: Option<String>, cx: &mut Context<Self>) -> Self {
+        let window_handle = window.window_handle();
         let config_path = portable::config_path();
         let first_run = !config_path.exists();
         let mut config = config::load_config(&config_path).unwrap_or_default();
@@ -178,6 +180,36 @@ impl TabbyApp {
                             state.groups.clone(),
                         )
                     };
+                    let removed_profiles: Vec<uuid::Uuid> = this
+                        .config
+                        .profiles
+                        .iter()
+                        .map(|profile| profile.id)
+                        .filter(|id| !profiles.iter().any(|profile| profile.id == *id))
+                        .collect();
+                    for id in removed_profiles {
+                        this.config
+                            .record_tombstone(tabby_core::TombstoneKind::Profile, id);
+                    }
+                    let removed_groups: Vec<uuid::Uuid> = this
+                        .config
+                        .groups
+                        .iter()
+                        .map(|group| group.id)
+                        .filter(|id| !groups.iter().any(|group| group.id == *id))
+                        .collect();
+                    for id in removed_groups {
+                        this.config
+                            .record_tombstone(tabby_core::TombstoneKind::Group, id);
+                    }
+                    for profile in &profiles {
+                        this.config
+                            .clear_tombstone(tabby_core::TombstoneKind::Profile, profile.id);
+                    }
+                    for group in &groups {
+                        this.config
+                            .clear_tombstone(tabby_core::TombstoneKind::Group, group.id);
+                    }
                     this.config.profiles = profiles;
                     this.config.groups = groups;
                     if let Err(error) = config::save_config(&this.config_path, &this.config) {
@@ -199,27 +231,11 @@ impl TabbyApp {
                     this.apply_mcp_settings(cx);
                 }
                 SettingsEvent::Changed => {
-                    let theme_name = this
-                        .settings_view
-                        .read(cx)
-                        .settings()
-                        .appearance
-                        .theme
-                        .clone();
-                    let language = this
-                        .settings_view
-                        .read(cx)
-                        .settings()
-                        .general
-                        .language
-                        .clone();
-                    i18n::set_language(&language);
-                    theme::apply(cx, &theme_name);
-                    this.workspace.update(cx, |workspace, cx| {
-                        workspace.apply_settings(cx);
-                    });
-                    this.apply_mcp_settings(cx);
-                    cx.refresh_windows();
+                    this.apply_settings_change(cx);
+                    this.maybe_auto_sync(cx);
+                }
+                SettingsEvent::Synced => {
+                    this.apply_settings_change(cx);
                 }
                 SettingsEvent::Close => {}
             },
@@ -311,6 +327,7 @@ impl TabbyApp {
 
         let mut app = Self {
             config,
+            window_handle,
             config_path,
             home,
             workspace,
@@ -760,9 +777,42 @@ impl TabbyApp {
         self.spawn_sync(SyncAction::SyncNow, sync_settings, credentials, payload, cx);
     }
 
+    fn apply_settings_change(&mut self, cx: &mut Context<Self>) {
+        let theme_name = self
+            .settings_view
+            .read(cx)
+            .settings()
+            .appearance
+            .theme
+            .clone();
+        let language = self
+            .settings_view
+            .read(cx)
+            .settings()
+            .general
+            .language
+            .clone();
+        i18n::set_language(&language);
+        theme::apply(cx, &theme_name);
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.apply_settings(cx);
+        });
+        self.apply_mcp_settings(cx);
+        cx.refresh_windows();
+    }
+
     fn build_sync_payload(&self, cx: &mut Context<Self>) -> tabby_sync::SyncPayload {
         let (accounts, secrets) = self.settings_view.read(cx).account_sync_data();
-        sync_service::build_payload(self.home.read(cx).state(), &accounts, secrets)
+        let settings = self.settings_view.read(cx).settings().clone();
+        let mut tombstones = self.config.tombstones.clone();
+        tombstones.extend(self.settings_view.read(cx).account_sync_tombstones());
+        sync_service::build_payload(
+            self.home.read(cx).state(),
+            &accounts,
+            secrets,
+            settings,
+            tombstones,
+        )
     }
 
     fn handle_accounts_changed(&mut self, cx: &mut Context<Self>) {
@@ -880,13 +930,12 @@ impl TabbyApp {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.sync_in_flight = false;
                 let (mut message, is_error) = match &result {
                     Ok(outcome) => (outcome.message.clone(), false),
                     Err(error) => (format!("{error:#}"), true),
                 };
                 let state_changed = matches!(&result, Ok(outcome) if outcome.state_changed);
-                let enabled = this.settings_view.read(cx).settings().sync.enabled;
+                let settings_changed = matches!(&result, Ok(outcome) if outcome.settings_changed);
 
                 let _ = settings_weak.update(cx, |view, cx| {
                     view.set_sync_result(&message, is_error, cx);
@@ -910,6 +959,7 @@ impl TabbyApp {
                         view.apply_synced_accounts(
                             accounts.clone(),
                             &payload.secrets,
+                            &payload.tombstones,
                             &master_password,
                             cx,
                         )
@@ -940,11 +990,29 @@ impl TabbyApp {
                     });
                     this.config.profiles = profiles;
                     this.config.groups = groups;
+                    this.config.tombstones = payload.tombstones.clone();
                     if let Err(error) = config::save_config(&this.config_path, &this.config) {
                         tracing::error!("Failed to save config after sync: {error}");
                     }
                 }
 
+                if settings_changed {
+                    if let Some(settings) = payload.settings.clone() {
+                        let window_handle = this.window_handle;
+                        let applied = cx.update_window(window_handle, |_, window, cx| {
+                            settings_weak
+                                .update(cx, |view, cx| {
+                                    view.apply_synced_settings(settings, window, cx);
+                                })
+                                .is_ok()
+                        });
+                        if let Err(error) = applied {
+                            tracing::warn!("Failed to apply synced settings: {error:#}");
+                        }
+                    }
+                }
+
+                let enabled = this.settings_view.read(cx).settings().sync.enabled;
                 let status = SyncStatusInfo {
                     enabled,
                     last_sync: if is_error {
@@ -958,6 +1026,7 @@ impl TabbyApp {
                 let _ = home_weak.update(cx, |home, cx| {
                     home.set_sync_status(status, cx);
                 });
+                this.sync_in_flight = false;
                 cx.notify();
             });
         })

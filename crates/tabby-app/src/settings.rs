@@ -50,6 +50,8 @@ pub enum SettingsEvent {
     AccountsChanged,
     /// Any persisted setting changed.
     Changed,
+    /// Settings were replaced by a synced copy (applied in the background).
+    Synced,
 }
 
 /// Which settings section is currently displayed.
@@ -103,6 +105,13 @@ fn selected_row(options: &[Choice<String>], value: &str) -> Option<IndexPath> {
     options
         .iter()
         .position(|choice| choice.value == value)
+        .map(|row| IndexPath::default().row(row))
+}
+
+fn select_index_for(options: &[&str], value: &str) -> Option<IndexPath> {
+    options
+        .iter()
+        .position(|option| *option == value)
         .map(|row| IndexPath::default().row(row))
 }
 
@@ -176,6 +185,8 @@ pub struct SettingsView {
     loading_mcp_fields: bool,
     /// Last MCP status shown in the section.
     mcp_status: Option<(String, bool)>,
+    /// Whether controls are being refreshed from synced settings.
+    loading_controls: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -453,6 +464,7 @@ impl SettingsView {
             mcp_deny_input,
             loading_mcp_fields: false,
             mcp_status: None,
+            loading_controls: false,
             _subscriptions: Vec::new(),
         };
 
@@ -548,7 +560,7 @@ impl SettingsView {
             &view.font_size_input,
             window,
             |this, input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Change) {
+                if matches!(event, InputEvent::Change) && !this.loading_controls {
                     if let Ok(value) = input.read(cx).value().trim().parse::<f32>() {
                         let value = value.clamp(8.0, 32.0);
                         if (this.manager.settings().terminal.font_size - value).abs() > f32::EPSILON
@@ -564,7 +576,7 @@ impl SettingsView {
             &view.line_height_input,
             window,
             |this, input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Change) {
+                if matches!(event, InputEvent::Change) && !this.loading_controls {
                     if let Ok(value) = input.read(cx).value().trim().parse::<f32>() {
                         let value = ((value.clamp(1.0, 2.5)) * 10.0).round() / 10.0;
                         if (this.manager.settings().terminal.line_height - value).abs()
@@ -581,7 +593,7 @@ impl SettingsView {
             &view.scrollback_input,
             window,
             |this, input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Change) {
+                if matches!(event, InputEvent::Change) && !this.loading_controls {
                     if let Ok(value) = input.read(cx).value().trim().parse::<usize>() {
                         let value = value.clamp(100, 200_000);
                         if this.manager.settings().terminal.scrollback_lines != value {
@@ -597,7 +609,10 @@ impl SettingsView {
                 &input,
                 window,
                 move |this, input, event: &InputEvent, _window, cx| {
-                    if !matches!(event, InputEvent::Change) || this.loading_sync_fields {
+                    if !matches!(event, InputEvent::Change)
+                        || this.loading_sync_fields
+                        || this.loading_controls
+                    {
                         return;
                     }
                     let count = this.sync_field_count();
@@ -666,7 +681,7 @@ impl SettingsView {
             &view.mcp_port_input,
             window,
             |this, input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Change) {
+                if matches!(event, InputEvent::Change) && !this.loading_controls {
                     if let Ok(port) = input.read(cx).value().trim().parse::<u16>() {
                         if port > 0 && this.manager.settings().mcp.port != port {
                             this.manager.settings_mut().mcp.port = port;
@@ -681,7 +696,10 @@ impl SettingsView {
             &view.mcp_allow_input,
             window,
             |this, input, event: &InputEvent, _window, cx| {
-                if !matches!(event, InputEvent::Change) || this.loading_mcp_fields {
+                if !matches!(event, InputEvent::Change)
+                    || this.loading_mcp_fields
+                    || this.loading_controls
+                {
                     return;
                 }
                 let rules = parse_rule_lines(input.read(cx).value().as_ref());
@@ -696,7 +714,10 @@ impl SettingsView {
             &view.mcp_deny_input,
             window,
             |this, input, event: &InputEvent, _window, cx| {
-                if !matches!(event, InputEvent::Change) || this.loading_mcp_fields {
+                if !matches!(event, InputEvent::Change)
+                    || this.loading_mcp_fields
+                    || this.loading_controls
+                {
                     return;
                 }
                 let rules = parse_rule_lines(input.read(cx).value().as_ref());
@@ -730,6 +751,7 @@ impl SettingsView {
     }
 
     fn persist(&mut self, cx: &mut Context<Self>) {
+        self.manager.touch();
         if let Err(e) = self.manager.save() {
             tracing::error!("Failed to save settings: {}", e);
         }
@@ -1334,6 +1356,11 @@ impl SettingsView {
         self.account_vault.sync_snapshot()
     }
 
+    /// Deleted account tombstones for the sync payload.
+    pub fn account_sync_tombstones(&self) -> Vec<tabby_core::Tombstone> {
+        self.account_vault.sync_tombstones()
+    }
+
     /// Unlock an existing account vault before syncing with the master password.
     pub fn ensure_accounts_unlocked(
         &mut self,
@@ -1642,16 +1669,136 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Replace settings with a synced copy and refresh the bound controls.
+    pub fn apply_synced_settings(
+        &mut self,
+        settings: AppSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = self.manager.apply_synced(settings) {
+            tracing::error!("Failed to save synced settings: {error}");
+        }
+        self.refresh_controls(window, cx);
+        cx.emit(SettingsEvent::Synced);
+        cx.notify();
+    }
+
+    fn refresh_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.loading_controls = true;
+        let settings = self.manager.settings().clone();
+
+        self.theme_select.update(cx, |state, cx| {
+            state.set_selected_index(
+                select_index_for(
+                    &["dark", "light", "high-contrast"],
+                    &settings.appearance.theme,
+                ),
+                window,
+                cx,
+            );
+        });
+        self.tab_position_select.update(cx, |state, cx| {
+            state.set_selected_index(
+                select_index_for(
+                    &["top", "bottom", "left", "right"],
+                    &settings.appearance.tab_position,
+                ),
+                window,
+                cx,
+            );
+        });
+        self.font_family_select.update(cx, |state, cx| {
+            state.set_selected_index(
+                select_index_for(
+                    &["Monospace", "Menlo", "Monaco", "Courier New"],
+                    &settings.terminal.font_family,
+                ),
+                window,
+                cx,
+            );
+        });
+        self.cursor_shape_select.update(cx, |state, cx| {
+            state.set_selected_index(
+                select_index_for(
+                    &["block", "underline", "bar"],
+                    &settings.terminal.cursor_shape,
+                ),
+                window,
+                cx,
+            );
+        });
+        self.color_scheme_select.update(cx, |state, cx| {
+            state.set_selected_index(
+                select_index_for(
+                    &["default", "monokai", "dracula", "solarized-dark"],
+                    &settings.terminal.color_scheme,
+                ),
+                window,
+                cx,
+            );
+        });
+        let language = i18n::normalize_code(&settings.general.language);
+        let language_row = i18n::available_languages()
+            .iter()
+            .position(|(code, _)| *code == language)
+            .map(|row| IndexPath::default().row(row));
+        self.language_select.update(cx, |state, cx| {
+            state.set_selected_index(language_row, window, cx);
+        });
+        self.backend_select.update(cx, |state, cx| {
+            state.set_selected_index(
+                select_index_for(&["webdav", "s3", "local"], &settings.sync.backend),
+                window,
+                cx,
+            );
+        });
+        self.mcp_policy_select.update(cx, |state, cx| {
+            state.set_selected_index(
+                select_index_for(
+                    &["denylist", "allowlist", "read_only"],
+                    &settings.mcp.policy,
+                ),
+                window,
+                cx,
+            );
+        });
+
+        self.font_size_input.update(cx, |state, cx| {
+            state.set_value(format!("{:.0}", settings.terminal.font_size), window, cx);
+        });
+        self.line_height_input.update(cx, |state, cx| {
+            state.set_value(format!("{:.1}", settings.terminal.line_height), window, cx);
+        });
+        self.scrollback_input.update(cx, |state, cx| {
+            state.set_value(
+                format!("{}", settings.terminal.scrollback_lines),
+                window,
+                cx,
+            );
+        });
+        self.mcp_port_input.update(cx, |state, cx| {
+            state.set_value(format!("{}", settings.mcp.port), window, cx);
+        });
+
+        self.sync_history_limit_input = settings.sync.history_limit.max(1).to_string();
+        self.load_sync_fields(window, cx);
+        self.load_mcp_fields(window, cx);
+
+        self.loading_controls = false;
+    }
+
     /// Replace saved accounts after restoring/merging a sync payload.
     pub fn apply_synced_accounts(
         &mut self,
         accounts: Vec<Account>,
         secrets: &[tabby_sync::SecretRecord],
+        tombstones: &[tabby_core::Tombstone],
         master_password: &str,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         self.account_vault
-            .apply_synced(accounts, secrets, master_password)?;
+            .apply_synced(accounts, secrets, tombstones, master_password)?;
         if let Some(editing_id) = self.account_editing_id {
             if !self
                 .account_vault
@@ -2150,7 +2297,9 @@ impl SettingsView {
                 ));
             }
         }
-        self.persist(cx);
+        if let Err(error) = self.manager.save() {
+            tracing::error!("Failed to save settings: {error}");
+        }
         self.sync_busy = true;
         self.sync_status = Some((
             match action {

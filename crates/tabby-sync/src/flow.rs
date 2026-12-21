@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use crate::backend::Backend;
 use crate::crypto::{decrypt_payload, encrypt_payload, random_salt};
@@ -254,6 +255,11 @@ impl SyncFlow {
                     accounts_updated: 0,
                     secrets_added: 0,
                     secrets_updated: 0,
+                    profiles_removed: 0,
+                    groups_removed: 0,
+                    accounts_removed: 0,
+                    settings_updated: false,
+                    tombstones_updated: false,
                     message: t!("sync_core.restore_no_snapshot").to_string(),
                 })
             }
@@ -267,6 +273,11 @@ impl SyncFlow {
                     accounts_updated: 0,
                     secrets_added: 0,
                     secrets_updated: 0,
+                    profiles_removed: 0,
+                    groups_removed: 0,
+                    accounts_removed: 0,
+                    settings_updated: false,
+                    tombstones_updated: false,
                     message: t!("sync_core.restore_unexpected").to_string(),
                 })
             }
@@ -281,6 +292,11 @@ impl SyncFlow {
             accounts_updated: 0,
             secrets_added: payload.secrets.len(),
             secrets_updated: 0,
+            profiles_removed: 0,
+            groups_removed: 0,
+            accounts_removed: 0,
+            settings_updated: payload.settings.is_some(),
+            tombstones_updated: false,
             message: t!(
                 "sync_core.restored_counts",
                 profiles = payload.profiles.len(),
@@ -308,6 +324,11 @@ impl SyncFlow {
                     accounts_updated: merge.accounts_updated,
                     secrets_added: merge.secrets_added,
                     secrets_updated: merge.secrets_updated,
+                    profiles_removed: merge.profiles_removed,
+                    groups_removed: merge.groups_removed,
+                    accounts_removed: merge.accounts_removed,
+                    settings_updated: merge.settings_updated,
+                    tombstones_updated: merge.tombstones_updated,
                     message: t!(
                         "sync_core.restore_summary",
                         profiles = merge.profiles_added,
@@ -335,9 +356,32 @@ impl SyncFlow {
     /// Merge a remote payload into local state idempotently (FR-R02).
     ///
     /// Entries are matched by stable UUID; existing entries are updated,
-    /// new entries are appended. Returns the merged payload.
+    /// new entries are appended. Tombstones from either side remove matching
+    /// entries so deletions propagate instead of resurrecting deleted items.
     pub fn merge_payloads(local: &mut SyncPayload, remote: &SyncPayload) -> MergeReport {
         let mut report = MergeReport::default();
+
+        // Union deletion tombstones from both sides, keeping the newest record
+        // for each entity id.
+        let tombstones_before = local.tombstones.clone();
+        for remote_tombstone in &remote.tombstones {
+            if let Some(existing) = local
+                .tombstones
+                .iter_mut()
+                .find(|t| t.kind == remote_tombstone.kind && t.id == remote_tombstone.id)
+            {
+                if remote_tombstone.is_newer_than(existing) {
+                    *existing = remote_tombstone.clone();
+                }
+            } else {
+                local.tombstones.push(remote_tombstone.clone());
+            }
+        }
+        report.tombstones_updated = local.tombstones != tombstones_before;
+
+        let local_profile_ids: HashSet<uuid::Uuid> = local.profiles.iter().map(|p| p.id).collect();
+        let local_group_ids: HashSet<uuid::Uuid> = local.groups.iter().map(|g| g.id).collect();
+        let local_account_ids: HashSet<uuid::Uuid> = local.accounts.iter().map(|a| a.id).collect();
 
         // Merge groups by id.
         for remote_group in &remote.groups {
@@ -406,6 +450,79 @@ impl SyncFlow {
             }
         }
 
+        // Merge settings: last local change wins. Equal timestamps fall back
+        // to comparing contents so legacy snapshots (missing `updated_at`)
+        // still restore their settings to a fresh device.
+        match (&mut local.settings, &remote.settings) {
+            (Some(local_settings), Some(remote_settings)) => {
+                let remote_wins = remote_settings.updated_at > local_settings.updated_at
+                    || (remote_settings.updated_at == local_settings.updated_at
+                        && remote_settings != local_settings);
+                if remote_wins {
+                    *local_settings = remote_settings.clone();
+                    report.settings_updated = true;
+                }
+            }
+            (None, Some(remote_settings)) => {
+                local.settings = Some(remote_settings.clone());
+                report.settings_updated = true;
+            }
+            _ => {}
+        }
+
+        // Apply tombstones after merging so deletions win over pending edits.
+        let deleted_profile_ids: HashSet<uuid::Uuid> = local
+            .tombstones
+            .iter()
+            .filter(|t| t.kind == crate::models::TombstoneKind::Profile)
+            .map(|t| t.id)
+            .collect();
+        local
+            .profiles
+            .retain(|profile| !deleted_profile_ids.contains(&profile.id));
+        report.profiles_removed = local_profile_ids
+            .iter()
+            .filter(|id| deleted_profile_ids.contains(id))
+            .count();
+
+        let deleted_group_ids: HashSet<uuid::Uuid> = local
+            .tombstones
+            .iter()
+            .filter(|t| t.kind == crate::models::TombstoneKind::Group)
+            .map(|t| t.id)
+            .collect();
+        local
+            .groups
+            .retain(|group| !deleted_group_ids.contains(&group.id));
+        report.groups_removed = local_group_ids
+            .iter()
+            .filter(|id| deleted_group_ids.contains(id))
+            .count();
+        for profile in &mut local.profiles {
+            if let Some(group_id) = profile.group_id {
+                if deleted_group_ids.contains(&group_id) {
+                    profile.group_id = None;
+                }
+            }
+        }
+
+        let deleted_account_ids: HashSet<uuid::Uuid> = local
+            .tombstones
+            .iter()
+            .filter(|t| t.kind == crate::models::TombstoneKind::Account)
+            .map(|t| t.id)
+            .collect();
+        local
+            .accounts
+            .retain(|account| !deleted_account_ids.contains(&account.id));
+        local
+            .secrets
+            .retain(|secret| !deleted_account_ids.contains(&secret.id));
+        report.accounts_removed = local_account_ids
+            .iter()
+            .filter(|id| deleted_account_ids.contains(id))
+            .count();
+
         report
     }
 
@@ -429,6 +546,11 @@ pub struct RestoreReport {
     pub accounts_updated: usize,
     pub secrets_added: usize,
     pub secrets_updated: usize,
+    pub profiles_removed: usize,
+    pub groups_removed: usize,
+    pub accounts_removed: usize,
+    pub settings_updated: bool,
+    pub tombstones_updated: bool,
     pub message: String,
 }
 
@@ -457,6 +579,11 @@ pub struct MergeReport {
     pub accounts_updated: usize,
     pub secrets_added: usize,
     pub secrets_updated: usize,
+    pub profiles_removed: usize,
+    pub groups_removed: usize,
+    pub accounts_removed: usize,
+    pub settings_updated: bool,
+    pub tombstones_updated: bool,
 }
 
 #[cfg(test)]
@@ -746,8 +873,7 @@ mod tests {
         use tabby_core::profile::Profile;
 
         let mut local = SyncPayload::new();
-        let mut local_profile =
-            Profile::new_ssh("Box".to_string(), "example.com".to_string());
+        let mut local_profile = Profile::new_ssh("Box".to_string(), "example.com".to_string());
         let profile_id = local_profile.id;
         local_profile.icon = Some("linux".to_string());
         local.profiles.push(local_profile);
@@ -834,5 +960,123 @@ mod tests {
         assert_eq!(report.groups_added, 0);
         assert_eq!(local.groups.len(), 1);
         assert_eq!(local.groups[0].name, "New Name");
+    }
+    #[test]
+    fn test_merge_payloads_settings_last_write_wins() {
+        let mut local = SyncPayload::new();
+        let mut local_settings = tabby_settings::AppSettings::default();
+        local_settings.terminal.line_height = 1.5;
+        local_settings.updated_at = 10;
+        local.settings = Some(local_settings);
+
+        let mut remote = SyncPayload::new();
+        let mut remote_settings = tabby_settings::AppSettings::default();
+        remote_settings.terminal.line_height = 2.0;
+        remote_settings.updated_at = 20;
+        remote.settings = Some(remote_settings);
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert!(report.settings_updated);
+        assert_eq!(local.settings.as_ref().unwrap().terminal.line_height, 2.0);
+
+        let mut older_remote = SyncPayload::new();
+        let mut older_settings = tabby_settings::AppSettings::default();
+        older_settings.terminal.line_height = 1.1;
+        older_settings.updated_at = 30;
+        older_remote.settings = Some(older_settings);
+        let report = SyncFlow::merge_payloads(&mut local, &older_remote);
+        assert!(report.settings_updated);
+        assert_eq!(local.settings.as_ref().unwrap().terminal.line_height, 1.1);
+
+        let mut stale_remote = SyncPayload::new();
+        let mut stale_settings = tabby_settings::AppSettings::default();
+        stale_settings.terminal.line_height = 1.0;
+        stale_settings.updated_at = 5;
+        stale_remote.settings = Some(stale_settings);
+        let report = SyncFlow::merge_payloads(&mut local, &stale_remote);
+        assert!(!report.settings_updated);
+        assert_eq!(local.settings.as_ref().unwrap().terminal.line_height, 1.1);
+    }
+
+    #[test]
+    fn test_merge_payloads_adopts_remote_settings_when_local_missing() {
+        let mut local = SyncPayload::new();
+        let mut remote = SyncPayload::new();
+        let mut remote_settings = tabby_settings::AppSettings::default();
+        remote_settings.appearance.theme = "light".to_string();
+        remote.settings = Some(remote_settings);
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert!(report.settings_updated);
+        assert_eq!(local.settings.as_ref().unwrap().appearance.theme, "light");
+    }
+
+    #[test]
+    fn test_merge_payloads_local_deletion_removes_remote_profile() {
+        use crate::models::{Tombstone, TombstoneKind};
+        use tabby_core::profile::Profile;
+
+        let mut local = SyncPayload::new();
+        let profile_id = uuid::Uuid::new_v4();
+        local
+            .tombstones
+            .push(Tombstone::new(TombstoneKind::Profile, profile_id));
+
+        let mut remote = SyncPayload::new();
+        let mut remote_profile = Profile::new_ssh("Box".to_string(), "example.com".to_string());
+        remote_profile.id = profile_id;
+        remote.profiles.push(remote_profile);
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert!(local.profiles.is_empty());
+        assert_eq!(local.tombstones.len(), 1);
+        assert_eq!(report.profiles_removed, 0);
+    }
+
+    #[test]
+    fn test_merge_payloads_remote_tombstone_removes_local_profile() {
+        use crate::models::{Tombstone, TombstoneKind};
+        use tabby_core::profile::Profile;
+
+        let mut local = SyncPayload::new();
+        let profile = Profile::new_ssh("Box".to_string(), "example.com".to_string());
+        let profile_id = profile.id;
+        local.profiles.push(profile);
+
+        let mut remote = SyncPayload::new();
+        remote
+            .tombstones
+            .push(Tombstone::new(TombstoneKind::Profile, profile_id));
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert!(local.profiles.is_empty());
+        assert_eq!(report.profiles_removed, 1);
+        assert!(report.tombstones_updated);
+        assert_eq!(local.tombstones.len(), 1);
+    }
+
+    #[test]
+    fn test_merge_payloads_account_tombstone_removes_account_and_secret() {
+        use crate::models::{Account, SecretKind, SecretRecord, Tombstone, TombstoneKind};
+
+        let mut local = SyncPayload::new();
+        let account = Account::new("Ops".to_string(), "deploy".to_string());
+        let account_id = account.id;
+        local.accounts.push(account);
+        local
+            .secrets
+            .push(SecretRecord::new(SecretKind::Password, vec![1, 2, 3]));
+
+        let mut remote = SyncPayload::new();
+        let mut tombstone = Tombstone::new(TombstoneKind::Account, account_id);
+        tombstone.deleted_at = "2026-01-01T00:00:00+00:00".to_string();
+        remote.tombstones.push(tombstone);
+        // Ensure the secret id matches the account id for this test fixture.
+        local.secrets[0].id = account_id;
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert!(local.accounts.is_empty());
+        assert!(local.secrets.is_empty());
+        assert_eq!(report.accounts_removed, 1);
     }
 }

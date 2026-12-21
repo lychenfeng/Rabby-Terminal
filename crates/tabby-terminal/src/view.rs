@@ -87,7 +87,7 @@ impl Default for TerminalViewConfig {
         Self {
             font_family: SharedString::new_static("Menlo"),
             font_size: 14.0,
-            line_height: 1.4,
+            line_height: 1.8,
             padding: 4.0,
             cursor_shape: CursorShapeKind::Block,
             cursor_blink: true,

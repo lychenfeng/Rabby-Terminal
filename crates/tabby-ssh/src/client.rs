@@ -451,7 +451,7 @@ impl SshPendingSession {
     /// Run keyboard-interactive auth, answering each prompt with `respond`.
     pub async fn try_keyboard_interactive(
         &mut self,
-        respond: &dyn Fn(&[client::Prompt]) -> Vec<String>,
+        respond: &(dyn Fn(&[client::Prompt]) -> Vec<String> + Sync),
     ) -> Result<bool> {
         let mut response = match self
             .handle

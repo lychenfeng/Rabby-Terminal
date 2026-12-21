@@ -35,6 +35,7 @@ pub enum SyncAction {
 pub struct SyncOutcome {
     pub message: String,
     pub state_changed: bool,
+    pub settings_changed: bool,
 }
 
 /// Convert non-secret settings + in-memory credentials into a backend config.
@@ -139,6 +140,11 @@ fn merge_changed(report: &tabby_sync::MergeReport) -> bool {
         || report.accounts_updated > 0
         || report.secrets_added > 0
         || report.secrets_updated > 0
+        || report.profiles_removed > 0
+        || report.groups_removed > 0
+        || report.accounts_removed > 0
+        || report.settings_updated
+        || report.tombstones_updated
 }
 
 /// Execute a sync action on a background runtime. Returns the outcome and the
@@ -163,6 +169,7 @@ pub async fn execute_action(
                 Ok(SyncOutcome {
                     message: t!("sync.status.connection_ok").to_string(),
                     state_changed: false,
+                    settings_changed: false,
                 })
             }
             SyncAction::SyncNow => {
@@ -174,9 +181,10 @@ pub async fn execute_action(
                     .sync(&mut payload)
                     .await
                     .context(t!("sync.error.sync_failed"))?;
-                let (message, state_changed) = match result {
+                let (message, state_changed, settings_changed) = match result {
                     SyncResult::Pushed { .. } => (
                         t!("sync.status.initial_snapshot_uploaded").to_string(),
+                        false,
                         false,
                     ),
                     SyncResult::Merged { report, .. } => (
@@ -192,6 +200,7 @@ pub async fn execute_action(
                             secrets_updated = report.secrets_updated
                         ),
                         merge_changed(&report),
+                        report.settings_updated,
                     ),
                     SyncResult::Pulled { payload: remote } => {
                         let report = SyncFlow::merge_payloads(&mut payload, &remote);
@@ -202,13 +211,17 @@ pub async fn execute_action(
                                 groups = report.groups_added
                             ),
                             merge_changed(&report),
+                            report.settings_updated,
                         )
                     }
-                    SyncResult::UpToDate => (t!("sync.status.up_to_date").to_string(), false),
+                    SyncResult::UpToDate => {
+                        (t!("sync.status.up_to_date").to_string(), false, false)
+                    }
                 };
                 Ok(SyncOutcome {
                     message,
                     state_changed,
+                    settings_changed,
                 })
             }
             SyncAction::Restore => {
@@ -226,10 +239,16 @@ pub async fn execute_action(
                     || report.accounts_added > 0
                     || report.accounts_updated > 0
                     || report.secrets_added > 0
-                    || report.secrets_updated > 0;
+                    || report.secrets_updated > 0
+                    || report.profiles_removed > 0
+                    || report.groups_removed > 0
+                    || report.accounts_removed > 0
+                    || report.settings_updated
+                    || report.tombstones_updated;
                 Ok(SyncOutcome {
                     message: report.message,
                     state_changed,
+                    settings_changed: report.settings_updated,
                 })
             }
         }
@@ -287,6 +306,8 @@ pub fn payload_from_state(state: &crate::home::HomeState) -> SyncPayload {
         groups: state.groups.clone(),
         accounts: Vec::new(),
         secrets: Vec::new(),
+        settings: None,
+        tombstones: Vec::new(),
     }
 }
 
@@ -295,10 +316,14 @@ pub fn build_payload(
     state: &crate::home::HomeState,
     accounts: &[Account],
     secrets: Vec<tabby_sync::SecretRecord>,
+    settings: tabby_settings::AppSettings,
+    tombstones: Vec<tabby_sync::Tombstone>,
 ) -> SyncPayload {
     let mut payload = payload_from_state(state);
     payload.accounts = accounts.to_vec();
     payload.secrets = secrets;
+    payload.settings = Some(settings);
+    payload.tombstones = tombstones;
     payload
 }
 
@@ -515,5 +540,31 @@ mod tests {
         let (result, _) =
             execute_action(SyncAction::Restore, &settings, &wrong, SyncPayload::new()).await;
         assert!(result.is_err());
+    }
+    #[tokio::test]
+    async fn test_execute_action_syncs_newer_remote_settings() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let settings = local_settings(dir.path());
+        let credentials = test_credentials();
+
+        let mut remote_payload = SyncPayload::new();
+        let mut remote_settings = tabby_settings::AppSettings::default();
+        remote_settings.terminal.line_height = 2.2;
+        remote_settings.updated_at = 1_000;
+        remote_payload.settings = Some(remote_settings);
+        let (result, _) =
+            execute_action(SyncAction::SyncNow, &settings, &credentials, remote_payload).await;
+        assert!(result.is_ok());
+
+        let mut local_payload = SyncPayload::new();
+        let mut local_settings = tabby_settings::AppSettings::default();
+        local_settings.updated_at = 500;
+        local_payload.settings = Some(local_settings);
+        let (result, payload_after) =
+            execute_action(SyncAction::SyncNow, &settings, &credentials, local_payload).await;
+        let outcome = result.unwrap();
+        assert!(outcome.settings_changed);
+        let merged = payload_after.settings.unwrap();
+        assert_eq!(merged.terminal.line_height, 2.2);
     }
 }

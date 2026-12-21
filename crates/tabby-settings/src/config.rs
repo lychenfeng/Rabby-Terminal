@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// Application settings
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub terminal: TerminalSettings,
     pub appearance: AppearanceSettings,
@@ -13,6 +13,10 @@ pub struct AppSettings {
     pub sync: SyncSettings,
     #[serde(default)]
     pub mcp: tabby_core::mcp::McpSettings,
+    /// Unix timestamp in milliseconds of the last local settings change,
+    /// used to resolve setting conflicts during sync.
+    #[serde(default)]
+    pub updated_at: u64,
 }
 
 impl Default for AppSettings {
@@ -24,6 +28,7 @@ impl Default for AppSettings {
             general: GeneralSettings::default(),
             sync: SyncSettings::default(),
             mcp: tabby_core::mcp::McpSettings::default(),
+            updated_at: 0,
         }
     }
 }
@@ -34,7 +39,7 @@ impl Default for AppSettings {
 /// password/token, S3 access/secret keys) live in the OS keychain via
 /// `tabby_sync::store_secret`, and the master password is never persisted by
 /// default (FR-E02, FR-E05, FR-E06).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncSettings {
     /// Master switch for sync (status bar shows enabled/disabled).
     #[serde(default)]
@@ -110,7 +115,7 @@ impl Default for SyncSettings {
 }
 
 /// Terminal settings
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerminalSettings {
     pub font_family: String,
     pub font_size: f32,
@@ -124,7 +129,7 @@ pub struct TerminalSettings {
 }
 
 fn default_line_height() -> f32 {
-    1.4
+    1.8
 }
 
 impl Default for TerminalSettings {
@@ -142,7 +147,7 @@ impl Default for TerminalSettings {
 }
 
 /// Appearance settings
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppearanceSettings {
     pub theme: String,
     pub tab_position: String,
@@ -164,7 +169,7 @@ impl Default for AppearanceSettings {
 }
 
 /// SSH settings
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SshSettings {
     pub default_port: u16,
     pub default_username: String,
@@ -186,7 +191,7 @@ impl Default for SshSettings {
 }
 
 /// General settings
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GeneralSettings {
     pub language: String,
     pub auto_update: bool,
@@ -289,6 +294,19 @@ impl SettingsManager {
         &mut self.settings
     }
 
+    /// Record that the settings were changed locally so sync can resolve
+    /// conflicts using last-write-wins.
+    pub fn touch(&mut self) {
+        self.settings.updated_at = now_millis();
+    }
+
+    /// Replace settings with a synced copy, preserving its `updated_at`
+    /// timestamp, and persist them.
+    pub fn apply_synced(&mut self, settings: AppSettings) -> anyhow::Result<()> {
+        self.settings = settings;
+        self.save()
+    }
+
     /// Update terminal settings
     pub fn update_terminal(&mut self, settings: TerminalSettings) {
         self.settings.terminal = settings;
@@ -315,6 +333,13 @@ impl SettingsManager {
     }
 }
 
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 impl Default for SettingsManager {
     fn default() -> Self {
         Self::new()
@@ -330,7 +355,7 @@ mod tests {
     fn test_settings_creation() {
         let settings = AppSettings::default();
         assert_eq!(settings.terminal.font_size, 14.0);
-        assert_eq!(settings.terminal.line_height, 1.4);
+        assert_eq!(settings.terminal.line_height, 1.8);
         assert_eq!(settings.ssh.default_port, 22);
     }
 
@@ -344,7 +369,7 @@ mod tests {
         }
         std::fs::write(&path, serde_yaml::to_string(&value).unwrap()).unwrap();
         let loaded = SettingsManager::from_file(path).unwrap();
-        assert_eq!(loaded.settings().terminal.line_height, 1.4);
+        assert_eq!(loaded.settings().terminal.line_height, 1.8);
     }
 
     #[test]

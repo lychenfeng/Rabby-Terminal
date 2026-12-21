@@ -38,7 +38,7 @@ pub const DEFAULT_MCP_DENY: &[&str] = &[
 ];
 
 /// Settings for the embedded MCP server (`settings.yaml` → `mcp`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpSettings {
     /// Master switch. Off by default; enabling starts the loopback HTTP server.

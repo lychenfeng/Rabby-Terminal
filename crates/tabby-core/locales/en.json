@@ -467,7 +467,8 @@
     "tab": {
       "local_terminal": "Local terminal",
       "home": "⌂ Home",
-      "new": "+ New tab"
+      "new": "+ New tab",
+      "clone": "Clone"
     },
     "error": {
       "local_shell_failed": "Failed to start local shell: {error}",
@@ -482,6 +483,7 @@
     },
     "ssh": {
       "connecting": "Connecting to {user}@{host}:{port} ...",
+      "reusing": "Reusing SSH connection to {user}@{host}:{port} ...",
       "password_title": "SSH password rejected",
       "password_prompt": "The server rejected the password for {user}@{host}:{port}. Enter the password again:",
       "password_placeholder": "SSH password",
@@ -513,6 +515,7 @@
       "ssh_runtime": "Failed to start SSH runtime: {error}",
       "connect": "Connection failed: {error}",
       "open_shell": "Failed to open remote terminal: {error}",
+      "reuse_unavailable": "The original SSH session is unavailable",
       "no_credentials": "No password or private key configured (enter a password or key path in the connection, or place id_ed25519 / id_rsa under ~/.ssh)",
       "serial_open": "Failed to open serial port: {error}",
       "serial_write": "Failed to write to serial port: {error}",

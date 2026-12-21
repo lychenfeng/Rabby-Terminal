@@ -37,7 +37,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
 use crate::home::HomeView;
-use crate::session::{self, SessionCommand, SessionOutput, SshLaunchConfig};
+use crate::session::{self, SessionCommand, SessionOutput, SharedSshConnection, SshLaunchConfig};
 use crate::settings::{SettingsEvent, SettingsView};
 use crate::sftp_session::{self, SftpCommand, SftpRefresh, SftpResponse};
 use crate::sftp_view::SftpView;
@@ -168,6 +168,8 @@ enum TabSession {
     },
     Ssh {
         commands: UnboundedSender<SessionCommand>,
+        /// Connection shared with any tabs cloned from this one.
+        shared: Arc<SharedSshConnection>,
     },
     Serial {
         commands: UnboundedSender<SessionCommand>,
@@ -194,6 +196,13 @@ impl TabSession {
         }
     }
 
+    fn ssh_shared(&self) -> Option<&Arc<SharedSshConnection>> {
+        match self {
+            TabSession::Ssh { shared, .. } => Some(shared),
+            _ => None,
+        }
+    }
+
     fn shutdown(&self) {
         match self {
             TabSession::Local { session } => {
@@ -201,7 +210,7 @@ impl TabSession {
                     session.shutdown();
                 }
             }
-            TabSession::Ssh { commands }
+            TabSession::Ssh { commands, .. }
             | TabSession::Serial { commands }
             | TabSession::Telnet { commands } => {
                 let _ = commands.send(SessionCommand::Shutdown);
@@ -224,6 +233,8 @@ struct TabEntry {
     title: SharedString,
     content: TabContent,
     session: TabSession,
+    /// Profile this tab was opened from, if any; used to clone the tab.
+    profile: Option<Profile>,
     /// Resolved SSH profile for SSH terminal tabs (used by the tab menu to open SFTP).
     ssh_profile: Option<Profile>,
     /// Launch config for SSH terminal tabs, used by MCP `run_command` to open
@@ -372,18 +383,20 @@ impl WorkspaceView {
     /// Returns the id of the newly opened tab.
     pub fn open_profile(&mut self, profile: &Profile, cx: &mut Context<Self>) -> Uuid {
         let title = profile.name.clone();
-        let tab = match &profile.options {
+        let mut tab = match &profile.options {
             ProfileOptions::Local { command } => self.build_local_tab(title, command.clone(), cx),
             ProfileOptions::Ssh(_) => self.build_ssh_tab(profile, title, cx),
             ProfileOptions::Serial(_) => self.build_serial_tab(profile, title, cx),
             ProfileOptions::Telnet(_) => self.build_telnet_tab(profile, title, cx),
         };
+        tab.profile = Some(profile.clone());
         self.push_tab(tab, cx)
     }
 
     /// Open a new SFTP browser tab for the given SSH profile.
     pub fn open_sftp_profile(&mut self, profile: &Profile, cx: &mut Context<Self>) {
-        let tab = self.build_sftp_tab(profile, cx);
+        let mut tab = self.build_sftp_tab(profile, cx);
+        tab.profile = Some(profile.clone());
         self.push_tab(tab, cx);
     }
 
@@ -391,6 +404,40 @@ impl WorkspaceView {
     pub fn new_tab(&mut self, cx: &mut Context<Self>) -> Uuid {
         let tab = self.build_local_tab(t!("workspace.tab.local_terminal").to_string(), None, cx);
         self.push_tab(tab, cx)
+    }
+
+    /// Duplicate a tab. SSH tabs reuse the source tab's authenticated
+    /// connection and only open a new shell channel; other tabs reopen from
+    /// the same profile. Returns the new tab's id.
+    pub fn clone_tab(&mut self, id: Uuid, cx: &mut Context<Self>) -> Option<Uuid> {
+        let tab = self.tabs.iter().find(|tab| tab.id == id)?;
+        let is_sftp = matches!(tab.content, TabContent::Sftp(_));
+        let profile = tab.profile.clone();
+        let title = tab.title.to_string();
+        let shared = tab.session.ssh_shared().cloned();
+        let cloned_profile = profile.clone();
+
+        let mut cloned = match (profile, shared, is_sftp) {
+            (Some(profile), Some(shared), false) => {
+                self.build_ssh_tab_reusing(&profile, title, shared, cx)
+            }
+            (Some(profile), _, true) => self.build_sftp_tab(&profile, cx),
+            (Some(profile), _, false) => {
+                let name = profile.name.clone();
+                match &profile.options {
+                    ProfileOptions::Local { command } => {
+                        self.build_local_tab(name, command.clone(), cx)
+                    }
+                    ProfileOptions::Ssh(_) => self.build_ssh_tab(&profile, name, cx),
+                    ProfileOptions::Serial(_) => self.build_serial_tab(&profile, name, cx),
+                    ProfileOptions::Telnet(_) => self.build_telnet_tab(&profile, name, cx),
+                }
+            }
+            (None, _, false) => self.build_local_tab(title, None, cx),
+            (None, _, true) => return None,
+        };
+        cloned.profile = cloned_profile;
+        Some(self.push_tab(cloned, cx))
     }
 
     fn push_tab(&mut self, tab: TabEntry, cx: &mut Context<Self>) -> Uuid {
@@ -480,6 +527,7 @@ impl WorkspaceView {
                     title: SharedString::new(title),
                     content: TabContent::Terminal(terminal),
                     session: TabSession::Local { session },
+                    profile: None,
                     ssh_profile: None,
                     ssh_launch: None,
                     _output_task: Some(output_task),
@@ -502,6 +550,28 @@ impl WorkspaceView {
         title: String,
         cx: &mut Context<Self>,
     ) -> TabEntry {
+        self.build_ssh_tab_with_connection(profile, title, None, cx)
+    }
+
+    /// Clone an SSH tab on the same authenticated connection, opening only a
+    /// new shell channel instead of reconnecting.
+    fn build_ssh_tab_reusing(
+        &mut self,
+        profile: &Profile,
+        title: String,
+        shared: Arc<SharedSshConnection>,
+        cx: &mut Context<Self>,
+    ) -> TabEntry {
+        self.build_ssh_tab_with_connection(profile, title, Some(shared), cx)
+    }
+
+    fn build_ssh_tab_with_connection(
+        &mut self,
+        profile: &Profile,
+        title: String,
+        shared: Option<Arc<SharedSshConnection>>,
+        cx: &mut Context<Self>,
+    ) -> TabEntry {
         let Some(launch) = SshLaunchConfig::from_profile(profile) else {
             return self.build_message_tab(
                 title,
@@ -509,6 +579,8 @@ impl WorkspaceView {
                 cx,
             );
         };
+        let reuse_only = shared.is_some();
+        let shared = shared.unwrap_or_else(|| Arc::new(SharedSshConnection::new()));
 
         let view_config = self.terminal_view_config(cx);
         let scheme = self.terminal_color_scheme(cx);
@@ -516,12 +588,21 @@ impl WorkspaceView {
         let mut core = TerminalCore::with_history(size, &scheme, view_config.scrollback_lines);
         let status = format!(
             "\x1b[38;5;244m{}\x1b[0m\r\n",
-            t!(
-                "workspace.ssh.connecting",
-                user = launch.user,
-                host = launch.host,
-                port = launch.port
-            )
+            if reuse_only {
+                t!(
+                    "workspace.ssh.reusing",
+                    user = launch.user,
+                    host = launch.host,
+                    port = launch.port
+                )
+            } else {
+                t!(
+                    "workspace.ssh.connecting",
+                    user = launch.user,
+                    host = launch.host,
+                    port = launch.port
+                )
+            }
         );
         core.input(status.as_bytes());
 
@@ -537,21 +618,36 @@ impl WorkspaceView {
 
         let worker_output = output_tx.clone();
         let worker_launch = launch.clone();
+        let worker_shared = shared.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("tabby-ssh".into())
-            .spawn(move || session::run_ssh_session(worker_launch, command_rx, output_tx))
-        {
-            let _ = worker_output.send(SessionOutput::Data(
-                format!(
-                    "\r\n\x1b[31m{}\x1b[0m\r\n",
-                    t!("workspace.error.ssh_thread_failed", error = error)
+            .spawn(move || {
+                session::run_ssh_session(
+                    worker_launch,
+                    worker_shared,
+                    reuse_only,
+                    command_rx,
+                    output_tx,
                 )
-                .into_bytes(),
+            })
+        {
+            let message = t!("workspace.error.ssh_thread_failed", error = error);
+            if !reuse_only {
+                shared.fail(message.to_string());
+            }
+            let _ = worker_output.send(SessionOutput::Data(
+                format!("\r\n\x1b[31m{message}\x1b[0m\r\n").into_bytes(),
             ));
         }
 
-        let output_task =
-            Self::spawn_ssh_output_task(&terminal, output_rx, command_tx.clone(), launch.clone(), tab_id, cx);
+        let output_task = Self::spawn_ssh_output_task(
+            &terminal,
+            output_rx,
+            command_tx.clone(),
+            launch.clone(),
+            tab_id,
+            cx,
+        );
 
         TabEntry {
             id: tab_id,
@@ -559,7 +655,9 @@ impl WorkspaceView {
             content: TabContent::Terminal(terminal),
             session: TabSession::Ssh {
                 commands: command_tx,
+                shared,
             },
+            profile: Some(profile.clone()),
             ssh_profile: Some(profile.clone()),
             ssh_launch: Some(launch.clone()),
             _output_task: Some(output_task),
@@ -626,6 +724,7 @@ impl WorkspaceView {
             session: TabSession::Serial {
                 commands: command_tx,
             },
+            profile: None,
             ssh_profile: None,
             ssh_launch: None,
             _output_task: Some(output_task),
@@ -692,6 +791,7 @@ impl WorkspaceView {
             session: TabSession::Telnet {
                 commands: command_tx,
             },
+            profile: None,
             ssh_profile: None,
             ssh_launch: None,
             _output_task: Some(output_task),
@@ -746,6 +846,7 @@ impl WorkspaceView {
             session: TabSession::Sftp {
                 commands: command_tx,
             },
+            profile: None,
             ssh_profile: None,
             ssh_launch: None,
             _output_task: Some(output_task),
@@ -770,6 +871,7 @@ impl WorkspaceView {
             title: SharedString::new(title),
             content: TabContent::Terminal(terminal),
             session: TabSession::None,
+            profile: None,
             ssh_profile: None,
             ssh_launch: None,
             _output_task: None,
@@ -1421,27 +1523,37 @@ impl WorkspaceView {
                     })
                     .suffix(move |_, _| {
                         let mut row = h_flex().gap_1().items_center();
-                        if let Some(profile) = ssh_profile.clone() {
-                            let view_menu = view_suffix.clone();
-                            row = row.child(
-                                Button::new(SharedString::new(format!("tab-menu-{id}")))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Ellipsis)
-                                    .dropdown_menu(move |menu, _, _| {
-                                        let profile = profile.clone();
+                        let view_menu = view_suffix.clone();
+                        let menu_profile = ssh_profile.clone();
+                        row = row.child(
+                            Button::new(SharedString::new(format!("tab-menu-{id}")))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Ellipsis)
+                                .dropdown_menu(move |menu, _, _| {
+                                    let view_menu = view_menu.clone();
+                                    let view_clone = view_menu.clone();
+                                    let mut menu = menu.item(PopupMenuItem::new(
+                                        t!("workspace.tab.clone"),
+                                    ).on_click(move |_, _, cx| {
+                                        view_clone.update(cx, |this, cx| {
+                                            this.clone_tab(id, cx);
+                                        });
+                                    }));
+                                    if let Some(profile) = menu_profile.clone() {
                                         let view_menu = view_menu.clone();
-                                        menu.item(PopupMenuItem::new("SFTP").on_click(
+                                        menu = menu.item(PopupMenuItem::new("SFTP").on_click(
                                             move |_, _, cx| {
                                                 let profile = profile.clone();
                                                 view_menu.update(cx, |this, cx| {
                                                     this.open_sftp_profile(&profile, cx);
                                                 });
                                             },
-                                        ))
-                                    }),
-                            );
-                        }
+                                        ));
+                                    }
+                                    menu
+                                }),
+                        );
                         let view_close = view_suffix.clone();
                         row.child(
                             Button::new(SharedString::new(format!("tab-close-{id}")))
@@ -1517,24 +1629,35 @@ impl WorkspaceView {
             let view_close = view.clone();
             let view_menu = view.clone();
             let mut suffix = h_flex().gap_1().items_center();
-            if let Some(profile) = ssh_profile {
-                suffix = suffix.child(
-                    Button::new(SharedString::new(format!("tab-menu-{id}")))
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Ellipsis)
-                        .dropdown_menu(move |menu, _, _| {
-                            let profile = profile.clone();
+            suffix = suffix.child(
+                Button::new(SharedString::new(format!("tab-menu-{id}")))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Ellipsis)
+                    .dropdown_menu(move |menu, _, _| {
+                        let view_menu = view_menu.clone();
+                        let view_clone = view_menu.clone();
+                        let mut menu = menu.item(PopupMenuItem::new(
+                            t!("workspace.tab.clone"),
+                        ).on_click(move |_, _, cx| {
+                            view_clone.update(cx, |this, cx| {
+                                this.clone_tab(id, cx);
+                            });
+                        }));
+                        if let Some(profile) = ssh_profile.clone() {
                             let view_menu = view_menu.clone();
-                            menu.item(PopupMenuItem::new("SFTP").on_click(move |_, _, cx| {
-                                let profile = profile.clone();
-                                view_menu.update(cx, |this, cx| {
-                                    this.open_sftp_profile(&profile, cx);
-                                });
-                            }))
-                        }),
-                );
-            }
+                            menu = menu.item(PopupMenuItem::new("SFTP").on_click(
+                                move |_, _, cx| {
+                                    let profile = profile.clone();
+                                    view_menu.update(cx, |this, cx| {
+                                        this.open_sftp_profile(&profile, cx);
+                                    });
+                                },
+                            ));
+                        }
+                        menu
+                    }),
+            );
             suffix = suffix.child(
                 Button::new(SharedString::new(format!("tab-close-{id}")))
                     .ghost()

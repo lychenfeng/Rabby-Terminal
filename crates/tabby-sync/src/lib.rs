@@ -17,7 +17,7 @@ pub use layout::{
 };
 pub use models::{
     Account, AccountAuthType, DeviceInfo, Group, Manifest, ManifestKdf, SecretKind, SecretRecord,
-    SyncPayload,
+    SyncPayload, Tombstone, TombstoneKind,
 };
 pub use s3::S3Backend;
 pub use webdav::WebDavBackend;
