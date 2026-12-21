@@ -41,7 +41,7 @@ impl Updater {
                 .or_else(|_| std::env::var("TABBY_UPDATE_REPO"))
                 .unwrap_or_else(|_| DEFAULT_REPO_NAME.to_string()),
             bin_name: "rabby-terminal".to_string(),
-            current_version: env!("CARGO_PKG_VERSION").to_string(),
+            current_version: env!("RABBY_VERSION").to_string(),
         }
     }
 
@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn test_updater_new() {
         let updater = Updater::new();
-        assert_eq!(updater.current_version(), env!("CARGO_PKG_VERSION"));
+        assert_eq!(updater.current_version(), env!("RABBY_VERSION"));
         assert_eq!(updater.owner, DEFAULT_REPO_OWNER);
         assert_eq!(updater.repo, DEFAULT_REPO_NAME);
     }

@@ -129,6 +129,8 @@ gitlab-runner register \
 
 ## 发布一个版本
 
+- 应用内显示的版本号（标签栏角落、MCP serverInfo、自动更新当前版本）由 `build_version.rs` 在编译时解析：优先取 `CI_COMMIT_TAG` / `GITHUB_REF=refs/tags/<tag>`，其次取 `git describe --tags --exact-match`，最后回退到 `Cargo.toml` 的 `[workspace.package] version`（会去掉前导 `v`）。因此打 `v0.0.1` 标签构建出的应用就显示 `v0.0.1`。
+
 1. 修改 `Cargo.toml` 中 `[workspace.package] version`（例如 `0.1.0` → `0.2.0`），提交并推送到 `main`。
 2. 打标签并推送：
    ```bash

@@ -280,7 +280,7 @@ impl ServerHandler for RabbyMcpServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(
                 "rabby-terminal",
-                env!("CARGO_PKG_VERSION"),
+                env!("RABBY_VERSION"),
             ))
             .with_instructions(
                 "Rabby Terminal MCP server. Tools operate on the running terminal app. \

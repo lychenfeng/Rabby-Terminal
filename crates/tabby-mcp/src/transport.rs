@@ -179,7 +179,7 @@ async fn health(State(state): State<AuthState>) -> impl IntoResponse {
     axum::Json(serde_json::json!({
         "ok": true,
         "name": "rabby-terminal",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": env!("RABBY_VERSION"),
         "auth": !state.token.is_empty(),
     }))
 }

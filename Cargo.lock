@@ -9430,7 +9430,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-app"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -9463,7 +9463,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -9488,7 +9488,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-local"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "portable-pty",
@@ -9501,7 +9501,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-mcp"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -9520,7 +9520,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-serial"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -9534,7 +9534,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-settings"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -9548,7 +9548,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-ssh"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -9568,7 +9568,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-sync"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -9595,7 +9595,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-telnet"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -9609,7 +9609,7 @@ dependencies = [
 
 [[package]]
 name = "tabby-terminal"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

@@ -1791,7 +1791,7 @@ impl WorkspaceView {
                             div()
                                 .text_color(cx.theme().muted_foreground)
                                 .text_xs()
-                                .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                                .child(format!("v{}", env!("RABBY_VERSION"))),
                         ),
                 )
                 .into_any_element();
@@ -2045,7 +2045,7 @@ impl WorkspaceView {
                     .text_color(cx.theme().muted_foreground)
                     .text_xs()
                     .flex_none()
-                    .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                    .child(format!("v{}", env!("RABBY_VERSION"))),
             )
             .into_any_element()
     }
