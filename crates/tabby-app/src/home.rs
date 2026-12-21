@@ -2244,6 +2244,8 @@ impl HomeView {
                     ))
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_color(cx.theme().foreground)
                             .text_base()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
@@ -2319,7 +2321,13 @@ impl HomeView {
                 false,
                 cx.theme().primary,
             ))
-            .child(div().text_base().child(conn.profile.name.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_base()
+                    .child(conn.profile.name.clone()),
+            )
             .child(
                 Label::new(conn.summary())
                     .text_sm()

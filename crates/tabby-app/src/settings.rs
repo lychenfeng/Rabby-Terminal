@@ -1350,6 +1350,30 @@ impl SettingsView {
         Ok(())
     }
 
+    /// Unlock the account vault and remember the master password in memory for
+    /// this run, so later connects and syncs reuse it without prompting again.
+    pub fn unlock_and_remember(
+        &mut self,
+        master_password: &str,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        self.account_vault.unlock(master_password)?;
+        self.master_password = master_password.to_string();
+        cx.emit(SettingsEvent::AccountsChanged);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Whether the account vault exists and is still locked.
+    pub fn needs_master_password(&self) -> bool {
+        self.account_vault.file_exists() && !self.account_vault.is_unlocked()
+    }
+
+    /// The master password kept in memory for this run, if any.
+    pub fn remembered_master_password(&self) -> &str {
+        &self.master_password
+    }
+
     /// Resolve a profile's selected account using the unlocked vault.
     pub fn resolve_profile_account(&self, profile: &Profile) -> anyhow::Result<Profile> {
         if !self.account_vault.is_unlocked() {
@@ -1376,6 +1400,7 @@ impl SettingsView {
         let existed = self.account_vault.file_exists();
         match self.account_vault.unlock(&password) {
             Ok(()) => {
+                self.master_password = password.clone();
                 self.vault_password_input
                     .update(cx, |state, cx| state.set_value("", window, cx));
                 self.account_editing_id = None;
@@ -1399,6 +1424,9 @@ impl SettingsView {
 
     fn lock_account_vault(&mut self, cx: &mut Context<Self>) {
         self.account_vault.lock();
+        // An explicit lock also revokes the remembered master password, so a
+        // later connect does not silently unlock the vault again.
+        self.master_password.clear();
         self.account_editing_id = None;
         self.account_status = Some((t!("settings.status.vault_locked").to_string(), false));
         cx.emit(SettingsEvent::AccountsChanged);

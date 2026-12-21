@@ -1,8 +1,19 @@
 use gpui_kit::application;
-use gpui_kit::{
-    prelude::*, px, App, Bounds, Context, Entity, Subscription, Window, WindowBounds, WindowOptions,
+use gpui_kit::component::{
+    alert::Alert,
+    button::{Button, ButtonVariants},
+    dialog::{DialogClose, DialogFooter},
+    input::{Input, InputState},
+    label::Label,
+    v_flex, WindowExt,
 };
+use gpui_kit::{
+    prelude::*, px, App, Bounds, Context, Entity, Focusable, Subscription, Window, WindowBounds,
+    WindowOptions,
+};
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::rc::Rc;
 use tabby_core::config::{self, AppConfig};
 use tabby_core::i18n;
 use tabby_core::profile::{Profile, ProfileOptions};
@@ -13,6 +24,13 @@ use workspace::WorkspaceView;
 use home::{HomeEvent, HomeView, SyncStatusInfo};
 use settings::{SettingsEvent, SettingsSyncRequest, SettingsView};
 use sync_service::{SyncAction, SyncCredentials};
+
+/// What to open once a connection's saved account has been resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenKind {
+    Connect,
+    Sftp,
+}
 
 mod account_service;
 mod choice;
@@ -126,42 +144,10 @@ impl TabbyApp {
         let home_subscription =
             cx.subscribe(&home, |this, _home, event: &HomeEvent, cx| match event {
                 HomeEvent::Connect(profile) => {
-                    match this.settings_view.read(cx).resolve_profile_account(profile) {
-                        Ok(resolved) => {
-                            this.workspace.update(cx, |workspace, cx| {
-                                workspace.open_profile(&resolved, cx);
-                            });
-                        }
-                        Err(error) => {
-                            let message = t!(
-                                "app.error.saved_account_unavailable",
-                                error = format!("{error:#}")
-                            );
-                            tracing::warn!("{message}");
-                            this.home.update(cx, |home, cx| {
-                                home.set_status_message(message, cx);
-                            });
-                        }
-                    }
+                    this.connect_with_account(profile, cx);
                 }
                 HomeEvent::OpenSftp(profile) => {
-                    match this.settings_view.read(cx).resolve_profile_account(profile) {
-                        Ok(resolved) => {
-                            this.workspace.update(cx, |workspace, cx| {
-                                workspace.open_sftp_profile(&resolved, cx);
-                            });
-                        }
-                        Err(error) => {
-                            let message = t!(
-                                "app.error.saved_account_unavailable",
-                                error = format!("{error:#}")
-                            );
-                            tracing::warn!("{message}");
-                            this.home.update(cx, |home, cx| {
-                                home.set_status_message(message, cx);
-                            });
-                        }
-                    }
+                    this.sftp_with_account(profile, cx);
                 }
                 HomeEvent::OpenSettings => {
                     this.workspace
@@ -485,6 +471,195 @@ impl TabbyApp {
         }
     }
 
+    /// Resolve a profile's saved account and open it as a terminal tab.
+    fn connect_with_account(&mut self, profile: &Profile, cx: &mut Context<Self>) {
+        self.resolve_or_prompt(profile, OpenKind::Connect, cx);
+    }
+
+    /// Resolve a profile's saved account and open it as an SFTP tab.
+    fn sftp_with_account(&mut self, profile: &Profile, cx: &mut Context<Self>) {
+        self.resolve_or_prompt(profile, OpenKind::Sftp, cx);
+    }
+
+    /// Resolve a profile against the account vault, opening the resulting
+    /// connection once the credentials are available. When the account vault
+    /// is locked but a master password was already remembered in this run, it
+    /// unlocks silently; otherwise it asks the user for the password first.
+    /// Profiles that do not reference a saved account never need the vault.
+    fn resolve_or_prompt(&mut self, profile: &Profile, kind: OpenKind, cx: &mut Context<Self>) {
+        let uses_saved_account = matches!(
+            &profile.options,
+            ProfileOptions::Ssh(ssh) if ssh.account_id.is_some()
+        );
+        if !uses_saved_account || !self.settings_view.read(cx).needs_master_password() {
+            self.open_resolved_profile(profile, kind, cx);
+            return;
+        }
+        let remembered = self
+            .settings_view
+            .read(cx)
+            .remembered_master_password()
+            .to_string();
+        if !remembered.is_empty() {
+            let unlocked = self
+                .settings_view
+                .update(cx, |view, cx| view.unlock_and_remember(&remembered, cx))
+                .is_ok();
+            if unlocked {
+                self.open_resolved_profile(profile, kind, cx);
+                return;
+            }
+        }
+        self.prompt_master_password(profile, kind, cx);
+    }
+
+    /// Open the profile after its saved account has been resolved.
+    fn open_resolved_profile(&mut self, profile: &Profile, kind: OpenKind, cx: &mut Context<Self>) {
+        match self.settings_view.read(cx).resolve_profile_account(profile) {
+            Ok(resolved) => match kind {
+                OpenKind::Connect => {
+                    self.workspace
+                        .update(cx, |workspace, cx| workspace.open_profile(&resolved, cx));
+                }
+                OpenKind::Sftp => {
+                    self.workspace.update(cx, |workspace, cx| {
+                        workspace.open_sftp_profile(&resolved, cx);
+                    });
+                }
+            },
+            Err(error) => {
+                let message = t!(
+                    "app.error.saved_account_unavailable",
+                    error = format!("{error:#}")
+                );
+                tracing::warn!("{message}");
+                self.home
+                    .update(cx, |home, cx| home.set_status_message(message, cx));
+            }
+        }
+    }
+
+    /// Ask for the master password, then unlock and continue the connection.
+    fn prompt_master_password(
+        &mut self,
+        profile: &Profile,
+        kind: OpenKind,
+        cx: &mut Context<Self>,
+    ) {
+        let initial_focus = Cell::new(true);
+        let error: Rc<RefCell<Option<String>>> = Default::default();
+        let app = cx.entity();
+        let profile = profile.clone();
+
+        let entity_id = cx.entity_id();
+        cx.with_window(entity_id, |window, cx| {
+            // A dedicated input for this prompt: reusing the settings page's
+            // input would let its Enter subscription unlock and clear the field
+            // before this dialog's confirm handler reads the password.
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(t!("settings.accounts.placeholder.master_password"))
+                    .masked(true)
+            });
+            let app = app.clone();
+            let profile = profile.clone();
+            let error = error.clone();
+            window.open_dialog(cx, move |dialog, window, cx| {
+                if initial_focus.replace(false) {
+                    let handle = input.focus_handle(cx);
+                    handle.focus(window, cx);
+                }
+                let submit = app.clone();
+                let submit_input = input.clone();
+                let profile_for_click = profile.clone();
+                let ok_submit = app.clone();
+                let ok_input = input.clone();
+                let ok_profile = profile.clone();
+                let error_for_click = error.clone();
+                let error_for_ok = error.clone();
+                let message = error.borrow().clone();
+                dialog
+                    .title(t!("settings.accounts.title_locked"))
+                    .w(px(340.0))
+                    .child(
+                        v_flex()
+                            .gap_3()
+                            .child(Label::new(t!("settings.accounts.hint_locked")))
+                            .child(Input::new(&input))
+                            .when_some(message, |el, error| {
+                                el.child(Alert::error("master-password-error", error))
+                            }),
+                    )
+                    .footer(
+                        DialogFooter::new()
+                            .child(
+                                DialogClose::new().trigger(|button| {
+                                    button.label(t!("home.common.cancel")).outline()
+                                }),
+                            )
+                            .child(
+                                Button::new("master-password-unlock")
+                                    .label(t!("settings.accounts.unlock_button"))
+                                    .primary()
+                                    .on_click(move |_, window, cx| {
+                                        let outcome = submit_master_password(
+                                            &submit,
+                                            &submit_input,
+                                            kind,
+                                            profile_for_click.clone(),
+                                            cx,
+                                        );
+                                        if outcome.is_ok() {
+                                            window.close_dialog(cx);
+                                        } else {
+                                            *error_for_click.borrow_mut() = outcome.err();
+                                            window.refresh();
+                                        }
+                                    }),
+                            ),
+                    )
+                    .on_ok(move |_, window, cx| {
+                        let outcome = submit_master_password(
+                            &ok_submit,
+                            &ok_input,
+                            kind,
+                            ok_profile.clone(),
+                            cx,
+                        );
+                        if let Err(message) = outcome {
+                            *error_for_ok.borrow_mut() = Some(message);
+                            window.refresh();
+                            return false;
+                        }
+                        true
+                    })
+            });
+        });
+    }
+
+    /// Unlock the vault with the entered master password and continue the
+    /// connection that triggered the prompt. Returns the error to show in the
+    /// dialog when unlocking fails, so the prompt stays open for a retry.
+    fn finish_master_password(
+        &mut self,
+        password: String,
+        kind: OpenKind,
+        profile: Profile,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if password.is_empty() {
+            return Err(t!("settings.error.master_password_required").to_string());
+        }
+        if let Err(error) = self
+            .settings_view
+            .update(cx, |view, cx| view.unlock_and_remember(&password, cx))
+        {
+            return Err(format!("{error:#}"));
+        }
+        self.open_resolved_profile(&profile, kind, cx);
+        Ok(())
+    }
+
     fn open_profile_for_mcp(
         &mut self,
         id_or_name: &str,
@@ -788,6 +963,21 @@ impl TabbyApp {
         })
         .detach();
     }
+}
+
+/// Read the entered master password and hand it to [`TabbyApp::finish_master_password`].
+/// Shared by the dialog's confirm button and its Enter-key handler.
+fn submit_master_password(
+    app: &Entity<TabbyApp>,
+    input: &Entity<InputState>,
+    kind: OpenKind,
+    profile: Profile,
+    cx: &mut App,
+) -> Result<(), String> {
+    let password = input.read(cx).value().to_string();
+    app.update(cx, |this, cx| {
+        this.finish_master_password(password, kind, profile, cx)
+    })
 }
 
 fn default_ssh_profiles() -> Vec<Profile> {
