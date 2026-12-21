@@ -7,10 +7,11 @@ use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
     dialog::{DialogClose, DialogFooter},
-    h_flex,
+    h_flex, h_resizable,
     input::{Input, InputState},
     label::Label,
     menu::{DropdownMenu, PopupMenuItem},
+    resizable_panel,
     sidebar::{
         Sidebar, SidebarCollapsible, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuItem,
     },
@@ -19,8 +20,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     div, prelude::*, px, AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, Subscription,
-    Task, Window,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString, Styled,
+    Subscription, Task, Window,
 };
 use std::sync::{Arc, Mutex};
 use tabby_core::profile::{Profile, ProfileOptions};
@@ -1459,8 +1460,12 @@ impl WorkspaceView {
             return Sidebar::new("workspace-tab-sidebar")
                 .side(if right { Side::Right } else { Side::Left })
                 .collapsible(SidebarCollapsible::None)
-                .w(px(190.0))
+                // The resizable panel owns the width; the sidebar fills it.
+                // Its own hairline is hidden because the resize handle draws
+                // the divider instead.
+                .w_full()
                 .h_full()
+                .border_color(cx.theme().sidebar)
                 .header(
                     SidebarHeader::new().child(
                         h_flex().gap_1().child(crate::icons::app_logo(18.0)).child(
@@ -1674,12 +1679,32 @@ impl Render for WorkspaceView {
             .track_focus(&focus_handle);
         if show_tab_bar {
             let tab_bar = self.render_tab_bar(vertical, right, bottom, cx);
+            // Vertical tab bars keep a user-chosen width, bounded so neither
+            // the sidebar nor the content pane can be crushed.
+            const SIDEBAR_DEFAULT_WIDTH: Pixels = px(190.0);
+            const SIDEBAR_MIN_WIDTH: Pixels = px(140.0);
+            const SIDEBAR_MAX_WIDTH: Pixels = px(360.0);
+            let sidebar_panel = |tab_bar: AnyElement| {
+                resizable_panel()
+                    .size(SIDEBAR_DEFAULT_WIDTH)
+                    .size_range(SIDEBAR_MIN_WIDTH..SIDEBAR_MAX_WIDTH)
+                    .fixed()
+                    .child(tab_bar)
+            };
             match tab_position.as_str() {
                 "left" => {
-                    root = root.flex().flex_row().child(tab_bar).child(content);
+                    root = root.flex().flex_row().child(
+                        h_resizable("workspace-tab-split")
+                            .child(sidebar_panel(tab_bar))
+                            .child(resizable_panel().child(content)),
+                    );
                 }
                 "right" => {
-                    root = root.flex().flex_row().child(content).child(tab_bar);
+                    root = root.flex().flex_row().child(
+                        h_resizable("workspace-tab-split")
+                            .child(resizable_panel().child(content))
+                            .child(sidebar_panel(tab_bar)),
+                    );
                 }
                 "bottom" => {
                     root = root.flex().flex_col().child(content).child(tab_bar);

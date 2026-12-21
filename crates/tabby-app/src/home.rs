@@ -1739,15 +1739,6 @@ impl HomeView {
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().sidebar)
-            .child(
-                h_flex().gap_1().child(crate::icons::app_logo(22.0)).child(
-                    div()
-                        .text_color(cx.theme().primary)
-                        .text_lg()
-                        .font_weight(gpui_kit::FontWeight::BOLD)
-                        .child("Rabby Terminal"),
-                ),
-            )
             .child(div().flex_1())
             .child(
                 Button::new("home-local-terminal")

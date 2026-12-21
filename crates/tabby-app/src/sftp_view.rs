@@ -6,16 +6,17 @@ use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
     dialog::{DialogAction, DialogClose, DialogFooter},
-    h_flex,
+    h_flex, h_resizable,
     input::{Input, InputState},
     label::Label,
+    resizable_panel,
     scroll::ScrollableElement,
     status_bar::StatusBar,
     v_flex, ActiveTheme, Disableable, Icon, Sizable, WindowExt,
 };
 use gpui_kit::{
     div, prelude::*, px, AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, Styled, Window,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, Render, Styled, Window,
 };
 use tabby_core::t;
 use tabby_ssh::SftpEntry;
@@ -1476,12 +1477,22 @@ impl Render for SftpView {
 
         let local_pane = self.render_local_pane(cx);
         let remote_pane = self.render_remote_pane(cx);
-        let body = h_flex()
-            .flex_1()
-            .min_h(px(0.0))
-            .child(div().flex_1().min_w(px(0.0)).h_full().child(local_pane))
-            .child(div().w(px(1.0)).h_full().bg(cx.theme().border))
-            .child(div().flex_1().min_w(px(0.0)).h_full().child(remote_pane));
+        // Both panes stay usable: the divider cannot squeeze either side below
+        // this width.
+        const MIN_PANE_WIDTH: Pixels = px(160.0);
+        let body = div().flex_1().min_h(px(0.0)).min_w(px(0.0)).child(
+            h_resizable("sftp-pane-split")
+                .child(
+                    resizable_panel()
+                        .size_range(MIN_PANE_WIDTH..Pixels::MAX)
+                        .child(div().size_full().min_w(px(0.0)).child(local_pane)),
+                )
+                .child(
+                    resizable_panel()
+                        .size_range(MIN_PANE_WIDTH..Pixels::MAX)
+                        .child(div().size_full().min_w(px(0.0)).child(remote_pane)),
+                ),
+        );
 
         let status_bar = StatusBar::new()
             .left(match &self.status {
