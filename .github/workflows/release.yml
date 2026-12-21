@@ -1,0 +1,156 @@
+name: Release
+
+# Mirrors the GitLab CI "package" + "release" stages:
+#   - push a v* tag: build installers for every platform and publish a GitHub Release
+#   - manual run (workflow_dispatch): build installers only, uploaded as workflow artifacts
+#
+# The packaging scripts in scripts/ci/ are shared with GitLab CI. The GitLab
+# Package Registry upload steps (upload-assets.*) are intentionally not called.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  # Consumed by scripts/ci/package-linux.sh, package-macos.sh and package-windows.ps1.
+  CI_COMMIT_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+  CI_PIPELINE_IID: ${{ github.run_number }}
+  # System libraries needed to compile GPUI / tray-icon / serialport / font-kit on Debian bookworm.
+  LINUX_APT_DEPS: >-
+    build-essential pkg-config cmake clang
+    libfontconfig1-dev libfreetype-dev
+    libgtk-3-dev libayatana-appindicator3-dev
+    libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev
+    libxcb1-dev libxcb-xkb-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev
+    libxcb-render0-dev libxcb-randr0-dev
+    libvulkan-dev libudev-dev libdbus-1-dev libssl-dev libsecret-1-dev
+    git curl ca-certificates
+
+jobs:
+  package-linux-x86_64:
+    name: package (Linux x86_64)
+    runs-on: ubuntu-24.04
+    container: rust:bookworm
+    env:
+      PACKAGE_ARCH: x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends $LINUX_APT_DEPS
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build packages
+        run: bash scripts/ci/package-linux.sh "$PACKAGE_ARCH"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rabby-terminal-linux-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+  package-linux-arm64:
+    name: package (Linux arm64)
+    runs-on: ubuntu-24.04-arm
+    container: rust:bookworm
+    env:
+      PACKAGE_ARCH: aarch64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends $LINUX_APT_DEPS
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build packages
+        run: bash scripts/ci/package-linux.sh "$PACKAGE_ARCH"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rabby-terminal-linux-aarch64
+          path: dist/*
+          if-no-files-found: error
+
+  package-macos:
+    name: package (macOS universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select full Xcode
+        run: |
+          XCODE_APP="$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcrun metal --version
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build packages
+        run: bash scripts/ci/package-macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rabby-terminal-macos-universal
+          path: dist/*
+          if-no-files-found: error
+
+  package-windows-x64:
+    name: package (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install NASM and Inno Setup
+        run: choco install -y nasm innosetup
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build packages
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/package-windows.ps1 -Arch x64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rabby-terminal-windows-x64
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: publish GitHub Release
+    if: github.ref_type == 'tag'
+    needs:
+      - package-linux-x86_64
+      - package-linux-arm64
+      - package-macos
+      - package-windows-x64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

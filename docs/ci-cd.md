@@ -124,8 +124,8 @@ gitlab-runner register \
   Visual Studio 的 MSVC ARM64 生成工具组件，脚本会自动 `rustup target add aarch64-pc-windows-msvc`
   并执行 `cargo build --target aarch64-pc-windows-msvc`。
 
-仓库里的 `gpui-kit` 依赖指向本机 GitLab 的公开仓库
-`https://gitlab.chenfengly.com/opensource/gpui-kit.git`（固定 commit），Runner 只要能访问该 GitLab 即可。
+仓库里的 `gpui-kit` 依赖指向 GitHub 上游仓库
+`https://github.com/longbridge/gpui-kit.git`（固定 commit），Runner 只要能访问 GitHub 即可。
 
 ## 发布一个版本
 
@@ -156,3 +156,18 @@ gitlab-runner register \
 - Windows 未签名安装包首次运行会触发 SmartScreen 提示；正式分发前可配置代码签名证书。
 - 应用内自动更新模块（`crates/tabby-app/src/updater.rs`）目前使用 `self_update` 的 GitHub 后端，尚未改为读取
   GitLab Releases；如需“应用内检查更新”，需要另行接入 GitLab Releases / API。
+
+## GitHub Actions
+
+仓库同步到 GitHub 后，`.github/workflows/` 下提供了一套与 GitLab CI 对应的流水线：
+
+| 工作流 | 触发条件 | 内容 |
+| --- | --- | --- |
+| `ci.yml` | push 到 `main`、Pull Request | Linux 上执行 `cargo fmt --check`、`clippy`、`cargo test`（与 GitLab 的 `check:linux` 一致，同样是非阻塞的） |
+| `release.yml` | 推送 `v*` 标签、手动 `workflow_dispatch` | 构建 Linux x86_64 / Linux arm64 / macOS 通用二进制 / Windows x64 安装包；标签构建完成后创建 GitHub Release 并附上全部产物；手动触发只产出 workflow artifacts，不发布 Release |
+
+- `release.yml` 直接复用 `scripts/ci/package-*.sh` / `package-windows.ps1`，通过 `CI_COMMIT_TAG` 传入标签名；不再调用 `upload-assets.*`（那是 GitLab Package Registry 专用）。
+- 所有依赖均为公共来源，GitHub 托管 runner 无需任何 secrets：`gpui-kit` 指向 GitHub 上游 `https://github.com/longbridge/gpui-kit.git`（固定 `rev = 98f977d`，与原先 GitLab 镜像指向同一提交），其余依赖全部来自 crates.io。
+- **Windows arm64 没有对应的 GitHub 托管 runner**，目前只在 GitLab CI 上构建；如有需要可在 GitHub 上用 x64 runner 交叉编译，或使用自托管 ARM64 runner。
+- macOS 使用 ad-hoc 签名（与 GitLab 的默认行为相同）；如需签名与公证，可在工作流里把 `MACOS_SIGN_IDENTITY` / `MACOS_NOTARY_PROFILE` 透传给脚本并配置证书相关 secrets。
+- 手动触发：GitHub 仓库 **Actions → Release → Run workflow**。

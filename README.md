@@ -102,7 +102,7 @@ cargo build
 cargo run -p tabby-app        # 构建产物为 rabby-terminal
 ```
 
-UI 依赖通过 [GPUI Kit](https://gitlab.chenfengly.com/opensource/gpui-kit)（`gpui-kit` crate，固定提自自建 GitLab 镜像）
+UI 依赖通过 [GPUI Kit](https://github.com/longbridge/gpui-kit)（`gpui-kit` crate，固定到上游 GitHub 仓库的某个提交）
 引入，它统一再导出 GPUI、组件库 `gpui_kit::component` 与图标资源。
 
 ### UI 组件与主题
@@ -150,7 +150,7 @@ cargo clippy            # Lint
 
 ## Technology Stack
 
-- **UI**: [GPUI Kit](https://gitlab.chenfengly.com/opensource/gpui-kit) 组件库（基于 [GPUI](https://github.com/zed-industries/zed)，GPU 加速）
+- **UI**: [GPUI Kit](https://github.com/longbridge/gpui-kit) 组件库（基于 [GPUI](https://github.com/zed-industries/zed)，GPU 加速）
 - **Terminal**: [alacritty_terminal](https://github.com/alacritty/alacritty)
 - **PTY**: [portable-pty](https://github.com/wezterm/wezterm)
 - **SSH**: [russh](https://github.com/wormi4ok/russh)

@@ -3343,7 +3343,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "1.0.0"
-source = "git+https://gitlab.chenfengly.com/opensource/gpui-kit.git?rev=98f977dd4f7e128c4037fa71658a9a2816fd0e07#98f977dd4f7e128c4037fa71658a9a2816fd0e07"
+source = "git+https://github.com/longbridge/gpui-kit.git?rev=98f977dd4f7e128c4037fa71658a9a2816fd0e07#98f977dd4f7e128c4037fa71658a9a2816fd0e07"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3387,7 +3387,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "1.0.0"
-source = "git+https://gitlab.chenfengly.com/opensource/gpui-kit.git?rev=98f977dd4f7e128c4037fa71658a9a2816fd0e07#98f977dd4f7e128c4037fa71658a9a2816fd0e07"
+source = "git+https://github.com/longbridge/gpui-kit.git?rev=98f977dd4f7e128c4037fa71658a9a2816fd0e07#98f977dd4f7e128c4037fa71658a9a2816fd0e07"
 dependencies = [
  "anyhow",
  "core-text",
@@ -3435,7 +3435,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "1.0.0"
-source = "git+https://gitlab.chenfengly.com/opensource/gpui-kit.git?rev=98f977dd4f7e128c4037fa71658a9a2816fd0e07#98f977dd4f7e128c4037fa71658a9a2816fd0e07"
+source = "git+https://github.com/longbridge/gpui-kit.git?rev=98f977dd4f7e128c4037fa71658a9a2816fd0e07#98f977dd4f7e128c4037fa71658a9a2816fd0e07"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3817,7 +3817,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit"
 version = "1.0.0"
-source = "git+https://gitlab.chenfengly.com/opensource/gpui-kit.git?rev=98f977dd4f7e128c4037fa71658a9a2816fd0e07#98f977dd4f7e128c4037fa71658a9a2816fd0e07"
+source = "git+https://github.com/longbridge/gpui-kit.git?rev=98f977dd4f7e128c4037fa71658a9a2816fd0e07#98f977dd4f7e128c4037fa71658a9a2816fd0e07"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3841,7 +3841,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "1.0.0"
-source = "git+https://gitlab.chenfengly.com/opensource/gpui-kit.git?rev=98f977dd4f7e128c4037fa71658a9a2816fd0e07#98f977dd4f7e128c4037fa71658a9a2816fd0e07"
+source = "git+https://github.com/longbridge/gpui-kit.git?rev=98f977dd4f7e128c4037fa71658a9a2816fd0e07#98f977dd4f7e128c4037fa71658a9a2816fd0e07"
 dependencies = [
  "anyhow",
  "gpui",
