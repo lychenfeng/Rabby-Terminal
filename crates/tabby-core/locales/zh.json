@@ -599,7 +599,7 @@
     "tab": {
       "local_terminal": "本地终端",
       "home": "首页",
-      "new": "+ 新建标签",
+      "new": "新建标签",
       "clone": "克隆"
     },
     "error": {

@@ -15,13 +15,14 @@ use gpui_kit::component::{
     sidebar::{
         Sidebar, SidebarCollapsible, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuItem,
     },
-    tab::{Tab, TabBar},
-    v_flex, ActiveTheme, Selectable, Side, Sizable, WindowExt,
+    scroll::ScrollableElement,
+    v_flex, ActiveTheme, Icon, InteractiveElementExt, Side, Sizable, WindowExt,
 };
 use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString, Styled,
-    Subscription, Task, Window,
+    div, point, prelude::*, px, AnyElement, App, AppContext, Context, Entity, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollDelta,
+    ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    Window,
 };
 use std::sync::{Arc, Mutex};
 use tabby_core::profile::{Profile, ProfileOptions};
@@ -291,6 +292,8 @@ pub struct WorkspaceView {
     split_tree: SplitTree,
     /// The terminal id of the currently focused leaf.
     focused_leaf: Option<Uuid>,
+    /// Horizontal scroll position of the top/bottom tab strip.
+    tab_scroll_horizontal: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -317,6 +320,7 @@ impl WorkspaceView {
             active: ActiveTab::Home,
             split_tree: SplitTree::new(),
             focused_leaf: None,
+            tab_scroll_horizontal: ScrollHandle::default(),
             _subscriptions: vec![settings_subscription],
         }
     }
@@ -484,6 +488,17 @@ impl WorkspaceView {
         self.tabs.push(tab);
         self.active = ActiveTab::Tab(id);
         self.show_settings = false;
+        let tab_position = self
+            .settings
+            .read(cx)
+            .settings()
+            .appearance
+            .tab_position
+            .clone();
+        if tab_position == "top" || tab_position == "bottom" {
+            self.tab_scroll_horizontal
+                .scroll_to_item(self.tabs.len().saturating_sub(1));
+        }
         cx.notify();
         id
     }
@@ -1320,8 +1335,18 @@ impl WorkspaceView {
     }
 
     pub fn switch_tab(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        if self.tabs.iter().any(|tab| tab.id == id) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
             self.active = ActiveTab::Tab(id);
+            let tab_position = self
+                .settings
+                .read(cx)
+                .settings()
+                .appearance
+                .tab_position
+                .clone();
+            if tab_position == "top" || tab_position == "bottom" {
+                self.tab_scroll_horizontal.scroll_to_item(index);
+            }
             cx.notify();
         }
     }
@@ -1329,9 +1354,19 @@ impl WorkspaceView {
     /// Switch to a tab by its string id (used by the MCP backend).
     pub fn switch_tab_by_str(&mut self, id: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
         let id = parse_tab_id(id)?;
-        if self.tabs.iter().any(|tab| tab.id == id) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
             self.active = ActiveTab::Tab(id);
             self.show_settings = false;
+            let tab_position = self
+                .settings
+                .read(cx)
+                .settings()
+                .appearance
+                .tab_position
+                .clone();
+            if tab_position == "top" || tab_position == "bottom" {
+                self.tab_scroll_horizontal.scroll_to_item(index);
+            }
             cx.notify();
             Ok(())
         } else {
@@ -1541,105 +1576,212 @@ impl WorkspaceView {
             .collect();
 
         if vertical {
-            let home_item = SidebarMenuItem::new(t!("workspace.tab.home"))
+            let home_row = h_flex()
                 .id("tab-home")
-                .icon(IconName::House)
-                .active(home_active)
-                .on_click({
-                    let view = view.clone();
-                    move |_, window, cx| {
-                        view.update(cx, |this, cx| this.switch_to_home(window, cx));
-                    }
-                });
-
-            let mut items = vec![home_item];
-            for (id, title, is_active, ssh_profile) in tabs {
-                let view_click = view.clone();
-                let view_suffix = view.clone();
-                let item = SidebarMenuItem::new(title)
-                    .id(SharedString::new(format!("tab-{id}")))
-                    .icon(IconName::Terminal)
-                    .active(is_active)
-                    .on_click(move |_, _, cx| {
-                        view_click.update(cx, |this, cx| this.switch_tab(id, cx));
-                    })
-                    .suffix(move |_, _| {
-                        let mut row = h_flex().gap_1().items_center();
-                        let view_menu = view_suffix.clone();
-                        let menu_profile = ssh_profile.clone();
-                        row = row.child(
-                            Button::new(SharedString::new(format!("tab-menu-{id}")))
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Ellipsis)
-                                .dropdown_menu(move |menu, _, _| {
-                                    let view_menu = view_menu.clone();
-                                    let view_clone = view_menu.clone();
-                                    let mut menu = menu.item(
-                                        PopupMenuItem::new(t!("workspace.tab.clone")).on_click(
-                                            move |_, _, cx| {
-                                                view_clone.update(cx, |this, cx| {
-                                                    this.clone_tab(id, cx);
-                                                });
-                                            },
-                                        ),
-                                    );
-                                    if let Some(profile) = menu_profile.clone() {
-                                        let view_menu = view_menu.clone();
-                                        menu = menu.item(PopupMenuItem::new("SFTP").on_click(
-                                            move |_, _, cx| {
-                                                let profile = profile.clone();
-                                                view_menu.update(cx, |this, cx| {
-                                                    this.open_sftp_profile(&profile, cx);
-                                                });
-                                            },
-                                        ));
-                                    }
-                                    menu
-                                }),
-                        );
-                        let view_close = view_suffix.clone();
-                        row.child(
-                            Button::new(SharedString::new(format!("tab-close-{id}")))
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::X)
-                                .on_click(move |_, _, cx| {
-                                    view_close.update(cx, |this, cx| this.close_tab(id, cx));
+                .w_full()
+                .h(px(32.0))
+                .flex_none()
+                .items_center()
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .when(home_active, |el| {
+                    el.bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                })
+                .when(!home_active, |el| {
+                    el.hover(|style| style.bg(cx.theme().muted))
+                })
+                .child(
+                    h_flex()
+                        .id("tab-home-select")
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap_2()
+                        .items_center()
+                        .cursor_pointer()
+                        .child(
+                            Icon::new(IconName::House)
+                                .size(px(14.0))
+                                .text_color(if home_active {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().muted_foreground
                                 }),
                         )
-                    });
-                items.push(item);
+                        .child(
+                            div().flex_1().min_w(px(0.0)).overflow_hidden().child(
+                                Label::new(t!("workspace.tab.home"))
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(if home_active {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    }),
+                            ),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.switch_to_home(window, cx);
+                        })),
+                );
+
+            let mut session_rows: Vec<AnyElement> = Vec::new();
+            for (id, title, is_active, ssh_profile) in tabs {
+                let selected = is_active;
+                let view_menu = view.clone();
+                let suffix = h_flex()
+                    .gap(px(1.0))
+                    .items_center()
+                    .child(
+                        Button::new(SharedString::new(format!("tab-menu-{id}")))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Ellipsis)
+                            .dropdown_menu(move |menu, _, _| {
+                                let view_menu = view_menu.clone();
+                                let view_clone = view_menu.clone();
+                                let mut menu = menu.item(
+                                    PopupMenuItem::new(t!("workspace.tab.clone")).on_click(
+                                        move |_, _, cx| {
+                                            view_clone.update(cx, |this, cx| {
+                                                this.clone_tab(id, cx);
+                                            });
+                                        },
+                                    ),
+                                );
+                                if let Some(profile) = ssh_profile.clone() {
+                                    let view_menu = view_menu.clone();
+                                    menu = menu.item(PopupMenuItem::new("SFTP").on_click(
+                                        move |_, _, cx| {
+                                            let profile = profile.clone();
+                                            view_menu.update(cx, |this, cx| {
+                                                this.open_sftp_profile(&profile, cx);
+                                            });
+                                        },
+                                    ));
+                                }
+                                menu
+                            }),
+                    )
+                    .child(
+                        Button::new(SharedString::new(format!("tab-close-{id}")))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::X)
+                            .on_click(cx.listener(move |this, _, _, cx| this.close_tab(id, cx))),
+                    );
+                session_rows.push(
+                    h_flex()
+                        .id(SharedString::new(format!("tab-{id}")))
+                        .w_full()
+                        .h(px(32.0))
+                        .flex_none()
+                        .gap(px(2.0))
+                        .items_center()
+                        .pl(px(8.0))
+                        .pr(px(4.0))
+                        .rounded(px(6.0))
+                        .when(selected, |el| {
+                            el.bg(cx.theme().background)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                        })
+                        .when(!selected, |el| {
+                            el.hover(|style| style.bg(cx.theme().muted))
+                        })
+                        .child(
+                            h_flex()
+                                .id(SharedString::new(format!("tab-select-{id}")))
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .gap_2()
+                                .items_center()
+                                .cursor_pointer()
+                                .child(
+                                    Icon::new(IconName::Terminal)
+                                        .size(px(14.0))
+                                        .text_color(if selected {
+                                            cx.theme().primary
+                                        } else {
+                                            cx.theme().muted_foreground
+                                        }),
+                                )
+                                .child(
+                                    div().flex_1().min_w(px(0.0)).overflow_hidden().child(
+                                        Label::new(title)
+                                            .truncate()
+                                            .text_sm()
+                                            .text_color(if selected {
+                                                cx.theme().foreground
+                                            } else {
+                                                cx.theme().muted_foreground
+                                            }),
+                                    ),
+                                )
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.switch_tab(id, cx)),
+                                ),
+                        )
+                        .child(suffix)
+                        .into_any_element(),
+                );
             }
 
             let new_tab_view = view.clone();
-            return Sidebar::new("workspace-tab-sidebar")
-                .side(if right { Side::Right } else { Side::Left })
-                .collapsible(SidebarCollapsible::None)
-                // The resizable panel owns the width; the sidebar fills it.
-                // Its own hairline is hidden because the resize handle draws
-                // the divider instead.
+            return v_flex()
+                .id("workspace-tab-sidebar")
                 .w_full()
                 .h_full()
-                .border_color(cx.theme().sidebar)
-                .header(
-                    SidebarHeader::new().child(
-                        h_flex().gap_1().child(crate::icons::app_logo(18.0)).child(
+                .flex_shrink_0()
+                .bg(cx.theme().sidebar)
+                .text_color(cx.theme().sidebar_foreground)
+                .when(right, |el| el.border_l_1())
+                .when(!right, |el| el.border_r_1())
+                .border_color(cx.theme().sidebar_border)
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .h(px(48.0))
+                        .px(px(12.0))
+                        .gap_2()
+                        .items_center()
+                        .child(crate::icons::app_logo(18.0))
+                        .child(
                             div()
-                                .text_color(cx.theme().primary)
+                                .text_color(cx.theme().foreground)
                                 .text_sm()
                                 .font_weight(gpui_kit::FontWeight::BOLD)
                                 .child("Rabby Terminal"),
                         ),
-                    ),
                 )
-                .child(SidebarMenu::new().children(items))
-                .footer(
-                    SidebarFooter::new()
+                .child(div().flex_none().px(px(8.0)).pb(px(4.0)).child(home_row))
+                .child(
+                    v_flex()
+                        .id("workspace-tab-list-vertical")
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_y_scrollbar()
+                        .px(px(8.0))
+                        .pb(px(4.0))
+                        .gap(px(4.0))
+                        .children(session_rows),
+                )
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .border_t_1()
+                        .border_color(cx.theme().border)
                         .child(
                             Button::new("new-tab-button")
                                 .ghost()
                                 .small()
+                                .icon(IconName::Plus)
                                 .label(t!("workspace.tab.new"))
                                 .on_click(move |_, _, cx| {
                                     new_tab_view.update(cx, |this, cx| this.new_tab(cx));
@@ -1647,32 +1789,64 @@ impl WorkspaceView {
                         )
                         .child(
                             div()
-                                .text_xs()
                                 .text_color(cx.theme().muted_foreground)
+                                .text_xs()
                                 .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                         ),
                 )
                 .into_any_element();
         }
 
-        let mut children: Vec<Tab> = Vec::new();
-        children.push(
-            Tab::new()
-                .label(t!("workspace.tab.home"))
-                .prefix(IconName::House)
-                .selected(home_active)
-                .on_click({
-                    let view = view.clone();
-                    move |_, window, cx| {
-                        view.update(cx, |this, cx| this.switch_to_home(window, cx));
-                    }
-                }),
-        );
+        // Horizontal strip: the Home tab and controls stay fixed; session tabs scroll.
+        let home_tab = h_flex()
+            .id("tab-home")
+            .h(px(30.0))
+            .flex_none()
+            .items_center()
+            .px(px(8.0))
+            .rounded(px(6.0))
+            .when(home_active, |el| {
+                el.bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border)
+            })
+            .when(!home_active, |el| {
+                el.hover(|style| style.bg(cx.theme().muted))
+            })
+            .child(
+                h_flex()
+                    .id("tab-home-select")
+                    .gap(px(8.0))
+                    .items_center()
+                    .cursor_pointer()
+                    .child(
+                        Icon::new(IconName::House)
+                            .size(px(14.0))
+                            .text_color(if home_active {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            }),
+                    )
+                    .child(
+                        Label::new(t!("workspace.tab.home"))
+                            .text_sm()
+                            .text_color(if home_active {
+                                cx.theme().foreground
+                            } else {
+                                cx.theme().muted_foreground
+                            }),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.switch_to_home(window, cx);
+                    })),
+            );
+
+        let mut tab_items: Vec<AnyElement> = Vec::new();
         for (id, title, is_active, ssh_profile) in tabs {
-            let view_switch = view.clone();
-            let view_close = view.clone();
+            let selected = is_active;
             let view_menu = view.clone();
-            let mut suffix = h_flex().gap_1().items_center();
+            let mut suffix = h_flex().gap(px(2.0)).items_center();
             suffix = suffix.child(
                 Button::new(SharedString::new(format!("tab-menu-{id}")))
                     .ghost()
@@ -1681,23 +1855,25 @@ impl WorkspaceView {
                     .dropdown_menu(move |menu, _, _| {
                         let view_menu = view_menu.clone();
                         let view_clone = view_menu.clone();
-                        let mut menu =
-                            menu.item(PopupMenuItem::new(t!("workspace.tab.clone")).on_click(
+                        let mut menu = menu.item(
+                            PopupMenuItem::new(t!("workspace.tab.clone")).on_click(
                                 move |_, _, cx| {
                                     view_clone.update(cx, |this, cx| {
                                         this.clone_tab(id, cx);
                                     });
                                 },
-                            ));
+                            ),
+                        );
                         if let Some(profile) = ssh_profile.clone() {
                             let view_menu = view_menu.clone();
-                            menu =
-                                menu.item(PopupMenuItem::new("SFTP").on_click(move |_, _, cx| {
+                            menu = menu.item(PopupMenuItem::new("SFTP").on_click(
+                                move |_, _, cx| {
                                     let profile = profile.clone();
                                     view_menu.update(cx, |this, cx| {
                                         this.open_sftp_profile(&profile, cx);
                                     });
-                                }));
+                                },
+                            ));
                         }
                         menu
                     }),
@@ -1707,93 +1883,168 @@ impl WorkspaceView {
                     .ghost()
                     .xsmall()
                     .icon(IconName::X)
-                    .on_click(move |_, _, cx| {
-                        view_close.update(cx, |this, cx| this.close_tab(id, cx));
-                    }),
+                    .on_click(cx.listener(move |this, _, _, cx| this.close_tab(id, cx))),
             );
-            children.push(
-                Tab::new()
-                    .label(title)
-                    .prefix(IconName::Terminal)
-                    .selected(is_active)
-                    .on_click(move |_, _, cx| {
-                        view_switch.update(cx, |this, cx| this.switch_tab(id, cx));
+            tab_items.push(
+                h_flex()
+                    .id(SharedString::new(format!("tab-{id}")))
+                    .h(px(30.0))
+                    .flex_none()
+                    .gap(px(4.0))
+                    .items_center()
+                    .pl(px(8.0))
+                    .pr(px(4.0))
+                    .rounded(px(6.0))
+                    .when(selected, |el| {
+                        el.bg(cx.theme().background)
+                            .border_1()
+                            .border_color(cx.theme().border)
                     })
-                    .suffix(suffix),
+                    .when(!selected, |el| {
+                        el.hover(|style| style.bg(cx.theme().muted))
+                    })
+                    .child(
+                        h_flex()
+                            .id(SharedString::new(format!("tab-select-{id}")))
+                            .gap(px(8.0))
+                            .items_center()
+                            .cursor_pointer()
+                            .child(
+                                Icon::new(IconName::Terminal)
+                                    .size(px(14.0))
+                                    .text_color(if selected {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    }),
+                            )
+                            .child(
+                                div().max_w(px(200.0)).overflow_hidden().child(
+                                    Label::new(title)
+                                        .truncate()
+                                        .text_sm()
+                                        .text_color(if selected {
+                                            cx.theme().foreground
+                                        } else {
+                                            cx.theme().muted_foreground
+                                        }),
+                                ),
+                            )
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.switch_tab(id, cx)),
+                            ),
+                    )
+                    .child(suffix)
+                    .into_any_element(),
             );
         }
 
-        let selected_index = if home_active {
-            0
-        } else {
-            self.tabs
-                .iter()
-                .position(|tab| self.active == ActiveTab::Tab(tab.id))
-                .map(|index| index + 1)
-                .unwrap_or(0)
-        };
-        let new_tab_view = view.clone();
-        let tab_ids: Vec<Uuid> = self.tabs.iter().map(|tab| tab.id).collect();
-        let click_view = view.clone();
-
-        let bar = TabBar::new("workspace-tab-list")
-            .selected_index(selected_index)
-            .prefix(
+        let scroll_handle = self.tab_scroll_horizontal.clone();
+        let wheel_handle = scroll_handle.clone();
+        let tabs_scroll = h_flex()
+            .id("workspace-tab-list")
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .items_center()
+            .relative()
+            .on_scroll(cx.listener(move |_this, event: &ScrollEvent, window, cx| {
+                let delta = match event.delta {
+                    ScrollDelta::Lines(lines) => {
+                        let steps = if lines.x.abs() > lines.y.abs() {
+                            lines.x
+                        } else {
+                            lines.y
+                        };
+                        window.line_height() * steps
+                    }
+                    ScrollDelta::Pixels(point) => {
+                        if point.x.abs() > point.y.abs() {
+                            point.x
+                        } else {
+                            point.y
+                        }
+                    }
+                };
+                if delta == px(0.0) {
+                    return;
+                }
+                let offset = wheel_handle.offset();
+                let max = wheel_handle.max_offset().x.abs();
+                let next_x = (offset.x + delta).clamp(-max, px(0.0));
+                if next_x != offset.x {
+                    wheel_handle.set_offset(point(next_x, offset.y));
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
                 h_flex()
-                    .px_2()
-                    .gap_1()
+                    .id("workspace-tab-list-inner")
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .items_center()
+                    .gap(px(4.0))
+                    .overflow_x_scroll()
+                    .lock_scroll_axis()
+                    .track_scroll(&scroll_handle)
+                    .children(tab_items),
+            );
+
+        let new_tab_view = view.clone();
+        div()
+            .h(px(40.0))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(10.0))
+            .when(!bottom, |el| el.border_b_1())
+            .when(bottom, |el| el.border_t_1())
+            .bg(cx.theme().tab_bar)
+            .border_color(cx.theme().border)
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_2()
+                    .items_center()
                     .child(crate::icons::app_logo(18.0))
                     .child(
                         div()
-                            .text_color(cx.theme().primary)
+                            .text_color(cx.theme().foreground)
                             .text_sm()
                             .font_weight(gpui_kit::FontWeight::BOLD)
                             .child("Rabby Terminal"),
                     ),
             )
-            .suffix(
-                h_flex().px_1().gap_1().child(
+            .child(
+                div()
+                    .w(px(1.0))
+                    .h(px(18.0))
+                    .flex_none()
+                    .bg(cx.theme().border),
+            )
+            .child(home_tab)
+            .child(tabs_scroll)
+            .child(
+                h_flex().flex_none().items_center().gap(px(4.0)).child(
                     Button::new("new-tab-button")
                         .ghost()
                         .xsmall()
+                        .icon(IconName::Plus)
                         .label(t!("workspace.tab.new"))
                         .on_click(move |_, _, cx| {
                             new_tab_view.update(cx, |this, cx| this.new_tab(cx));
                         }),
                 ),
             )
-            .on_click(move |index: &usize, window, cx| {
-                let index = *index;
-                let tab_id = if index == 0 {
-                    None
-                } else {
-                    tab_ids.get(index - 1).copied()
-                };
-                click_view.update(cx, |this, cx| match tab_id {
-                    None => this.switch_to_home(window, cx),
-                    Some(id) => this.switch_tab(id, cx),
-                });
-            })
-            .children(children);
-
-        div()
-            .h(px(36.0))
-            .flex_none()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(4.0))
-            .px(px(8.0))
-            .when(!bottom, |el| el.border_b_1())
-            .when(bottom, |el| el.border_t_1())
-            .bg(cx.theme().tab_bar)
-            .border_color(cx.theme().border)
-            .child(bar.flex_1())
             .child(
                 div()
                     .text_color(cx.theme().muted_foreground)
                     .text_xs()
-                    .mx_2()
+                    .flex_none()
                     .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
             )
             .into_any_element()

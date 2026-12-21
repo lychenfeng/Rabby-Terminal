@@ -599,7 +599,7 @@
     "tab": {
       "local_terminal": "Local terminal",
       "home": "Home",
-      "new": "+ New tab",
+      "new": "New tab",
       "clone": "Clone"
     },
     "error": {
