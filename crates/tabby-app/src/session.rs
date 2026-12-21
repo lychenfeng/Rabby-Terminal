@@ -296,11 +296,12 @@ impl SharedSshConnection {
 
     async fn publish(&self, session: SshSession) {
         *self.session.lock().await = Some(session);
-        let _ = self.state_tx.send(SharedSshState::Ready);
+        // `send` fails without receivers; clones may subscribe after we publish.
+        self.state_tx.send_replace(SharedSshState::Ready);
     }
 
     pub(crate) fn fail(&self, message: String) {
-        let _ = self.state_tx.send(SharedSshState::Failed(message));
+        self.state_tx.send_replace(SharedSshState::Failed(message));
     }
 
     async fn open_shell(&self, cols: u32, rows: u32) -> Result<ShellChannel> {
@@ -334,7 +335,7 @@ impl Default for SharedSshConnection {
 
 impl Drop for SharedSshConnection {
     fn drop(&mut self) {
-        let _ = self.state_tx.send(SharedSshState::Closed);
+        self.state_tx.send_replace(SharedSshState::Closed);
         if let Some(mut session) = self.session.get_mut().take() {
             ssh_runtime().spawn(async move {
                 let _ = session.disconnect().await;
@@ -883,6 +884,21 @@ mod tests {
             .expect("waiting task should not panic")
             .err()
             .expect("clone should fail when the owner fails")
+            .to_string();
+        assert!(error.contains("connection failed"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn shared_connection_reports_state_set_before_any_waiter() {
+        let shared = Arc::new(SharedSshConnection::new());
+        // Owner fails before any clone has subscribed; a later clone must still
+        // observe the failure instead of waiting forever for a state change.
+        shared.fail("connection failed".to_string());
+        let error = tokio::time::timeout(std::time::Duration::from_secs(1), shared.open_shell(80, 24))
+            .await
+            .expect("clone should not hang")
+            .err()
+            .expect("clone should fail when the owner failed")
             .to_string();
         assert!(error.contains("connection failed"), "{error}");
     }
