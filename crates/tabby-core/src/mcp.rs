@@ -517,11 +517,13 @@ mod tests {
 
     #[test]
     fn test_settings_roundtrip_yaml() {
-        let mut s = McpSettings::default();
-        s.enabled = true;
-        s.port = 9000;
-        s.policy = "allowlist".to_string();
-        s.allow = vec!["git status".to_string(), "ls".to_string()];
+        let s = McpSettings {
+            enabled: true,
+            port: 9000,
+            policy: "allowlist".to_string(),
+            allow: vec!["git status".to_string(), "ls".to_string()],
+            ..Default::default()
+        };
         let yaml = serde_yaml::to_string(&s).unwrap();
         let parsed: McpSettings = serde_yaml::from_str(&yaml).unwrap();
         assert!(parsed.enabled);
@@ -625,8 +627,10 @@ mod tests {
 
     #[test]
     fn test_allow_commands_switch() {
-        let mut s = McpSettings::default();
-        s.allow_commands = false;
+        let s = McpSettings {
+            allow_commands: false,
+            ..Default::default()
+        };
         assert!(!check_command(&s, "ls").is_allowed());
     }
 

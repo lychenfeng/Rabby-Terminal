@@ -1,11 +1,11 @@
 use std::sync::{Arc, RwLock};
 
-/// Log redaction support (FR-SEC04 / T-C06).
-///
-/// Provides a mechanism to mask sensitive values (passwords, private keys,
-/// tokens) before they reach log output. Secrets are registered by their
-/// plaintext value; any occurrence in logged messages is replaced with a
-/// redaction marker.
+// Log redaction support (FR-SEC04 / T-C06).
+//
+// Provides a mechanism to mask sensitive values (passwords, private keys,
+// tokens) before they reach log output. Secrets are registered by their
+// plaintext value; any occurrence in logged messages is replaced with a
+// redaction marker.
 
 /// The default redaction marker.
 pub const REDACTED: &str = "[REDACTED]";

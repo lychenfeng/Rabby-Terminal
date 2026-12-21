@@ -2,19 +2,14 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Split direction
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SplitDirection {
     /// Split horizontally (side by side)
+    #[default]
     Horizontal,
     /// Split vertically (top/bottom)
     Vertical,
-}
-
-impl Default for SplitDirection {
-    fn default() -> Self {
-        Self::Horizontal
-    }
 }
 
 /// Split pane in terminal
@@ -240,15 +235,6 @@ impl SplitTree {
         false
     }
 
-    /// Check if node is root
-    fn is_root(&self, node_id: Uuid) -> bool {
-        if let Some(ref root) = self.root {
-            root.id() == node_id
-        } else {
-            false
-        }
-    }
-
     /// Get root node
     pub fn root(&self) -> Option<&SplitNode> {
         self.root.as_ref()
@@ -267,7 +253,7 @@ impl SplitTree {
     }
 
     /// Recursively find node
-    fn find_node_recursive<'a>(node: &'a SplitNode, target_id: Uuid) -> Option<&'a SplitNode> {
+    fn find_node_recursive(node: &SplitNode, target_id: Uuid) -> Option<&SplitNode> {
         if node.id() == target_id {
             return Some(node);
         }
@@ -374,7 +360,7 @@ mod tests {
     #[test]
     fn test_get_leaves() {
         let terminal_id = Uuid::new_v4();
-        let mut tree = SplitTree::with_terminal(terminal_id);
+        let tree = SplitTree::with_terminal(terminal_id);
 
         let leaves = tree.get_leaves();
         assert_eq!(leaves.len(), 1);

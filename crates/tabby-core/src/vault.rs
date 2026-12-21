@@ -212,7 +212,6 @@ impl Vault {
     pub fn rekey(&mut self, old_password: &str, new_password: &str) -> Result<()> {
         // Unlock with old password first.
         self.unlock(old_password)?;
-        let key = self.master_key.as_ref().unwrap();
 
         // Generate new salt and derive new key.
         self.kdf_params.salt = Self::random_salt();
@@ -282,10 +281,10 @@ impl Vault {
             bail!("Ciphertext too short");
         }
         let (nonce_bytes, ciphertext) = data.split_at(24);
-        let nonce = XNonce::from_slice(nonce_bytes);
+        let nonce = XNonce::try_from(nonce_bytes).expect("nonce is 24 bytes");
         let cipher = XChaCha20Poly1305::new(key.into());
         cipher
-            .decrypt(nonce, ciphertext)
+            .decrypt(&nonce, ciphertext)
             .map_err(|e| anyhow::anyhow!("Decryption failed: {:?}", e))
     }
 
