@@ -9434,6 +9434,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "chrono",
  "crossbeam-channel",
  "embed-resource",
  "gpui-kit",

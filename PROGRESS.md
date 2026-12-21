@@ -1,6 +1,6 @@
 # Tabby-Rust 项目进度报告
 
-> 生成时间：2026-12-20（更新：SFTP 断点续传、sudo 密码粘贴、i18n、连接图标选择、应用光标模式）
+> 生成时间：2026-12-21（更新：SFTP UI 完整功能——多选/排序/过滤/路径编辑/转输队列/冲突处理/预览编辑/权限/收藏夹/终端联动/重连）
 > 版本：v0.1.0
 
 ## 项目概述
@@ -23,14 +23,13 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 - `client.rs` SshHandler/SshSession：russh::client::Handler、known_hosts 校验、密码/公钥/键盘交互认证、accept-new 未知主机信任并记录 known_hosts、密码认证失败时回退 keyboard-interactive
 - `session.rs`（tabby-app）：后台线程 + 独立 tokio runtime 运行交互式 SSH shell，远程输出/输入/resize 与 TerminalView 双向桥接；支持密码、私钥路径及 ~/.ssh 默认私钥自动探测
 - **SFTP 双栏文件管理**（详见 `docs/sftp.md`、ADR-002）：
-  - `sftp.rs` SftpClient：`russh-sftp` 包装，提供 `canonicalize` / `list` / `read_file` / `write_file` / `upload` / `download` / `upload_with_progress` / `download_with_progress` / `create_dir` / `remove_file` / `remove_dir` / `rename` / `metadata` / `exists`；上传下载使用流式分块复制；`list` 对符号链接跟随目标判断是否为目录，并按目录优先、名称排序；`plan_transfer` 按目标文件大小决定续传 / 跳过已完成 / 从头开始
+  - `sftp.rs` SftpClient：`russh-sftp` 包装，提供 `canonicalize` / `list` / `read_file` / `read_file_limited` / `write_file` / `upload` / `download` / `upload_with_progress` / `download_with_progress` / `create_dir` / `remove_file` / `remove_dir` / `remove_dir_all`（递归、跳过符号链接）/ `rename` / `set_permissions` / `set_mtime` / `read_link` / `free_space` / `metadata` / `exists`；`TransferControl` 支持暂停/继续/取消，`TransferOptions` 支持限速与保留 mtime；流式 64 KB 分块、完成后校验大小；`plan_transfer` 仅在目标小于源时续传，不再静默跳过同大小文件
   - `SshSession::open_sftp`：在 SSH 连接上打开 session 通道并请求 `sftp` 子系统，返回 `SftpClient`
-  - `sftp_session.rs`：每个 SFTP 标签页一个后台线程 + `current_thread` tokio runtime；通过 `SftpCommand` / `SftpResponse` 通道串行处理 List / Upload / Download / CreateDir / Remove / Rename / CancelTransfer / Shutdown，并返回 `Progress` / `Status`；支持文件夹递归上传下载（跳过符号链接，逐文件应用续传/跳过），按 `SftpRefresh` 精确刷新本地或远程面板；传输期间通过 `tokio::select!` 响应取消与关闭
-  - `sftp_view.rs`：GPUI 双栏视图——左侧「💻 本地计算机」（默认主目录，后台线程池读取 `read_dir`，显示名称/大小/权限，支持新建文件夹/重命名/删除），右侧「SSH · 连接名」（目录浏览、新建文件夹、重命名、删除确认）；顶部 `上传 →` / `← 下载` / `取消` 操作本地/远程选中项；左右列表项可拖到对侧面板触发传输；激活面板蓝色边框、`Tab` 切换、`↑↓` 选择、`Enter` 进入、`Backspace` 上级、双击目录进入；底部 `StatusBar` 显示传输进度与操作状态
+  - `sftp_session.rs`：每个 SFTP 标签页一个后台线程 + `current_thread` tokio runtime；命令循环保持响应，`Transfer` 以独立 tokio 任务并发执行（信号量限制 3 个并发）；支持 Transfer / Pause / Resume / Cancel / CancelAll / ResolveConflict / CreateDir / Delete（批量递归）/ Rename / Chmod / ReadFile / WriteFile / Reconnect；响应覆盖 Connection（连接中/已连接/已断开）、Listed（含远程可用空间）、TransferStarted / Progress（整体字节 + 文件计数）/ Conflict / TransferFinished、FileContent / FileSaved；预扫描目录得到总大小与文件数，单文件失败自动重试 2 次；冲突通过 oneshot 等待 UI 决策（覆盖/跳过/保留两者/取消，可应用到本次所有冲突）；断线后线程保持存活等待 `Reconnect`
+  - `sftp_view.rs`：GPUI 双栏视图——可编辑路径栏 + 面包屑 + 后退/前进历史；名称/大小/修改时间/权限四列可排序，`uniform_list` 虚拟滚动；隐藏文件开关、实时名称过滤、图标按文件类型显示、符号链接显示目标；`Cmd/Ctrl`/`Shift` 多选与批量上传/下载/删除；右键上下文菜单；拖拽（选中批量、双栏互拖、OS 文件拖入远程上传）；底部可折叠传输队列（进度条、速度、ETA、暂停/继续/取消/重试/移除、清除已完成、全部取消、保留 mtime 与限速选项）；自定义冲突面板与文本预览覆盖层；远程文本预览/编辑（2 MB 上限、二进制检测）与下载后打开；八进制权限修改；快速位置与持久化收藏夹（`sftp-state.json` 同时记录每个主机上次远程路径）；连接状态圆点与重新连接；本地/远程「在终端中打开」与「在文件管理器中显示」；状态栏显示选中汇总/条目数/远程剩余空间/快捷键提示
   - 入口：Home 的 SSH 卡片/列表行 `SFTP` 按钮、右键菜单「打开 SFTP」、已打开 SSH 终端标签页的 `⋯` 下拉菜单 → `SFTP`（复用已解析的凭据）
-  - `workspace.rs`：`TabContent` 支持 Terminal / Sftp 两类标签页；`TabSession::Sftp` 关闭时发送 `Shutdown`；标签栏为 SSH 标签页渲染 `⋯` 按钮，经 gpui-kit `dropdown_menu` 提供 `SFTP` 菜单项
-  - 传输进度与取消（`upload_with_progress` / `download_with_progress` + `TransferOutcome`，SFTP 状态栏百分比 + 取消按钮）、本地↔远程拖拽传输、双栏本地/远程新建/重命名/删除已实现
-  - 已知限制：续传/跳过仅按文件大小判断（不校验内容哈希）；文件夹传输跳过符号链接；无过滤/隐藏文件切换、本地删除仅支持空目录；权限只读；终端与 SFTP 标签页未共享连接
+  - `workspace.rs`：`TabContent` 支持 Terminal / Sftp 两类标签页；`TabSession::Sftp` 关闭时发送 `Shutdown`；新增 `open_local_terminal_at` / `open_ssh_terminal_at` 供 SFTP 联动；SftpView 传入已解析 Profile 与工作区弱引用；标签栏为 SSH 标签页渲染 `⋯` 按钮，经 gpui-kit `dropdown_menu` 提供 `SFTP` 菜单项
+  - 已知限制：续传仅按文件大小不校验内容哈希；目录传输跳过符号链接且不保留目录时间戳/权限；预览仅文本 ≤ 2 MB；编辑为整文件覆盖非原子写；不支持远程拖出到 Finder、服务端复制/移动、压缩解压、回收站；终端与 SFTP 标签页未共享连接且断线需手动重连
 - **sudo 密码粘贴**（`sudo_password.rs` + `session.rs`）：`SudoPromptMatcher` 识别多语言 `[sudo] password for ...` 提示（支持逐字节分片与行边界重置），远程提示时在终端显示「Tabby · Press Enter to paste saved password」提示；用户按 Enter 即改为发送已保存的 SSH 密码（仅当提示用户与连接用户一致时）
 - `forward.rs` PortForward/ForwardSession：本地端口转发（direct-tcpip 通道 + 双向 TCP 复制）
 - `jump.rs` JumpHost：跳板机 direct-tcpip 隧道（`connect_via_jumps` 多跳 / `connect_through_jump` 单跳）
@@ -212,12 +211,13 @@ Tabby-Rust/
 9. **同步范围**: 当前同步包包含 Profiles（含 `icon`）、Groups、加密账号保险箱中的账号（accounts）与账号密钥；独立旧 Vault 文件中的凭据尚未接入
 10. **同步后端凭据降级**: 系统钥匙串不可用时，WebDAV/S3 后端凭据降级为 0600 权限本地文件，后续应做本地加密
 11. **窗口内边距**: 已应用到工作区根布局
-12. **SFTP 传输能力**: 支持进度显示、取消、基于文件大小的续传与跳过已完成文件；暂无速度统计；续传不校验内容哈希，同大小异内容会被跳过；命令在单标签页内串行执行，传输期间其他命令被忽略
-13. **SFTP 文件夹传输**: 递归传输会跳过符号链接，不保留权限/时间戳
-14. **SFTP 本地面板**: 已支持新建文件夹/重命名/删除（仅空目录删除）
-15. **SFTP 交互**: 已支持本地↔远程拖拽传输；暂无文件名过滤搜索、隐藏文件显隐切换；远程权限位只读展示，不展示 owner/group/mtime
-16. **SFTP 连接复用**: 每个 SFTP 标签页独立建立 SSH 连接，未与终端标签页共享连接
-17. **本地化**: 界面主要文案已本地化；终端搜索框占位符等少数位置仍为英文硬编码
+12. **SFTP 传输能力**: 支持并发队列（最多 3 个同时）、进度条/速度/ETA、暂停/继续/取消/重试/全部取消、限速与保留 mtime 选项、冲突处理（覆盖/跳过/保留两者/取消 + 应用到本次全部）、完成后校验大小、单文件失败自动重试 2 次；续传仅按文件大小不校验内容哈希，同大小文件通过冲突对话框显式选择，不自动跳过；传输期间可正常浏览远程目录
+13. **SFTP 文件夹传输**: 预扫描统计总大小/文件数；递归传输跳过符号链接；文件可选保留 mtime，目录权限/时间戳不保留
+14. **SFTP 本地面板**: 支持新建文件夹/重命名/批量递归删除/过滤/隐藏文件切换/Unix 权限修改
+15. **SFTP 交互与视图**: 支持可编辑路径栏与面包屑、后退/前进历史、四列排序、`uniform_list` 虚拟滚动、多选与批量操作、右键菜单、双栏拖拽与 OS 拖入上传、文本预览与远程编辑（≤ 2 MB，非原子整文件写）、快捷位置与持久化收藏夹、上次远程路径恢复、本地/远程在终端打开与文件管理器显示、状态栏信息、连接状态与手动重连
+16. **SFTP 连接复用**: 每个 SFTP 标签页独立建立 SSH 连接，未与终端标签页共享连接；断线后需手动点击「重新连接」，无自动重连
+17. **SFTP 其他限制**: 不支持远程文件拖出到 Finder、服务端复制/移动（仅重命名）、压缩解压、回收站、哈希校验、owner/group 编辑、本地文件系统监听刷新、可拖动列宽与网格/缩略图视图
+18. **本地化**: 界面主要文案已本地化；终端搜索框占位符等少数位置仍为英文硬编码
 
 ## 许可证
 

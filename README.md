@@ -17,7 +17,7 @@ Rabby Terminal is a native rewrite of [Tabby](https://github.com/Eugeny/tabby) (
 - Local shell support (bash, zsh, pwsh, cmd)
 - SSH client with password and public key authentication, keyboard-interactive fallback, jump hosts, port forwarding and SFTP
 - Sudo prompt helper: when the remote prints a sudo password prompt, press Enter to paste the saved SSH password
-- **SFTP dual-pane file browser**: local computer on the left, SSH remote host on the right, with file/folder upload and download (progress, cancel, drag-and-drop, size-based resume and skipping of completed files), directory management in both panes, and a shortcut from open SSH tabs via the `⋯` tab menu
+- **SFTP dual-pane file browser**: local computer on the left, SSH remote host on the right, with multi-select, editable path bar/breadcrumbs and history, sortable list with hidden-file toggle and filter, bookmarks and quick locations, context menus, a concurrent transfer queue (pause/resume/cancel/retry, speed/ETA, conflict resolution, rate limit, mtime preservation), remote text preview/edit, chmod, drag-and-drop (including uploads dropped from the OS), terminal integration and reconnect — with a shortcut from open SSH tabs via the `⋯` tab menu
 - Serial and Telnet connections with interactive terminal tabs
 - Multi-tab and split-pane support
 - Tab bar placement (top / bottom / left / right) and show/hide toggle
@@ -34,13 +34,18 @@ Rabby Terminal is a native rewrite of [Tabby](https://github.com/Eugeny/tabby) (
 
 SFTP opens in its own tab, separate from terminal tabs:
 
-- **Left pane**: local computer file system (starts at the user home directory).
-- **Right pane**: remote SSH host file system over the SFTP subsystem.
-- **Transfers**: select a file or folder in one pane and click `上传 →` (upload to remote) or `← 下载` (download to local), or drag it onto the other pane. Folder transfers are recursive; symlinks are skipped.
-- **Progress and resume**: transfers show progress in the status bar and can be cancelled. Re-running a transfer skips files whose destination already has the same size, and resumes partially transferred files from the existing byte offset (size-based, no content hash).
-- **Directory management**: create folder, rename and delete (with confirmation) in both the local and remote panes. Local directory deletion only works on empty folders.
+- **Dual panes**: local computer on the left (starts at the user home directory) and the remote SSH host on the right over the SFTP subsystem.
+- **Navigation**: editable path bar (`Cmd/Ctrl+L`), clickable breadcrumbs, back/forward history, up/home, quick-location menu and persistent bookmarks (local and per remote host); the last remote path per host is restored on open.
+- **Lists**: Name / Size / Modified / Permissions columns with click-to-sort, hidden-file toggle, name filter, SVG file-type icons, symlink target display, and virtualized rendering for large directories.
+- **Selection and actions**: single, `Cmd/Ctrl`-click multi-select, `Shift`-click range and `Cmd/Ctrl+A`; right-click context menus for upload/download, open, preview/edit, rename, delete, chmod, copy path, open in terminal and reveal in file manager; double-click opens directories, opens local files with the default app and previews remote files.
+- **Transfers**: multi-item queue drawer with up to 3 concurrent transfers, overall and current-file progress, file counts, speed/ETA, pause/resume, cancel, retry, cancel-all and clear-finished. Transfer options include preserving modification time and a bandwidth limit (1/5/10 MB/s).
+- **Conflicts and resume**: destination conflicts prompt for overwrite, skip, keep both (`name (1).ext`) or cancel, with an apply-to-all toggle; partial files resume from the existing byte offset (size-based, no content hash) and completed files are size-verified. Folder transfers are recursive (symlinks skipped) with pre-scanned totals and automatic retry.
+- **Preview and editing**: preview remote text files up to 2 MB (binary files detected), edit and save them back over SFTP, or download and open in the default app; copy remote paths.
+- **Permissions**: change octal permission bits for remote and (on Unix) local files.
+- **Drag and drop**: drag items between panes (with multi-selection), or drop files/folders from the OS onto the remote pane to upload.
+- **Integration and connection**: open a local/SSH terminal tab already in the selected directory, reveal local items in the file manager, connection status indicator and manual reconnect, with remote free-space reporting when the server supports statvfs.
 - **Entry points**: the `SFTP` button on SSH cards/rows on the Home page, the right-click menu item `打开 SFTP`, or the `⋯` dropdown menu on an already-open SSH terminal tab.
-- **Keyboard**: `Tab` switches panes, `↑/↓` moves selection, `Enter` enters a directory, `Backspace` goes to the parent directory, double-click enters a directory.
+- **Keyboard**: `Tab` switches panes, `↑/↓` moves selection, `Enter` opens, `Backspace` goes up, `F2` renames, `Delete` removes, `Cmd/Ctrl+A` selects all, `Cmd/Ctrl+R`/`F5` refreshes, `Cmd/Ctrl+F` filters, `Cmd/Ctrl+Shift+C` copies paths, and typing a character jumps to the next matching entry.
 
 See [docs/sftp.md](docs/sftp.md) for the detailed design, architecture and known limitations.
 

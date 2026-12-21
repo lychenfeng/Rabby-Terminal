@@ -255,6 +255,11 @@ fn parse_tab_id(id: &str) -> anyhow::Result<Uuid> {
     Uuid::parse_str(id.trim()).map_err(|_| anyhow::anyhow!("invalid tab id `{id}`"))
 }
 
+/// Quote a value for a POSIX shell single-quoted string.
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 /// Map the generic "Monospace" option to a real platform font family.
 fn resolve_monospace_font(family: &str) -> SharedString {
     if family.eq_ignore_ascii_case("monospace") {
@@ -404,6 +409,40 @@ impl WorkspaceView {
     pub fn new_tab(&mut self, cx: &mut Context<Self>) -> Uuid {
         let tab = self.build_local_tab(t!("workspace.tab.local_terminal").to_string(), None, cx);
         self.push_tab(tab, cx)
+    }
+
+    /// Open a local terminal tab already positioned in `path`.
+    pub(crate) fn open_local_terminal_at(
+        &mut self,
+        path: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        let quoted = shell_quote(&path.display().to_string());
+        #[cfg(target_os = "windows")]
+        let command = format!("cd /d {quoted} && cmd");
+        #[cfg(not(target_os = "windows"))]
+        let command = format!("cd {quoted} && exec \"${{SHELL:-/bin/sh}}\"");
+        let title = t!("workspace.tab.local_terminal").to_string();
+        let tab = self.build_local_tab(title, Some(command), cx);
+        self.push_tab(tab, cx);
+    }
+
+    /// Open an SSH terminal tab for `profile` and change into `dir` once the
+    /// remote shell is ready.
+    pub(crate) fn open_ssh_terminal_at(
+        &mut self,
+        profile: &Profile,
+        dir: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let title = profile.name.clone();
+        let mut tab = self.build_ssh_tab(profile, title, cx);
+        tab.profile = Some(profile.clone());
+        if let TabSession::Ssh { commands, .. } = &tab.session {
+            let command = format!("cd {}\n", shell_quote(dir));
+            let _ = commands.send(SessionCommand::Input(command.into_bytes()));
+        }
+        self.push_tab(tab, cx);
     }
 
     /// Duplicate a tab. SSH tabs reuse the source tab's authenticated
@@ -811,8 +850,17 @@ impl WorkspaceView {
         let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SftpCommand>();
         let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel::<SftpResponse>();
 
-        let sftp_view =
-            cx.new(|cx| SftpView::new(title.clone(), host_label, command_tx.clone(), cx));
+        let workspace = cx.entity().downgrade();
+        let sftp_view = cx.new(|cx| {
+            SftpView::new(
+                title.clone(),
+                host_label,
+                Some(profile.clone()),
+                Some(workspace),
+                command_tx.clone(),
+                cx,
+            )
+        });
         sftp_view.update(cx, |view, cx| view.start(cx));
 
         let worker_output = output_tx.clone();
@@ -1037,12 +1085,7 @@ impl WorkspaceView {
         let commands_accept = commands.clone();
         let commands_reject = commands.clone();
         let title = t!("workspace.ssh.host_key_title").to_string();
-        let prompt = t!(
-            "workspace.ssh.host_key_prompt",
-            host = host,
-            port = port
-        )
-        .to_string();
+        let prompt = t!("workspace.ssh.host_key_prompt", host = host, port = port).to_string();
         let recorded_label = t!("workspace.ssh.host_key_recorded").to_string();
         let presented_label = t!("workspace.ssh.host_key_presented").to_string();
         let recorded = if mismatch.recorded_keys.is_empty() {
@@ -1100,8 +1143,8 @@ impl WorkspaceView {
                                     .on_click({
                                         let commands = commands_reject.clone();
                                         move |_, window, cx| {
-                                            let _ =
-                                                commands.send(SessionCommand::HostKeyDecision(false));
+                                            let _ = commands
+                                                .send(SessionCommand::HostKeyDecision(false));
                                             window.close_dialog(cx);
                                         }
                                     }),
@@ -1113,8 +1156,8 @@ impl WorkspaceView {
                                     .on_click({
                                         let commands = commands_accept.clone();
                                         move |_, window, cx| {
-                                            let _ =
-                                                commands.send(SessionCommand::HostKeyDecision(true));
+                                            let _ = commands
+                                                .send(SessionCommand::HostKeyDecision(true));
                                             window.close_dialog(cx);
                                         }
                                     }),
@@ -1209,9 +1252,7 @@ impl WorkspaceView {
                         DialogFooter::new()
                             .child(
                                 DialogClose::new().trigger(|button| {
-                                    button
-                                        .label(t!("home.common.cancel"))
-                                        .outline()
+                                    button.label(t!("home.common.cancel")).outline()
                                 }),
                             )
                             .child(
@@ -1230,7 +1271,8 @@ impl WorkspaceView {
                                                 window.refresh();
                                                 return;
                                             }
-                                            let _ = commands.send(SessionCommand::Password(password));
+                                            let _ =
+                                                commands.send(SessionCommand::Password(password));
                                             window.close_dialog(cx);
                                         }
                                     }),
@@ -1533,13 +1575,15 @@ impl WorkspaceView {
                                 .dropdown_menu(move |menu, _, _| {
                                     let view_menu = view_menu.clone();
                                     let view_clone = view_menu.clone();
-                                    let mut menu = menu.item(PopupMenuItem::new(
-                                        t!("workspace.tab.clone"),
-                                    ).on_click(move |_, _, cx| {
-                                        view_clone.update(cx, |this, cx| {
-                                            this.clone_tab(id, cx);
-                                        });
-                                    }));
+                                    let mut menu = menu.item(
+                                        PopupMenuItem::new(t!("workspace.tab.clone")).on_click(
+                                            move |_, _, cx| {
+                                                view_clone.update(cx, |this, cx| {
+                                                    this.clone_tab(id, cx);
+                                                });
+                                            },
+                                        ),
+                                    );
                                     if let Some(profile) = menu_profile.clone() {
                                         let view_menu = view_menu.clone();
                                         menu = menu.item(PopupMenuItem::new("SFTP").on_click(
@@ -1637,23 +1681,23 @@ impl WorkspaceView {
                     .dropdown_menu(move |menu, _, _| {
                         let view_menu = view_menu.clone();
                         let view_clone = view_menu.clone();
-                        let mut menu = menu.item(PopupMenuItem::new(
-                            t!("workspace.tab.clone"),
-                        ).on_click(move |_, _, cx| {
-                            view_clone.update(cx, |this, cx| {
-                                this.clone_tab(id, cx);
-                            });
-                        }));
+                        let mut menu =
+                            menu.item(PopupMenuItem::new(t!("workspace.tab.clone")).on_click(
+                                move |_, _, cx| {
+                                    view_clone.update(cx, |this, cx| {
+                                        this.clone_tab(id, cx);
+                                    });
+                                },
+                            ));
                         if let Some(profile) = ssh_profile.clone() {
                             let view_menu = view_menu.clone();
-                            menu = menu.item(PopupMenuItem::new("SFTP").on_click(
-                                move |_, _, cx| {
+                            menu =
+                                menu.item(PopupMenuItem::new("SFTP").on_click(move |_, _, cx| {
                                     let profile = profile.clone();
                                     view_menu.update(cx, |this, cx| {
                                         this.open_sftp_profile(&profile, cx);
                                     });
-                                },
-                            ));
+                                }));
                         }
                         menu
                     }),

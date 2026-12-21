@@ -384,11 +384,16 @@
       "placeholder_folder": "文件夹名称",
       "placeholder_rename": "新名称",
       "confirm": "确定",
-      "hint": "Enter 确认 · Esc 取消"
+      "hint": "Enter 确认 · Esc 取消",
+      "title_new_folder_local": "新建本地文件夹",
+      "title_rename_local": "重命名本地文件",
+      "title_delete_local": "删除本地文件",
+      "placeholder_path": "输入路径后回车跳转"
     },
     "common": {
       "delete": "删除",
-      "cancel": "取消"
+      "cancel": "取消",
+      "close": "关闭"
     },
     "status": {
       "disconnected": "SFTP 会话已断开",
@@ -400,7 +405,10 @@
       "cancelling": "正在取消…",
       "cancelled": "传输已取消",
       "progress": "正在传输 {name} · {percent}%（{transferred} / {total}）",
-      "progress_unknown": "正在传输 {name} · {transferred}"
+      "progress_unknown": "正在传输 {name} · {transferred}",
+      "saving": "正在保存文件...",
+      "chmodding": "正在修改权限...",
+      "copied_paths": "已复制路径"
     },
     "error": {
       "select_upload": "请先在左侧选择要上传的文件或文件夹",
@@ -411,18 +419,21 @@
       "name_empty": "名称不能为空",
       "name_invalid": "名称无效",
       "name_separator": "名称不能包含路径分隔符",
-      "select_local": "请先在左侧选择本地文件或文件夹"
+      "select_local": "请先在左侧选择本地文件或文件夹",
+      "drop_local": "本地面板不接受外部拖入，请拖到右侧远程面板上传",
+      "preview_directory": "文件夹无法预览"
     },
     "local": {
-      "title": "💻 本地计算机",
+      "title": "本地计算机",
       "loading": "正在加载本地目录...",
       "new_folder_button": "+ 文件夹"
     },
-    "parent": "↑ 上级",
+    "parent": "上级",
     "column": {
       "name": "名称",
       "size": "大小",
-      "permissions": "权限"
+      "permissions": "权限",
+      "modified": "修改时间"
     },
     "empty_dir": "（空目录）",
     "remote": {
@@ -435,7 +446,7 @@
     "upload_button": "上传 →",
     "download_button": "← 下载",
     "ready": "就绪",
-    "footer_hint": "双击文件夹进入 · Tab 切换左右面板 · Backspace 返回上级",
+    "footer_hint": "双击进入/打开 · Tab 切换面板 · F2 重命名 · Delete 删除 · Cmd/Ctrl+L 编辑路径 · Cmd/Ctrl+F 过滤",
     "session": {
       "error": {
         "runtime": "无法启动 SFTP 运行时",
@@ -447,17 +458,138 @@
         "mkdir": "创建文件夹失败",
         "delete": "删除失败",
         "rename": "重命名失败",
-        "read_dir": "无法读取目录 {path}"
+        "read_dir": "无法读取目录 {path}",
+        "chmod": "修改权限失败",
+        "transfer": "传输失败",
+        "write_file": "保存远程文件失败"
       },
       "status": {
         "downloaded": "已下载到 {local}",
         "uploaded": "已上传到 {remote}",
         "folder_created": "已创建文件夹 {path}",
         "deleted": "已删除 {path}",
-        "renamed": "已重命名为 {new}"
+        "renamed": "已重命名为 {new}",
+        "deleted_count": "已删除 {count} 项",
+        "permissions_changed": "已将 {path} 的权限修改为 {mode}",
+        "file_saved": "已保存 {path}"
       }
     },
-    "cancel_button": "取消"
+    "cancel_button": "取消",
+    "filter": {
+      "placeholder": "按名称过滤...",
+      "clear": "清除过滤"
+    },
+    "quick": {
+      "home": "主目录",
+      "desktop": "桌面",
+      "documents": "文档",
+      "downloads": "下载",
+      "root": "根目录 /"
+    },
+    "toolbar": {
+      "back": "后退",
+      "forward": "前进",
+      "up": "上一级",
+      "home": "主目录",
+      "refresh": "刷新",
+      "new_folder": "新建文件夹",
+      "rename": "重命名",
+      "delete": "删除",
+      "show_hidden": "显示隐藏文件",
+      "hide_hidden": "隐藏隐藏文件",
+      "filter": "过滤文件",
+      "edit_path": "编辑路径（Cmd/Ctrl+L）",
+      "quick": "快速位置与收藏夹"
+    },
+    "action": {
+      "upload": "上传到远程",
+      "download": "下载到本地",
+      "open_default": "用系统默认应用打开",
+      "preview_edit": "预览 / 编辑",
+      "rename": "重命名",
+      "delete": "删除",
+      "chmod": "修改权限",
+      "copy_path": "复制路径",
+      "open_terminal": "在终端中打开",
+      "reveal_finder": "在文件管理器中显示",
+      "new_folder": "新建文件夹",
+      "refresh": "刷新",
+      "toggle_hidden": "显示/隐藏隐藏文件",
+      "edit_path": "编辑路径"
+    },
+    "bookmark_add_current": "收藏当前目录",
+    "bookmark_remove_current": "取消收藏当前目录",
+    "bookmark_added": "已收藏当前目录",
+    "bookmark_removed": "已取消收藏",
+    "reconnect": "重新连接",
+    "connection": {
+      "connecting": "连接中",
+      "connected": "已连接",
+      "disconnected": "已断开"
+    },
+    "confirm_delete_many": "确定要永久删除选中的 {count} 项吗？文件夹及其中的内容也会一并删除，此操作不可撤销。",
+    "selected_summary": "已选 {count} 项 · {size}",
+    "items_count": "{count} 项",
+    "space_free": "远程可用 {free} / 共 {total}",
+    "queue": {
+      "title": "传输队列",
+      "toggle_count": "队列 ({count})",
+      "options": "传输选项",
+      "preserve_mtime": "保留修改时间",
+      "rate_limit": "限速",
+      "rate_unlimited": "不限速",
+      "rate_1mb": "1 MB/s",
+      "rate_5mb": "5 MB/s",
+      "rate_10mb": "10 MB/s",
+      "queued": "排队中",
+      "running": "传输中",
+      "paused": "已暂停",
+      "completed": "已完成",
+      "cancelled": "已取消",
+      "failed": "失败",
+      "files_progress": "{done}/{total} 文件",
+      "eta": "剩余 {time}",
+      "pause": "暂停",
+      "resume": "继续",
+      "cancel": "取消",
+      "retry": "重试",
+      "remove": "移除记录",
+      "cancel_all": "全部取消",
+      "clear_completed": "清除已完成",
+      "close": "关闭队列面板",
+      "empty": "暂无传输任务"
+    },
+    "conflict": {
+      "title": "目标文件已存在",
+      "description": "“{name}” 已存在（源 {source_size}，目标 {dest_size}），如何处理？",
+      "source": "源",
+      "dest": "目标",
+      "overwrite": "覆盖",
+      "skip": "跳过",
+      "keep_both": "保留两者",
+      "cancel": "取消传输",
+      "apply_all": "应用到本次传输的所有冲突",
+      "apply_all_on": "✓ 已应用到本次传输的所有冲突"
+    },
+    "preview": {
+      "loading": "正在读取文件...",
+      "binary": "二进制文件（{size}），无法以文本预览",
+      "truncated": "文件较大，仅显示前 2 MB 内容",
+      "copy_path": "复制路径",
+      "download_open": "下载并打开",
+      "edit": "编辑"
+    },
+    "editor": {
+      "title": "编辑 {name}",
+      "save": "保存"
+    },
+    "chmod": {
+      "title": "修改权限：{name}",
+      "prompt": "输入八进制权限位（例如 755、644）",
+      "placeholder": "755",
+      "invalid": "请输入有效的八进制权限（0000 - 7777）",
+      "unsupported": "当前平台不支持修改权限"
+    }
   },
   "workspace": {
     "notice": {

@@ -384,11 +384,16 @@
       "placeholder_folder": "Folder name",
       "placeholder_rename": "New name",
       "confirm": "OK",
-      "hint": "Enter Confirm · Esc Cancel"
+      "hint": "Enter Confirm · Esc Cancel",
+      "title_new_folder_local": "New local folder",
+      "title_rename_local": "Rename local file",
+      "title_delete_local": "Delete local file",
+      "placeholder_path": "Enter a path and press Enter"
     },
     "common": {
       "delete": "Delete",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "close": "Close"
     },
     "status": {
       "disconnected": "SFTP session disconnected",
@@ -400,7 +405,10 @@
       "cancelling": "Cancelling...",
       "cancelled": "Transfer cancelled",
       "progress": "Transferring {name} · {percent}% ({transferred} / {total})",
-      "progress_unknown": "Transferring {name} · {transferred}"
+      "progress_unknown": "Transferring {name} · {transferred}",
+      "saving": "Saving file...",
+      "chmodding": "Changing permissions...",
+      "copied_paths": "Path copied to clipboard"
     },
     "error": {
       "select_upload": "Select a local file or folder on the left first",
@@ -411,18 +419,21 @@
       "name_empty": "Name cannot be empty",
       "name_invalid": "Invalid name",
       "name_separator": "Name cannot contain path separators",
-      "select_local": "Select a local file or folder on the left first"
+      "select_local": "Select a local file or folder on the left first",
+      "drop_local": "Drop files on the remote pane to upload them",
+      "preview_directory": "Folders cannot be previewed"
     },
     "local": {
-      "title": "💻 This computer",
+      "title": "Local computer",
       "loading": "Loading local directory...",
       "new_folder_button": "+ Folder"
     },
-    "parent": "↑ Parent",
+    "parent": "Parent",
     "column": {
       "name": "Name",
       "size": "Size",
-      "permissions": "Permissions"
+      "permissions": "Permissions",
+      "modified": "Modified"
     },
     "empty_dir": "(empty directory)",
     "remote": {
@@ -435,7 +446,7 @@
     "upload_button": "Upload →",
     "download_button": "← Download",
     "ready": "Ready",
-    "footer_hint": "Double-click a folder to open · Tab switches pane · Backspace goes up",
+    "footer_hint": "Double-click to open · Tab switches pane · F2 rename · Delete remove · Cmd/Ctrl+L edit path · Cmd/Ctrl+F filter",
     "session": {
       "error": {
         "runtime": "Failed to start SFTP runtime",
@@ -447,17 +458,138 @@
         "mkdir": "Failed to create folder",
         "delete": "Delete failed",
         "rename": "Rename failed",
-        "read_dir": "Cannot read directory {path}"
+        "read_dir": "Cannot read directory {path}",
+        "chmod": "Failed to change permissions",
+        "transfer": "Transfer failed",
+        "write_file": "Failed to save remote file"
       },
       "status": {
         "downloaded": "Downloaded to {local}",
         "uploaded": "Uploaded to {remote}",
         "folder_created": "Created folder {path}",
         "deleted": "Deleted {path}",
-        "renamed": "Renamed to {new}"
+        "renamed": "Renamed to {new}",
+        "deleted_count": "Deleted {count} item(s)",
+        "permissions_changed": "Changed permissions of {path} to {mode}",
+        "file_saved": "Saved {path}"
       }
     },
-    "cancel_button": "Cancel"
+    "cancel_button": "Cancel",
+    "filter": {
+      "placeholder": "Filter by name...",
+      "clear": "Clear filter"
+    },
+    "quick": {
+      "home": "Home",
+      "desktop": "Desktop",
+      "documents": "Documents",
+      "downloads": "Downloads",
+      "root": "Root /"
+    },
+    "toolbar": {
+      "back": "Back",
+      "forward": "Forward",
+      "up": "Parent",
+      "home": "Home",
+      "refresh": "Refresh",
+      "new_folder": "New folder",
+      "rename": "Rename",
+      "delete": "Delete",
+      "show_hidden": "Show hidden files",
+      "hide_hidden": "Hide hidden files",
+      "filter": "Filter files",
+      "edit_path": "Edit path (Cmd/Ctrl+L)",
+      "quick": "Quick locations and bookmarks"
+    },
+    "action": {
+      "upload": "Upload to remote",
+      "download": "Download to local",
+      "open_default": "Open with default app",
+      "preview_edit": "Preview / Edit",
+      "rename": "Rename",
+      "delete": "Delete",
+      "chmod": "Change permissions",
+      "copy_path": "Copy path",
+      "open_terminal": "Open in terminal",
+      "reveal_finder": "Reveal in file manager",
+      "new_folder": "New folder",
+      "refresh": "Refresh",
+      "toggle_hidden": "Toggle hidden files",
+      "edit_path": "Edit path"
+    },
+    "bookmark_add_current": "Bookmark current folder",
+    "bookmark_remove_current": "Remove bookmark for current folder",
+    "bookmark_added": "Bookmarked current folder",
+    "bookmark_removed": "Bookmark removed",
+    "reconnect": "Reconnect",
+    "connection": {
+      "connecting": "Connecting",
+      "connected": "Connected",
+      "disconnected": "Disconnected"
+    },
+    "confirm_delete_many": "Permanently delete the {count} selected items? Folder contents will also be removed. This cannot be undone.",
+    "selected_summary": "{count} selected · {size}",
+    "items_count": "{count} items",
+    "space_free": "Remote free {free} / {total}",
+    "queue": {
+      "title": "Transfers",
+      "toggle_count": "Queue ({count})",
+      "options": "Transfer options",
+      "preserve_mtime": "Preserve modification time",
+      "rate_limit": "Speed limit",
+      "rate_unlimited": "Unlimited",
+      "rate_1mb": "1 MB/s",
+      "rate_5mb": "5 MB/s",
+      "rate_10mb": "10 MB/s",
+      "queued": "Queued",
+      "running": "Transferring",
+      "paused": "Paused",
+      "completed": "Completed",
+      "cancelled": "Cancelled",
+      "failed": "Failed",
+      "files_progress": "{done}/{total} files",
+      "eta": "{time} left",
+      "pause": "Pause",
+      "resume": "Resume",
+      "cancel": "Cancel",
+      "retry": "Retry",
+      "remove": "Remove from list",
+      "cancel_all": "Cancel all",
+      "clear_completed": "Clear finished",
+      "close": "Close queue panel",
+      "empty": "No transfers"
+    },
+    "conflict": {
+      "title": "Destination file already exists",
+      "description": "\"{name}\" already exists (source {source_size}, destination {dest_size}). What should happen?",
+      "source": "Source",
+      "dest": "Destination",
+      "overwrite": "Overwrite",
+      "skip": "Skip",
+      "keep_both": "Keep both",
+      "cancel": "Cancel transfer",
+      "apply_all": "Apply to all conflicts in this transfer",
+      "apply_all_on": "✓ Applying to all conflicts in this transfer"
+    },
+    "preview": {
+      "loading": "Reading file...",
+      "binary": "Binary file ({size}); cannot preview as text",
+      "truncated": "File is large; showing the first 2 MB only",
+      "copy_path": "Copy path",
+      "download_open": "Download and open",
+      "edit": "Edit"
+    },
+    "editor": {
+      "title": "Edit {name}",
+      "save": "Save"
+    },
+    "chmod": {
+      "title": "Change permissions: {name}",
+      "prompt": "Enter the octal permission bits (for example 755, 644)",
+      "placeholder": "755",
+      "invalid": "Enter a valid octal permission (0000 - 7777)",
+      "unsupported": "Changing permissions is not supported on this platform"
+    }
   },
   "workspace": {
     "notice": {

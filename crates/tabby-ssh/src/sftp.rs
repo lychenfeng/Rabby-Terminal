@@ -1,8 +1,9 @@
 use anyhow::{Context, Result};
 use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::OpenFlags;
+use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use std::io::SeekFrom;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 /// Outcome of a streaming transfer.
@@ -12,17 +13,69 @@ pub enum TransferOutcome {
     Cancelled,
 }
 
+/// Controls a running transfer: pause/resume and cancellation.
+///
+/// Shared between the session command loop (which toggles it) and the
+/// transfer task (which polls it between chunks).
+#[derive(Debug, Default)]
+pub struct TransferControl {
+    cancel: AtomicBool,
+    paused: AtomicBool,
+}
+
+impl TransferControl {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.paused.store(false, Ordering::Relaxed);
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn pause(&self) {
+        self.paused.store(true, Ordering::Relaxed);
+    }
+
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::Relaxed);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
+    /// Wait while paused. Returns `true` when the transfer was cancelled.
+    async fn wait_if_paused(&self) -> bool {
+        while self.paused.load(Ordering::Relaxed) && !self.is_cancelled() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.is_cancelled()
+    }
+}
+
+/// Per-transfer options.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TransferOptions {
+    /// Optional upload/download rate limit in bytes per second.
+    pub rate_limit_bps: Option<u64>,
+    /// Preserve the source modification time on the destination file.
+    pub preserve_mtime: bool,
+}
+
 /// How a transfer should proceed given what already exists at the destination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TransferPlan {
     Restart,
-    Complete,
     Resume(u64),
 }
 
 fn plan_transfer(existing_size: Option<u64>, source_size: u64) -> TransferPlan {
     match existing_size {
-        Some(size) if size == source_size => TransferPlan::Complete,
         Some(size) if size > 0 && size < source_size => TransferPlan::Resume(size),
         _ => TransferPlan::Restart,
     }
@@ -42,14 +95,12 @@ pub struct SftpEntry {
     pub size: u64,
     pub modified: Option<u32>,
     pub permissions: Option<u32>,
+    /// Symlink target when `is_symlink` is true.
+    pub link_target: Option<String>,
 }
 
 impl SftpClient {
     /// Create an SFTP client from an SSH session's shell channel's underlying connection.
-    ///
-    /// Note: In a full implementation, this would open a dedicated SFTP subsystem channel.
-    /// For now, this provides the API surface; actual integration requires the channel
-    /// to be passed from the SSH session.
     pub async fn from_channel<S>(stream: S) -> Result<Self>
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -81,10 +132,12 @@ impl SftpClient {
             let metadata = entry.metadata();
             let is_symlink = metadata.is_symlink();
             let mut is_dir = metadata.is_dir();
+            let mut link_target = None;
             if is_symlink {
                 if let Ok(target) = self.session.metadata(entry.path()).await {
                     is_dir = target.is_dir();
                 }
+                link_target = self.session.read_link(entry.path()).await.ok();
             }
             entries.push(SftpEntry {
                 name: entry.file_name(),
@@ -93,6 +146,7 @@ impl SftpClient {
                 size: metadata.size.unwrap_or(0),
                 modified: metadata.mtime,
                 permissions: metadata.permissions,
+                link_target,
             });
         }
         entries.sort_by(|left, right| {
@@ -110,6 +164,53 @@ impl SftpClient {
             .read(path)
             .await
             .with_context(|| format!("Failed to read file {}", path))
+    }
+
+    /// Read at most `max_bytes` of a file, returning `(data, truncated, total_size)`.
+    pub async fn read_file_limited(
+        &self,
+        path: &str,
+        max_bytes: usize,
+    ) -> Result<(Vec<u8>, bool, u64)> {
+        let meta = self.metadata(path).await?;
+        if meta.is_dir {
+            anyhow::bail!("Path {} is a directory", path);
+        }
+        let size = meta.size;
+        let mut file = self
+            .session
+            .open(path)
+            .await
+            .with_context(|| format!("Failed to open remote file {}", path))?;
+        let cap = max_bytes.min(size.min(usize::MAX as u64) as usize);
+        let mut data = Vec::with_capacity(cap);
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut truncated = false;
+        loop {
+            if data.len() >= max_bytes {
+                truncated = true;
+                break;
+            }
+            let read = file
+                .read(&mut buffer)
+                .await
+                .with_context(|| format!("Failed to read remote file {}", path))?;
+            if read == 0 {
+                break;
+            }
+            let remaining = max_bytes - data.len();
+            if read > remaining {
+                data.extend_from_slice(&buffer[..remaining]);
+                truncated = true;
+                break;
+            }
+            data.extend_from_slice(&buffer[..read]);
+        }
+        let _ = file.close().await;
+        if size > data.len() as u64 {
+            truncated = true;
+        }
+        Ok((data, truncated, size))
     }
 
     /// Write data to a file (creates or overwrites).
@@ -152,6 +253,21 @@ impl SftpClient {
             .with_context(|| format!("Failed to remove directory {}", path))
     }
 
+    /// Recursively remove a remote directory tree. Symlinks are removed as
+    /// links rather than followed, avoiding loops and out-of-tree deletion.
+    pub async fn remove_dir_all(&self, path: &str) -> Result<()> {
+        let entries = self.list(path).await?;
+        for entry in entries {
+            let child = join_remote(path, &entry.name);
+            if entry.is_dir && !entry.is_symlink {
+                Box::pin(self.remove_dir_all(&child)).await?;
+            } else {
+                self.remove_file(&child).await?;
+            }
+        }
+        self.remove_dir(path).await
+    }
+
     /// Rename/move a file or directory.
     pub async fn rename(&self, old: &str, new: &str) -> Result<()> {
         self.session
@@ -179,14 +295,74 @@ impl SftpClient {
             is_dir: meta.is_dir(),
             is_symlink: meta.is_symlink(),
             size: meta.size.unwrap_or(0),
+            modified: meta.mtime,
+            permissions: meta.permissions,
         })
+    }
+
+    /// Change a path's permission bits (e.g. `0o755`), preserving the file type bits.
+    pub async fn set_permissions(&self, path: &str, mode: u32) -> Result<()> {
+        let existing_mode = self
+            .session
+            .symlink_metadata(path)
+            .await
+            .ok()
+            .and_then(|meta| meta.permissions)
+            .unwrap_or(0);
+        let type_bits = existing_mode & 0o170000;
+        let mut attrs = FileAttributes::empty();
+        attrs.permissions = Some(type_bits | (mode & 0o7777));
+        self.session
+            .set_metadata(path, attrs)
+            .await
+            .with_context(|| format!("Failed to change permissions of {}", path))
+    }
+
+    /// Set a remote file's modification time (seconds since the Unix epoch).
+    pub async fn set_mtime(&self, path: &str, mtime: u32) -> Result<()> {
+        let mut attrs = FileAttributes::empty();
+        attrs.atime = Some(mtime);
+        attrs.mtime = Some(mtime);
+        self.session
+            .set_metadata(path, attrs)
+            .await
+            .with_context(|| format!("Failed to set modification time of {}", path))
+    }
+
+    /// Free and total space of the filesystem containing `path`, when the
+    /// server supports the `statvfs@openssh.com` extension.
+    pub async fn free_space(&self, path: &str) -> Option<(u64, u64)> {
+        let info = self.session.fs_info(path).await.ok().flatten()?;
+        let unit = if info.fragment_size > 0 {
+            info.fragment_size
+        } else {
+            info.block_size
+        };
+        if unit == 0 {
+            return None;
+        }
+        Some((info.blocks_avail * unit, info.blocks * unit))
+    }
+
+    /// Read a symlink's target.
+    pub async fn read_link(&self, path: &str) -> Result<String> {
+        self.session
+            .read_link(path)
+            .await
+            .with_context(|| format!("Failed to read link {}", path))
     }
 
     /// Upload a local file to the remote path, streaming the contents.
     pub async fn upload(&self, local_path: &str, remote_path: &str) -> Result<()> {
-        let cancel = AtomicBool::new(false);
+        let control = TransferControl::new();
         let outcome = self
-            .upload_with_progress(local_path, remote_path, &cancel, &mut |_| {})
+            .upload_with_progress(
+                local_path,
+                remote_path,
+                &control,
+                &TransferOptions::default(),
+                &mut |_| {},
+            )
             .await?;
         if outcome == TransferOutcome::Cancelled {
             anyhow::bail!("Upload cancelled");
@@ -194,22 +370,25 @@ impl SftpClient {
         Ok(())
     }
 
-    /// Upload a local file with progress reporting and cancellation support.
+    /// Upload a local file with progress reporting, pause/resume, rate
+    /// limiting and cancellation support.
     pub async fn upload_with_progress(
         &self,
         local_path: &str,
         remote_path: &str,
-        cancel: &AtomicBool,
-        on_progress: &mut dyn FnMut(u64),
+        control: &TransferControl,
+        options: &TransferOptions,
+        on_progress: &mut (dyn FnMut(u64) + Send),
     ) -> Result<TransferOutcome> {
         let mut local = tokio::fs::File::open(local_path)
             .await
             .with_context(|| format!("Failed to open local file {}", local_path))?;
-        let source_size = local
+        let local_meta = local
             .metadata()
             .await
-            .with_context(|| format!("Failed to stat local file {}", local_path))?
-            .len();
+            .with_context(|| format!("Failed to stat local file {}", local_path))?;
+        let source_size = local_meta.len();
+        let modified = local_meta.modified().ok();
         let existing_size = match self.metadata(remote_path).await {
             Ok(meta) if meta.is_dir => {
                 anyhow::bail!("Remote path {} is a directory", remote_path);
@@ -217,14 +396,9 @@ impl SftpClient {
             Ok(meta) => Some(meta.size),
             Err(_) => None,
         };
-        let plan = plan_transfer(existing_size, source_size);
-        if plan == TransferPlan::Complete {
-            on_progress(source_size);
-            return Ok(TransferOutcome::Completed);
-        }
-        let offset = match plan {
+        let offset = match plan_transfer(existing_size, source_size) {
             TransferPlan::Resume(offset) => offset,
-            _ => 0,
+            TransferPlan::Restart => 0,
         };
         let mut remote = if offset > 0 {
             let mut file = self
@@ -252,11 +426,12 @@ impl SftpClient {
         }
         let mut buffer = vec![0u8; 64 * 1024];
         let mut transferred = offset;
+        let started = Instant::now();
         if offset > 0 {
             on_progress(transferred);
         }
         loop {
-            if cancel.load(Ordering::Relaxed) {
+            if control.wait_if_paused().await {
                 let _ = remote.close().await;
                 return Ok(TransferOutcome::Cancelled);
             }
@@ -273,19 +448,39 @@ impl SftpClient {
                 .with_context(|| format!("Failed to write remote file {}", remote_path))?;
             transferred += read as u64;
             on_progress(transferred);
+            throttle(options.rate_limit_bps, started, transferred).await;
         }
         remote
             .close()
             .await
             .with_context(|| format!("Failed to close remote file {}", remote_path))?;
+        if transferred != source_size {
+            anyhow::bail!(
+                "Upload size mismatch for {}: expected {} bytes, transferred {}",
+                remote_path,
+                source_size,
+                transferred
+            );
+        }
+        if options.preserve_mtime {
+            if let Some(modified) = modified.and_then(system_time_secs) {
+                let _ = self.set_mtime(remote_path, modified).await;
+            }
+        }
         Ok(TransferOutcome::Completed)
     }
 
     /// Download a remote file to a local path, streaming the contents.
     pub async fn download(&self, remote_path: &str, local_path: &str) -> Result<()> {
-        let cancel = AtomicBool::new(false);
+        let control = TransferControl::new();
         let outcome = self
-            .download_with_progress(remote_path, local_path, &cancel, &mut |_| {})
+            .download_with_progress(
+                remote_path,
+                local_path,
+                &control,
+                &TransferOptions::default(),
+                &mut |_| {},
+            )
             .await?;
         if outcome == TransferOutcome::Cancelled {
             anyhow::bail!("Download cancelled");
@@ -293,32 +488,29 @@ impl SftpClient {
         Ok(())
     }
 
-    /// Download a remote file with progress reporting and cancellation support.
+    /// Download a remote file with progress reporting, pause/resume, rate
+    /// limiting and cancellation support.
     pub async fn download_with_progress(
         &self,
         remote_path: &str,
         local_path: &str,
-        cancel: &AtomicBool,
-        on_progress: &mut dyn FnMut(u64),
+        control: &TransferControl,
+        options: &TransferOptions,
+        on_progress: &mut (dyn FnMut(u64) + Send),
     ) -> Result<TransferOutcome> {
-        let source_size = self
+        let meta = self
             .metadata(remote_path)
             .await
-            .with_context(|| format!("Failed to stat remote file {}", remote_path))?
-            .size;
+            .with_context(|| format!("Failed to stat remote file {}", remote_path))?;
+        let source_size = meta.size;
         let existing_size = tokio::fs::metadata(local_path)
             .await
             .ok()
             .filter(|meta| meta.is_file())
             .map(|meta| meta.len());
-        let plan = plan_transfer(existing_size, source_size);
-        if plan == TransferPlan::Complete {
-            on_progress(source_size);
-            return Ok(TransferOutcome::Completed);
-        }
-        let offset = match plan {
+        let offset = match plan_transfer(existing_size, source_size) {
             TransferPlan::Resume(offset) => offset,
-            _ => 0,
+            TransferPlan::Restart => 0,
         };
         let mut remote = self
             .session
@@ -350,11 +542,12 @@ impl SftpClient {
         }
         let mut buffer = vec![0u8; 64 * 1024];
         let mut transferred = offset;
+        let started = Instant::now();
         if offset > 0 {
             on_progress(transferred);
         }
         loop {
-            if cancel.load(Ordering::Relaxed) {
+            if control.wait_if_paused().await {
                 let _ = local.flush().await;
                 let _ = remote.close().await;
                 return Ok(TransferOutcome::Cancelled);
@@ -372,6 +565,7 @@ impl SftpClient {
                 .with_context(|| format!("Failed to write local file {}", local_path))?;
             transferred += read as u64;
             on_progress(transferred);
+            throttle(options.rate_limit_bps, started, transferred).await;
         }
         local
             .flush()
@@ -381,11 +575,31 @@ impl SftpClient {
             .close()
             .await
             .with_context(|| format!("Failed to close remote file {}", remote_path))?;
+        if transferred != source_size {
+            anyhow::bail!(
+                "Download size mismatch for {}: expected {} bytes, transferred {}",
+                remote_path,
+                source_size,
+                transferred
+            );
+        }
+        if options.preserve_mtime {
+            if let Some(mtime) = meta.modified {
+                let time = UNIX_EPOCH + Duration::from_secs(mtime as u64);
+                let path = local_path.to_string();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
+                        let _ = file.set_modified(time);
+                    }
+                })
+                .await;
+            }
+        }
         Ok(TransferOutcome::Completed)
     }
 
     /// Close the SFTP session.
-    pub async fn close(self) -> Result<()> {
+    pub async fn close(&self) -> Result<()> {
         self.session
             .close()
             .await
@@ -400,6 +614,35 @@ pub struct SftpMetadata {
     pub is_dir: bool,
     pub is_symlink: bool,
     pub size: u64,
+    pub modified: Option<u32>,
+    pub permissions: Option<u32>,
+}
+
+fn join_remote(base: &str, name: &str) -> String {
+    if base == "/" {
+        format!("/{name}")
+    } else if base.ends_with('/') {
+        format!("{base}{name}")
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+fn system_time_secs(time: SystemTime) -> Option<u32> {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_secs().min(u32::MAX as u64) as u32)
+}
+
+async fn throttle(rate_limit_bps: Option<u64>, started: Instant, transferred: u64) {
+    let Some(limit) = rate_limit_bps.filter(|limit| *limit > 0) else {
+        return;
+    };
+    let expected = Duration::from_secs_f64(transferred as f64 / limit as f64);
+    let elapsed = started.elapsed();
+    if expected > elapsed {
+        tokio::time::sleep(expected - elapsed).await;
+    }
 }
 
 #[cfg(test)]
@@ -415,6 +658,7 @@ mod tests {
             size: 1024,
             modified: Some(1_700_000_000),
             permissions: Some(0o100644),
+            link_target: None,
         };
         assert_eq!(entry.name, "test.txt");
         assert!(!entry.is_dir);
@@ -428,17 +672,14 @@ mod tests {
     }
 
     #[test]
-    fn test_plan_transfer_restarts_when_destination_is_missing_or_larger() {
+    fn test_plan_transfer_restarts_when_destination_is_missing_or_not_smaller() {
         assert_eq!(plan_transfer(None, 100), TransferPlan::Restart);
         assert_eq!(plan_transfer(Some(0), 100), TransferPlan::Restart);
         assert_eq!(plan_transfer(Some(200), 100), TransferPlan::Restart);
-        assert_eq!(plan_transfer(None, 0), TransferPlan::Restart);
-    }
+        assert_eq!(plan_transfer(Some(100), 100), TransferPlan::Restart);
 
-    #[test]
-    fn test_plan_transfer_skips_completed_destination() {
-        assert_eq!(plan_transfer(Some(100), 100), TransferPlan::Complete);
-        assert_eq!(plan_transfer(Some(0), 0), TransferPlan::Complete);
+        assert_eq!(plan_transfer(Some(0), 0), TransferPlan::Restart);
+        assert_eq!(plan_transfer(None, 0), TransferPlan::Restart);
     }
 
     #[test]
@@ -447,8 +688,25 @@ mod tests {
             is_dir: true,
             is_symlink: false,
             size: 0,
+            modified: None,
+            permissions: Some(0o040755),
         };
         assert!(meta.is_dir);
         assert_eq!(meta.size, 0);
+    }
+
+    #[test]
+    fn test_transfer_control_pause_resume_cancel() {
+        let control = TransferControl::new();
+        assert!(!control.is_paused());
+        assert!(!control.is_cancelled());
+        control.pause();
+        assert!(control.is_paused());
+        control.resume();
+        assert!(!control.is_paused());
+        control.pause();
+        control.cancel();
+        assert!(control.is_cancelled());
+        assert!(!control.is_paused());
     }
 }

@@ -92,7 +92,10 @@ impl SshHandler {
 
     /// Details of the host key mismatch recorded by the last failed check.
     pub fn host_key_mismatch(&self) -> Option<HostKeyMismatch> {
-        self.host_key_error.lock().ok().and_then(|slot| slot.clone())
+        self.host_key_error
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
     }
 
     /// Shared slot that receives the mismatch even if this handler is dropped
@@ -278,7 +281,6 @@ pub(crate) fn replace_known_host_key_in(
     port: u16,
     new_key: &PublicKey,
 ) -> Result<usize> {
-
     let host_port = if port == 22 {
         host.to_string()
     } else {
@@ -286,8 +288,8 @@ pub(crate) fn replace_known_host_key_in(
     };
 
     let removed = if known_hosts_path.exists() {
-        let content = std::fs::read_to_string(known_hosts_path)
-            .context("Failed to read known_hosts")?;
+        let content =
+            std::fs::read_to_string(known_hosts_path).context("Failed to read known_hosts")?;
         let mut kept = String::with_capacity(content.len());
         let mut removed = 0usize;
         for line in content.lines() {
@@ -311,8 +313,7 @@ pub(crate) fn replace_known_host_key_in(
             }
         }
         if removed > 0 {
-            std::fs::write(known_hosts_path, kept)
-                .context("Failed to rewrite known_hosts")?;
+            std::fs::write(known_hosts_path, kept).context("Failed to rewrite known_hosts")?;
         }
         removed
     } else {
@@ -434,13 +435,15 @@ impl SshPendingSession {
     /// Try password auth, falling back to keyboard-interactive (many servers,
     /// e.g. Debian/Ubuntu OpenSSH with PAM, implement password login there).
     pub async fn try_password(&mut self, password: &str) -> Result<bool> {
-        if self.handle.authenticate_password(&self.user, password).await? {
+        if self
+            .handle
+            .authenticate_password(&self.user, password)
+            .await?
+        {
             return Ok(true);
         }
-        self.try_keyboard_interactive(&|prompts| {
-            vec![password.to_string(); prompts.len()]
-        })
-        .await
+        self.try_keyboard_interactive(&|prompts| vec![password.to_string(); prompts.len()])
+            .await
     }
 
     /// Try public key auth.
@@ -513,11 +516,7 @@ impl SshPendingSession {
 
     /// Finish authentication and turn the pending connection into a session.
     pub fn into_session(self) -> SshSession {
-        tracing::info!(
-            "SSH connection established to {}:{}",
-            self.host,
-            self.port
-        );
+        tracing::info!("SSH connection established to {}:{}", self.host, self.port);
         SshSession {
             handle: self.handle,
             keepalive: None,
@@ -614,12 +613,10 @@ impl SshSession {
                 // `connect` drops the handler when the handshake fails, so
                 // check the shared slot for a recorded host key mismatch.
                 let captured = mismatch.lock().ok().and_then(|slot| slot.clone());
-                Err(SshConnectError::Other(anyhow::Error::new(
-                    HostKeyError {
-                        mismatch: captured,
-                        source: error,
-                    },
-                )))
+                Err(SshConnectError::Other(anyhow::Error::new(HostKeyError {
+                    mismatch: captured,
+                    source: error,
+                })))
             }
         }
     }
@@ -1047,7 +1044,8 @@ mod tests {
         )
         .unwrap();
         let old_entry = old_a.to_openssh().unwrap().trim_end().to_string();
-        let other_entry = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+        let other_entry =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
         std::fs::write(
             &path,
             format!(
@@ -1102,13 +1100,20 @@ mod tests {
         .unwrap();
         std::fs::write(
             &path,
-            format!("[10.0.0.5]:2233 {}\n", old_key.to_openssh().unwrap().trim_end()),
+            format!(
+                "[10.0.0.5]:2233 {}\n",
+                old_key.to_openssh().unwrap().trim_end()
+            ),
         )
         .unwrap();
 
-        let mut handler = SshHandler::new(Arc::new(Mutex::new(KnownHosts::new())), "10.0.0.5".into(), 2233)
-            .with_accept_new_hosts(true)
-            .with_known_hosts_path(path.clone());
+        let mut handler = SshHandler::new(
+            Arc::new(Mutex::new(KnownHosts::new())),
+            "10.0.0.5".into(),
+            2233,
+        )
+        .with_accept_new_hosts(true)
+        .with_known_hosts_path(path.clone());
 
         // Same key: accepted.
         assert!(handler.check_server_key(&old_key).await.unwrap());
@@ -1120,7 +1125,14 @@ mod tests {
         assert!(mismatch.presented_fingerprint.starts_with("SHA256:"));
         assert_eq!(mismatch.recorded_line, Some(1));
         assert_eq!(mismatch.recorded_keys.len(), 1);
-        assert!(mismatch.recorded_keys[0].contains(old_key.to_openssh().unwrap().split_whitespace().nth(1).unwrap()));
+        assert!(mismatch.recorded_keys[0].contains(
+            old_key
+                .to_openssh()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+        ));
     }
 
     #[tokio::test]
@@ -1132,13 +1144,21 @@ mod tests {
         )
         .unwrap();
 
-        let mut strict = SshHandler::new(Arc::new(Mutex::new(KnownHosts::new())), "10.0.0.9".into(), 22)
-            .with_known_hosts_path(path.clone());
+        let mut strict = SshHandler::new(
+            Arc::new(Mutex::new(KnownHosts::new())),
+            "10.0.0.9".into(),
+            22,
+        )
+        .with_known_hosts_path(path.clone());
         assert!(!strict.check_server_key(&key).await.unwrap());
 
-        let mut accept_new = SshHandler::new(Arc::new(Mutex::new(KnownHosts::new())), "10.0.0.9".into(), 22)
-            .with_accept_new_hosts(true)
-            .with_known_hosts_path(path.clone());
+        let mut accept_new = SshHandler::new(
+            Arc::new(Mutex::new(KnownHosts::new())),
+            "10.0.0.9".into(),
+            22,
+        )
+        .with_accept_new_hosts(true)
+        .with_known_hosts_path(path.clone());
         assert!(accept_new.check_server_key(&key).await.unwrap());
         let content = std::fs::read_to_string(&path).unwrap();
         assert!(content.contains("10.0.0.9 "));

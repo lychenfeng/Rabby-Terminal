@@ -15,9 +15,8 @@ pub use algorithms::{cipher, host_key, kex, mac, AlgorithmPrefs};
 pub use auth::{AuthMethod, PasswordAuth, PublicKeyAuth};
 pub use client::{
     host_key_mismatch_from_error, parse_openssh_public_key, parse_ssh_url, replace_known_host_key,
-    ExecOutput, HostKeyError,
-    HostKeyMismatch, HostKeyPolicy, ShellChannel, SshConnectError, SshCredentials, SshHandler,
-    SshPendingSession, SshSession,
+    ExecOutput, HostKeyError, HostKeyMismatch, HostKeyPolicy, ShellChannel, SshConnectError,
+    SshCredentials, SshHandler, SshPendingSession, SshSession,
 };
 pub use connection::{SshConfig, SshConnection};
 pub use forward::{parse_forward_spec, ForwardDirection, ForwardSession, PortForward};
@@ -29,5 +28,7 @@ pub use jump::{
 };
 pub use known_hosts::KnownHosts;
 pub use login_script::{LoginScript, LoginScriptStep};
-pub use sftp::{SftpClient, SftpEntry, SftpMetadata, TransferOutcome};
+pub use sftp::{
+    SftpClient, SftpEntry, SftpMetadata, TransferControl, TransferOptions, TransferOutcome,
+};
 pub use x11::{parse_x11_display, request_x11_forwarding, X11Config};
