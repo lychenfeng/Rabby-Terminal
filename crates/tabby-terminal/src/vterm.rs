@@ -3,7 +3,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::color::Colors;
-use alacritty_terminal::term::{Config, Term, TermMode};
+use alacritty_terminal::term::{point_to_viewport, Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use crossbeam_channel::{Receiver, Sender};
@@ -283,11 +283,14 @@ impl TerminalCore {
         }
 
         for indexed in grid.display_iter() {
-            let point = indexed.point;
-            let line = point.line.0 as usize;
-            let column = point.column.0 as usize;
-            if line < self.size.rows && column < self.size.cols {
-                rows[line].push(self.snapshot_cell(indexed.cell, &term));
+            // Grid lines are relative to the screen origin: when the view is
+            // scrolled back into history they become negative. Map them to
+            // viewport-relative rows using the current display offset.
+            let Some(viewport) = point_to_viewport(offset, indexed.point) else {
+                continue;
+            };
+            if viewport.line < self.size.rows && viewport.column.0 < self.size.cols {
+                rows[viewport.line].push(self.snapshot_cell(indexed.cell, &term));
             }
         }
 
@@ -300,8 +303,11 @@ impl TerminalCore {
 
         let cursor_point = term.grid().cursor.point;
         let cursor_style = term.cursor_style();
+        let cursor_viewport_line = point_to_viewport(offset, cursor_point)
+            .map(|viewport| viewport.line)
+            .filter(|line| *line < self.size.rows);
         let cursor = CursorInfo {
-            line: cursor_point.line.0.saturating_sub(offset as i32) as usize,
+            line: cursor_viewport_line.unwrap_or(0),
             column: cursor_point.column.0 as usize,
             shape: match cursor_style.shape {
                 alacritty_terminal::vte::ansi::CursorShape::Block => CursorShapeKind::Block,
@@ -312,7 +318,8 @@ impl TerminalCore {
                 }
                 alacritty_terminal::vte::ansi::CursorShape::Hidden => CursorShapeKind::Hidden,
             },
-            visible: cursor_style.shape != alacritty_terminal::vte::ansi::CursorShape::Hidden,
+            visible: cursor_viewport_line.is_some()
+                && cursor_style.shape != alacritty_terminal::vte::ansi::CursorShape::Hidden,
             blinking: cursor_style.blinking,
         };
 
@@ -461,11 +468,15 @@ impl TerminalCore {
         }
 
         let mut cells: Vec<Option<char>> = vec![None; cols];
+        let offset = grid.display_offset();
         for indexed in grid.display_iter() {
-            if indexed.point.line.0 as usize != row {
+            let Some(viewport) = point_to_viewport(offset, indexed.point) else {
+                continue;
+            };
+            if viewport.line != row {
                 continue;
             }
-            let column = indexed.point.column.0 as usize;
+            let column = viewport.column.0;
             if column >= cols {
                 continue;
             }
@@ -546,9 +557,13 @@ impl TerminalCore {
             };
 
         let mut cells: Vec<Vec<Option<char>>> = vec![vec![None; cols]; rows];
+        let offset = grid.display_offset();
         for indexed in grid.display_iter() {
-            let row = indexed.point.line.0 as usize;
-            let col = indexed.point.column.0 as usize;
+            let Some(viewport) = point_to_viewport(offset, indexed.point) else {
+                continue;
+            };
+            let row = viewport.line;
+            let col = viewport.column.0;
             if row < rows && col < cols && !indexed.cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                 cells[row][col] = Some(indexed.cell.c);
             }
@@ -827,6 +842,61 @@ mod tests {
         }
         // Should have scrolled; display_offset > 0
         assert!(core.display_offset() > 0 || core.history_size() > 0);
+    }
+
+    fn row_text(row: &[SnapshotCell]) -> String {
+        row.iter()
+            .map(|cell| cell.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    #[test]
+    fn test_snapshot_scrolled_into_history_renders_top_rows() {
+        let mut core = TerminalCore::with_history(
+            TerminalSize { cols: 10, rows: 3 },
+            &ColorScheme::default(),
+            100,
+        );
+        for i in 0..10 {
+            core.input(format!("line{i}\r\n").as_bytes());
+        }
+
+        // At the bottom, the last three lines are visible.
+        let bottom = core.snapshot();
+        assert_eq!(bottom.display_offset, 0);
+        assert_eq!(row_text(&bottom.rows[0]), "line8");
+        assert_eq!(row_text(&bottom.rows[1]), "line9");
+        assert_eq!(row_text(&bottom.rows[2]), "");
+
+        // Scroll up two lines: the viewport must show earlier history lines
+        // in viewport-relative rows (not drop them because grid lines are
+        // negative).
+        core.scroll_delta(2);
+        let scrolled = core.snapshot();
+        assert_eq!(scrolled.display_offset, 2);
+        assert_eq!(row_text(&scrolled.rows[0]), "line6");
+        assert_eq!(row_text(&scrolled.rows[1]), "line7");
+        assert_eq!(row_text(&scrolled.rows[2]), "line8");
+        // The live cursor is below the scrolled viewport.
+        assert!(!scrolled.cursor.visible);
+
+        // Scrolling back to the bottom restores the live screen.
+        core.scroll_delta(-2);
+        let restored = core.snapshot();
+        assert_eq!(restored.display_offset, 0);
+        assert_eq!(row_text(&restored.rows[0]), "line8");
+        assert_eq!(row_text(&restored.rows[1]), "line9");
+
+        // Word selection and selected text must also use viewport rows while
+        // scrolled; otherwise they inspect the wrong lines.
+        core.scroll_delta(2);
+        let word = core
+            .word_selection_at(0, 0)
+            .expect("word at first visible row");
+        core.set_selection(Some(word));
+        assert_eq!(core.selected_text().as_deref(), Some("line6"));
     }
 
     #[test]

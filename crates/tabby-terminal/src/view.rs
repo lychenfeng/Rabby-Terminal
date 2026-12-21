@@ -447,12 +447,15 @@ impl TerminalView {
     }
 
     fn handle_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        // GPUI scroll deltas use the same sign convention as terminal
+        // scrollback navigation: positive y scrolls up into history, negative
+        // y scrolls back down toward the live screen.
         let delta = match event.delta {
-            ScrollDelta::Lines(p) => p.y as i32,
-            ScrollDelta::Pixels(p) => (p.y.as_f32() / self.cell_height.as_f32()) as i32,
+            ScrollDelta::Lines(p) => p.y.trunc() as i32,
+            ScrollDelta::Pixels(p) => (p.y.as_f32() / self.cell_height.as_f32()).trunc() as i32,
         };
         if delta != 0 {
-            self.core.scroll_delta(-delta);
+            self.core.scroll_delta(delta);
             if !self.is_selecting && self.core.selection().is_some() {
                 self.selection_start = None;
                 self.selection_end = None;
