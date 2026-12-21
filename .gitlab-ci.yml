@@ -1,7 +1,7 @@
 # GitLab CI/CD for Rabby Terminal
 #
 # Stages:
-#   check   - fmt / clippy / tests on Linux (merge requests and branches)
+#   check   - fmt / clippy / tests on Linux (merge requests)
 #   package - builds release packages for every supported OS/arch (v* tags and web-triggered pipelines)
 #   release - creates a GitLab Release linking the packages uploaded to the Package Registry (v* tags)
 #
@@ -35,9 +35,8 @@ variables:
 
 workflow:
   rules:
-    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_TAG =~ /^v/
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "web"
 
 stages:
@@ -55,7 +54,6 @@ check:linux:
     - $LINUX_RUNNER_TAG
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "web"
   # Remove allow_failure once the existing code base passes clippy/test cleanly on Linux.
   allow_failure: true
