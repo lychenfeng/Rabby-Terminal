@@ -1348,6 +1348,7 @@ impl HomeView {
                 item.profile.options = options;
                 item.profile.group_id = group_id;
                 item.profile.icon = icon;
+                item.profile.touch();
             }
             self.status_message = Some(t!("home.status.connection_updated").to_string());
         } else {
@@ -1519,6 +1520,7 @@ impl HomeView {
                     .find(|item| item.profile.id == profile_id)
                 {
                     item.profile.group_id = Some(group_id);
+                    item.profile.touch();
                 }
             }
             self.status_message = Some(t!("home.status.group_created", name = name));
@@ -1646,6 +1648,7 @@ impl HomeView {
         let mut item = item;
         item.profile.group_id = self.state.connections[to].profile.group_id;
         item.profile.sort_index = self.state.connections[to].profile.sort_index;
+        item.profile.touch();
         self.state
             .connections
             .insert((to + 1).min(self.state.connections.len()), item);
@@ -1666,6 +1669,7 @@ impl HomeView {
             .find(|item| item.profile.id == profile_id)
         {
             item.profile.group_id = group_id;
+            item.profile.touch();
         }
         let group_name = group_id
             .and_then(|gid| {
@@ -2159,6 +2163,7 @@ impl HomeView {
                     let mut clone = clone_profile.clone();
                     clone.id = uuid::Uuid::new_v4();
                     clone.name = t!("home.clone_suffix", name = clone.name);
+                    clone.touch();
                     clone_view.update(cx, |this, cx| {
                         this.state.connections.push(ConnectionItem::new(clone));
                         cx.emit(HomeEvent::ProfilesChanged);
@@ -2259,6 +2264,7 @@ impl HomeView {
                                 .xsmall()
                                 .label("SFTP")
                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
                                     this.open_sftp(&sftp_profile, cx);
                                 })),
                         )
@@ -2270,6 +2276,7 @@ impl HomeView {
                             .tooltip(t!("home.action.edit"))
                             .icon(IconName::Pencil)
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.begin_edit_profile(profile_id, window, cx);
                             })),
                     ),
@@ -2341,6 +2348,7 @@ impl HomeView {
                         .xsmall()
                         .label("SFTP")
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             this.open_sftp(&sftp_profile, cx);
                         })),
                 )
@@ -2352,6 +2360,7 @@ impl HomeView {
                     .tooltip(t!("home.action.edit"))
                     .icon(IconName::Pencil)
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
                         this.begin_edit_profile(profile_id, window, cx);
                     })),
             )

@@ -170,6 +170,11 @@ impl Profile {
         }
     }
 
+    /// Refresh `updated_at` after a local edit so last-write-wins sync keeps it.
+    pub fn touch(&mut self) {
+        self.updated_at = chrono::Utc::now().to_rfc3339();
+    }
+
     pub fn profile_type(&self) -> ProfileType {
         match &self.options {
             ProfileOptions::Local { .. } => ProfileType::Local,

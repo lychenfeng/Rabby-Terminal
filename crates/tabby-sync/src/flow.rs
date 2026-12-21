@@ -353,7 +353,7 @@ impl SyncFlow {
             }
         }
 
-        // Merge profiles by id.
+        // Merge profiles by id, keeping the most recently edited version.
         for remote_profile in &remote.profiles {
             match local
                 .profiles
@@ -361,6 +361,9 @@ impl SyncFlow {
                 .find(|p| p.id == remote_profile.id)
             {
                 Some(existing) => {
+                    if !is_remote_newer(&existing.updated_at, &remote_profile.updated_at) {
+                        continue;
+                    }
                     *existing = remote_profile.clone();
                     report.profiles_updated += 1;
                 }
@@ -427,6 +430,20 @@ pub struct RestoreReport {
     pub secrets_added: usize,
     pub secrets_updated: usize,
     pub message: String,
+}
+
+/// Whether a remote profile's `updated_at` is at least as new as the local one.
+///
+/// Timestamps are RFC3339 strings; parsing them keeps cross-timezone offsets
+/// comparable. Unparseable values fall back to string order.
+fn is_remote_newer(local_updated_at: &str, remote_updated_at: &str) -> bool {
+    match (
+        chrono::DateTime::parse_from_rfc3339(local_updated_at),
+        chrono::DateTime::parse_from_rfc3339(remote_updated_at),
+    ) {
+        (Ok(local), Ok(remote)) => remote >= local,
+        _ => remote_updated_at >= local_updated_at,
+    }
 }
 
 /// Report of a payload merge (FR-R02).
@@ -747,6 +764,30 @@ mod tests {
         assert_eq!(local.profiles.len(), 1);
         assert_eq!(local.profiles[0].name, "Box renamed");
         assert_eq!(local.profiles[0].icon.as_deref(), Some("debian"));
+    }
+
+    #[test]
+    fn test_merge_payloads_keeps_newer_local_profile() {
+        use tabby_core::profile::Profile;
+
+        let mut local = SyncPayload::new();
+        let mut local_profile = Profile::new_ssh("Box".to_string(), "example.com".to_string());
+        local_profile.updated_at = "2026-12-21T10:00:00+00:00".to_string();
+        local_profile.icon = Some("ubuntu".to_string());
+        local_profile.group_id = Some(uuid::Uuid::new_v4());
+        let profile_id = local_profile.id;
+        local.profiles.push(local_profile);
+
+        let mut remote = SyncPayload::new();
+        let mut remote_profile = Profile::new_ssh("Box".to_string(), "example.com".to_string());
+        remote_profile.id = profile_id;
+        remote_profile.updated_at = "2026-12-21T09:00:00+00:00".to_string();
+        remote.profiles.push(remote_profile);
+
+        let report = SyncFlow::merge_payloads(&mut local, &remote);
+        assert_eq!(report.profiles_updated, 0);
+        assert_eq!(local.profiles[0].icon.as_deref(), Some("ubuntu"));
+        assert!(local.profiles[0].group_id.is_some());
     }
 
     #[test]
