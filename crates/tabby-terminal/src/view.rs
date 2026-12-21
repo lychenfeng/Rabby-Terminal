@@ -1,4 +1,8 @@
+use alacritty_terminal::grid::{Dimensions as _, Scroll};
+use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::Term;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex, ActiveTheme, Sizable,
@@ -7,10 +11,12 @@ use gpui_kit::{
     App, AppContext, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla,
     InteractiveElement, IntoElement,
     KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
+    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Size,
     StatefulInteractiveElement, Styled, Subscription, Task, TextAlign, TextRun, UnderlineStyle,
     Window, canvas, div, fill, font, hsla, point, px, rgb, size,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,7 +25,7 @@ use crate::color::Rgb as SchemeRgb;
 use crate::search::{SearchMatch, SearchOptions};
 use crate::selection::Selection;
 use crate::terminal::TerminalSize;
-use crate::vterm::{CursorShapeKind, RenderSnapshot, SnapshotCell, TerminalCore};
+use crate::vterm::{ChannelListener, CursorShapeKind, RenderSnapshot, SnapshotCell, TerminalCore};
 
 gpui_kit::actions!(
     terminal_view,
@@ -90,9 +96,75 @@ impl Default for TerminalViewConfig {
     }
 }
 
+/// Brushes the terminal's scrollback position as a [`ScrollbarHandle`].
+#[derive(Clone)]
+struct TerminalScrollHandle {
+    term: Arc<FairMutex<Term<ChannelListener>>>,
+    viewport: Rc<Cell<Bounds<Pixels>>>,
+    cell_height: Rc<Cell<f32>>,
+}
+
+impl TerminalScrollHandle {
+    fn new(term: Arc<FairMutex<Term<ChannelListener>>>) -> Self {
+        Self {
+            term,
+            viewport: Rc::new(Cell::new(Bounds::default())),
+            cell_height: Rc::new(Cell::new(0.0)),
+        }
+    }
+
+    fn update_viewport(&self, bounds: Bounds<Pixels>, cell_height: Pixels) {
+        self.viewport.set(bounds);
+        self.cell_height.set(cell_height.as_f32());
+    }
+}
+
+impl ScrollbarHandle for TerminalScrollHandle {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.viewport.get()
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        let cell_height = self.cell_height.get().max(1.0);
+        let term = self.term.lock_unfair();
+        let grid = term.grid();
+        let history = grid.history_size() as f32;
+        let display = grid.display_offset() as f32;
+        point(px(0.0), px(-(history - display) * cell_height))
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        let cell_height = self.cell_height.get().max(1.0);
+        let (history, current) = {
+            let term = self.term.lock_unfair();
+            let grid = term.grid();
+            (grid.history_size(), grid.display_offset())
+        };
+        let target = (history as f32 + offset.y.as_f32() / cell_height)
+            .round()
+            .clamp(0.0, history as f32) as usize;
+        let delta = target as isize - current as isize;
+        if delta != 0 {
+            let mut term = self.term.lock_unfair();
+            term.scroll_display(Scroll::Delta(delta as i32));
+        }
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        let viewport = self.viewport.get();
+        let cell_height = self.cell_height.get().max(1.0);
+        let history = self.term.lock_unfair().grid().history_size() as f32;
+        Size {
+            width: viewport.size.width,
+            height: viewport.size.height + px(history * cell_height),
+        }
+    }
+}
+
 /// A GPUI view that renders a [`TerminalCore`] and forwards input to it.
 pub struct TerminalView {
     core: TerminalCore,
+    scroll_handle: TerminalScrollHandle,
     config: TerminalViewConfig,
     focus_handle: FocusHandle,
     /// Cached cell metrics (width/height in pixels).
@@ -135,8 +207,10 @@ impl TerminalView {
         let blink_task = config
             .cursor_blink
             .then(|| Self::spawn_blink_task(cx));
+        let scroll_handle = TerminalScrollHandle::new(core.shared_term());
         Self {
             core,
+            scroll_handle,
             config,
             focus_handle: cx.focus_handle(),
             cell_width: px(8.4),
@@ -648,6 +722,7 @@ impl Render for TerminalView {
                             this.cell_width = cell_width;
                             this.cell_height = cell_height;
                             this.view_origin = bounds.origin;
+                            this.scroll_handle.update_viewport(bounds, cell_height);
                             if cols > 0 && rows > 0 {
                                 let current = this.core.size();
                                 if current.cols != cols || current.rows != rows {
@@ -839,6 +914,13 @@ impl Render for TerminalView {
                     },
                 )
                 .size_full(),
+            )
+            .child(
+                div().absolute().inset_0().child(
+                    Scrollbar::vertical(&self.scroll_handle)
+                        .id("terminal-scrollbar")
+                        .mode(ScrollbarMode::Always),
+                ),
             )
             .children(search_bar)
     }

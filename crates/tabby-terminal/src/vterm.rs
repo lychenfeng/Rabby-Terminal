@@ -255,6 +255,12 @@ impl TerminalCore {
         self.term.lock_unfair().grid().history_size()
     }
 
+    /// Shared handle to the underlying alacritty grid, used by the view's
+    /// scrollbar adapter to read and update the scrollback position.
+    pub(crate) fn shared_term(&self) -> Arc<FairMutex<Term<ChannelListener>>> {
+        self.term.clone()
+    }
+
     /// Drain pending terminal events (title changes, clipboard, exit, etc.).
     pub fn drain_events(&mut self) -> Vec<TermEvent> {
         let mut events = Vec::new();

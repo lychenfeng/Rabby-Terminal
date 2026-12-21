@@ -9,6 +9,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     label::Label,
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
+    scroll::ScrollableElement,
     select::{Select, SelectEvent, SelectState},
     status_bar::StatusBar,
     v_flex, ActiveTheme, IndexPath, Sizable, WindowExt,
@@ -1083,7 +1084,7 @@ impl HomeView {
                             div()
                                 .id("connection-form-scroll")
                                 .max_h(px(440.0))
-                                .overflow_y_scroll()
+                                .overflow_y_scrollbar()
                                 .child(form),
                         )
                         .child(
@@ -2117,6 +2118,94 @@ impl HomeView {
         )
     }
 
+    fn delete_profile(&mut self, profile_id: uuid::Uuid, cx: &mut Context<Self>) {
+        self.state.remove_profile(profile_id);
+        if self.selected_profile == Some(profile_id) {
+            self.selected_profile = None;
+        }
+        cx.emit(HomeEvent::ProfilesChanged);
+        cx.notify();
+    }
+
+    /// Ask for confirmation before permanently removing a connection.
+    fn confirm_delete_profile(
+        &mut self,
+        profile_id: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = self
+            .state
+            .connections
+            .iter()
+            .find(|conn| conn.profile.id == profile_id)
+            .map(|conn| conn.profile.name.clone())
+        else {
+            return;
+        };
+        let view = cx.entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let confirm_view = view.clone();
+            alert
+                .title(t!("home.delete_confirm.title").to_string())
+                .description(t!("home.delete_confirm.message", name = name))
+                .confirm()
+                .ok_text(t!("home.context.delete").to_string())
+                .cancel_text(t!("home.common.cancel").to_string())
+                .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
+                .on_ok(move |_, _, cx| {
+                    confirm_view.update(cx, |this, cx| {
+                        this.delete_profile(profile_id, cx);
+                    });
+                    true
+                })
+        });
+    }
+
+    /// Quick actions shown by the "more" dropdown on a connection card or row.
+    fn connection_actions_menu(
+        &self,
+        conn: &ConnectionItem,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu + 'static
+    {
+        let view = cx.entity();
+        let profile = conn.profile.clone();
+        let is_ssh = matches!(profile.options, ProfileOptions::Ssh(_));
+        let profile_id = profile.id;
+        move |menu, _, _| {
+            let mut menu = menu;
+            if is_ssh {
+                let sftp_view = view.clone();
+                let sftp_profile = profile.clone();
+                menu = menu.item(PopupMenuItem::new(t!("home.context.open_sftp")).on_click(
+                    move |_, _, cx| {
+                        let profile = sftp_profile.clone();
+                        sftp_view.update(cx, |this, cx| this.open_sftp(&profile, cx));
+                    },
+                ));
+            }
+            let edit_view = view.clone();
+            let delete_view = view.clone();
+            menu.item(PopupMenuItem::new(t!("home.context.edit")).on_click(
+                move |_, window, cx| {
+                    edit_view.update(cx, |this, cx| {
+                        this.begin_edit_profile(profile_id, window, cx);
+                    });
+                },
+            ))
+            .item(
+                PopupMenuItem::new(t!("home.context.delete"))
+                    .danger()
+                    .on_click(move |_, window, cx| {
+                        delete_view.update(cx, |this, cx| {
+                            this.confirm_delete_profile(profile_id, window, cx);
+                        });
+                    }),
+            )
+        }
+    }
+
     fn connection_context_menu(
         &self,
         conn: &ConnectionItem,
@@ -2183,11 +2272,9 @@ impl HomeView {
             .item(
                 PopupMenuItem::new(t!("home.context.delete"))
                     .danger()
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         delete_view.update(cx, |this, cx| {
-                            this.state.remove_profile(profile_id);
-                            cx.emit(HomeEvent::ProfilesChanged);
-                            cx.notify();
+                            this.confirm_delete_profile(profile_id, window, cx);
                         });
                     }),
             )
@@ -2203,14 +2290,13 @@ impl HomeView {
         let profile = conn.profile.clone();
         let profile_id = profile.id;
         let is_selected = self.selected_profile == Some(profile_id);
-        let is_ssh = matches!(profile.options, ProfileOptions::Ssh(_));
-        let sftp_profile = profile.clone();
         let drag_name = conn.profile.name.clone();
         let menu = self.connection_context_menu(conn, cx);
+        let actions_menu = self.connection_actions_menu(conn, cx);
 
         v_flex()
             .id(SharedString::new(format!("conn-card-{}", profile_id)))
-            .w(px(240.0))
+            .w(px(280.0))
             .p_3()
             .gap_2()
             .rounded(cx.theme().radius)
@@ -2257,28 +2343,13 @@ impl HomeView {
                             .child(conn.profile.name.clone()),
                     )
                     .child(div().flex_1())
-                    .when(is_ssh, |el| {
-                        el.child(
-                            Button::new(SharedString::new(format!("conn-sftp-{profile_id}")))
-                                .ghost()
-                                .xsmall()
-                                .label("SFTP")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.open_sftp(&sftp_profile, cx);
-                                })),
-                        )
-                    })
                     .child(
-                        Button::new(SharedString::new(format!("conn-edit-{profile_id}")))
+                        Button::new(SharedString::new(format!("conn-more-{profile_id}")))
                             .ghost()
                             .xsmall()
-                            .tooltip(t!("home.action.edit"))
-                            .icon(IconName::Pencil)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.begin_edit_profile(profile_id, window, cx);
-                            })),
+                            .tooltip(t!("home.action.more"))
+                            .icon(IconName::Ellipsis)
+                            .dropdown_menu(move |menu, window, cx| actions_menu(menu, window, cx)),
                     ),
             )
             .child(
@@ -2297,10 +2368,9 @@ impl HomeView {
         let profile = conn.profile.clone();
         let profile_id = profile.id;
         let is_selected = self.selected_profile == Some(profile_id);
-        let is_ssh = matches!(profile.options, ProfileOptions::Ssh(_));
-        let sftp_profile = profile.clone();
         let drag_name = conn.profile.name.clone();
         let menu = self.connection_context_menu(conn, cx);
+        let actions_menu = self.connection_actions_menu(conn, cx);
 
         h_flex()
             .id(SharedString::new(format!("conn-row-{}", profile_id)))
@@ -2341,28 +2411,13 @@ impl HomeView {
                     .text_color(cx.theme().muted_foreground),
             )
             .child(div().flex_1())
-            .when(is_ssh, |el| {
-                el.child(
-                    Button::new(SharedString::new(format!("conn-row-sftp-{profile_id}")))
-                        .ghost()
-                        .xsmall()
-                        .label("SFTP")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.open_sftp(&sftp_profile, cx);
-                        })),
-                )
-            })
             .child(
-                Button::new(SharedString::new(format!("conn-row-edit-{profile_id}")))
+                Button::new(SharedString::new(format!("conn-row-more-{profile_id}")))
                     .ghost()
                     .xsmall()
-                    .tooltip(t!("home.action.edit"))
-                    .icon(IconName::Pencil)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.begin_edit_profile(profile_id, window, cx);
-                    })),
+                    .tooltip(t!("home.action.more"))
+                    .icon(IconName::Ellipsis)
+                    .dropdown_menu(move |menu, window, cx| actions_menu(menu, window, cx)),
             )
     }
 }
@@ -2428,7 +2483,7 @@ impl Render for HomeView {
                     .id("home-connections")
                     .flex_1()
                     .min_h(px(0.0))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .p_3()
                     .child(content),
             )

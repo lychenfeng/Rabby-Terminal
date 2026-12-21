@@ -9,6 +9,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputState},
     label::Label,
+    scroll::ScrollableElement,
     status_bar::StatusBar,
     v_flex, ActiveTheme, Disableable, Icon, Sizable, WindowExt,
 };
@@ -1058,7 +1059,7 @@ impl SftpView {
                 .id("sftp-local-list")
                 .flex_1()
                 .min_h(px(0.0))
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .on_drop(cx.listener(|this, dragged: &DraggedFile, _, cx| {
                     if dragged.pane == ActivePane::Remote && this.remote_connected {
                         this.remote_selected = Some(dragged.name.clone());
@@ -1379,7 +1380,7 @@ impl SftpView {
                 .id("sftp-remote-list")
                 .flex_1()
                 .min_h(px(0.0))
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .on_drop(cx.listener(|this, dragged: &DraggedFile, _, cx| {
                     if dragged.pane == ActivePane::Local && this.remote_connected {
                         this.local_selected = Some(dragged.name.clone());

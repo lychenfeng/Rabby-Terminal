@@ -331,6 +331,7 @@
       "switch_to_grid": "切换为网格视图",
       "edit": "✎ 编辑",
       "delete": "删除",
+      "more": "更多操作",
       "rename": "重命名",
       "mcp": "MCP",
       "mcp_settings": "MCP 设置",
@@ -368,6 +369,10 @@
     "common": {
       "cancel": "取消",
       "save": "保存"
+    },
+    "delete_confirm": {
+      "title": "删除连接",
+      "message": "确定要永久删除连接「{name}」吗？此操作不可撤销。"
     },
     "clone_suffix": "{name} (副本)"
   },

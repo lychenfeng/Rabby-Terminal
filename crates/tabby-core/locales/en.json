@@ -331,6 +331,7 @@
       "switch_to_grid": "Switch to grid view",
       "edit": "✎ Edit",
       "delete": "Delete",
+      "more": "More actions",
       "rename": "Rename",
       "mcp": "MCP",
       "mcp_settings": "MCP settings",
@@ -368,6 +369,10 @@
     "common": {
       "cancel": "Cancel",
       "save": "Save"
+    },
+    "delete_confirm": {
+      "title": "Delete connection",
+      "message": "Permanently delete connection \"{name}\"? This cannot be undone."
     },
     "clone_suffix": "{name} (copy)"
   },

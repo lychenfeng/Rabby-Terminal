@@ -8,6 +8,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputContentType, InputEvent, InputState, Textarea, TextareaState},
     label::Label,
+    scroll::ScrollableElement,
     select::{Select, SelectEvent, SelectState},
     sidebar::{Sidebar, SidebarCollapsible, SidebarHeader, SidebarMenu, SidebarMenuItem},
     switch::Switch,
@@ -2385,7 +2386,7 @@ impl Render for SettingsView {
                     .min_w(px(0.0))
                     .h_full()
                     .p_6()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .child(content),
             )
     }
