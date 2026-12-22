@@ -32,6 +32,7 @@ enum OpenKind {
     Sftp,
 }
 
+mod about;
 mod account_service;
 mod choice;
 #[cfg(debug_assertions)]

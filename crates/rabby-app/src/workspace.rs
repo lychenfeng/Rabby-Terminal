@@ -34,6 +34,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
+use crate::about::{self, AboutView};
 use crate::home::HomeView;
 use crate::session::{self, SessionCommand, SessionOutput, SharedSshConnection, SshLaunchConfig};
 use crate::settings::{SettingsEvent, SettingsView};
@@ -293,6 +294,7 @@ pub struct WorkspaceView {
     focused_leaf: Option<Uuid>,
     /// Horizontal scroll position of the top/bottom tab strip.
     tab_scroll_horizontal: ScrollHandle,
+    about: Entity<AboutView>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -320,8 +322,14 @@ impl WorkspaceView {
             split_tree: SplitTree::new(),
             focused_leaf: None,
             tab_scroll_horizontal: ScrollHandle::default(),
+            about: cx.new(|_| AboutView::new()),
             _subscriptions: vec![settings_subscription],
         }
+    }
+
+    /// Open the About dialog with app info, repository link, and update checks.
+    pub fn open_about_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        about::open_about_dialog(self.about.clone(), window, cx);
     }
 
     /// Show the settings view inside the Home tab.
@@ -1724,6 +1732,7 @@ impl WorkspaceView {
                 );
             }
 
+            let about_view = view.clone();
             let new_tab_view = view.clone();
             return v_flex()
                 .id("workspace-tab-sidebar")
@@ -1784,10 +1793,16 @@ impl WorkspaceView {
                                 }),
                         )
                         .child(
-                            div()
-                                .text_color(cx.theme().muted_foreground)
-                                .text_xs()
-                                .child(format!("v{}", env!("RABBY_VERSION"))),
+                            Button::new("about-button")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Github)
+                                .label(format!("v{}", env!("RABBY_VERSION")))
+                                .on_click(move |_, window, cx| {
+                                    about_view.update(cx, |this, cx| {
+                                        this.open_about_dialog(window, cx);
+                                    });
+                                }),
                         ),
                 )
                 .into_any_element();
@@ -1976,6 +1991,7 @@ impl WorkspaceView {
                     .children(tab_items),
             );
 
+        let about_view = view.clone();
         let new_tab_view = view.clone();
         div()
             .h(px(40.0))
@@ -2025,11 +2041,16 @@ impl WorkspaceView {
                 ),
             )
             .child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .text_xs()
-                    .flex_none()
-                    .child(format!("v{}", env!("RABBY_VERSION"))),
+                Button::new("about-button")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Github)
+                    .label(format!("v{}", env!("RABBY_VERSION")))
+                    .on_click(move |_, window, cx| {
+                        about_view.update(cx, |this, cx| {
+                            this.open_about_dialog(window, cx);
+                        });
+                    }),
             )
             .into_any_element()
     }

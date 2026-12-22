@@ -35,6 +35,7 @@ rabby-settings = { version = "0.0.1", path = "../rabby-settings" }
 notify-rust = "4.19.0"
 tray-icon = "0.28.0"
 self_update = "1.4.0"
+sha2 = "0.10"
 chrono = "0.4"
 
 [target.'cfg(windows)'.dependencies]

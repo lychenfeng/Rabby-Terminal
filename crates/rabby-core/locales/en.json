@@ -591,6 +591,36 @@
       "unsupported": "Changing permissions is not supported on this platform"
     }
   },
+  "about": {
+    "title": "About Rabby Terminal",
+    "version": "Version v{version}",
+    "description": "A native, GPU-accelerated terminal emulator and SSH client built with Rust and GPUI.",
+    "features": "Local shells, SSH, serial, Telnet and SFTP in a single native binary — no Electron or Node runtime.",
+    "repository": "Open-source repository",
+    "license": "License",
+    "license_value": "MIT",
+    "author": "Author",
+    "author_value": "chenfengly",
+    "close": "Close",
+    "check_updates": "Check for updates",
+    "update_hint": "Check GitHub Releases for a newer version.",
+    "checking": "Checking for updates…",
+    "up_to_date": "You are running the latest version.",
+    "update_available": "Rabby Terminal v{version} is available.",
+    "download_and_install": "Download and install",
+    "downloading": "Downloading v{version}…",
+    "notice": {
+      "installer_started": "The installer is starting; the app will close to complete the update.",
+      "installer_opened": "The package has been downloaded and opened. Follow the system prompts to finish installing.",
+      "folder_opened": "The release package has been downloaded and its folder opened."
+    },
+    "error": {
+      "update": "Update check failed: {error}",
+      "download": "Download failed: {error}",
+      "install": "Failed to launch the installer: {error}",
+      "unsupported_platform": "No installer package is available for this platform."
+    }
+  },
   "workspace": {
     "notice": {
       "serial_unsupported": "[Notice] Opening serial connection {port} ({baud} baud) directly in the app is not supported yet.",
