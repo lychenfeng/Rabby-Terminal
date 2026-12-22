@@ -330,7 +330,7 @@ pub struct HomeView {
     status_message: Option<String>,
     /// Profile currently selected via keyboard navigation.
     selected_profile: Option<uuid::Uuid>,
-    /// Keeps IME composition off while password inputs are focused (Windows).
+    /// Keeps IME composition off while password inputs are focused.
     #[allow(dead_code)]
     password_ime: Vec<PasswordImeBinding>,
     _subscriptions: Vec<Subscription>,

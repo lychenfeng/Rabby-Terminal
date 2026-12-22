@@ -1,12 +1,13 @@
-//! Windows IME handling for password inputs.
+//! IME handling for password inputs.
 //!
-//! Native Windows password fields detach the IME while focused, so keystrokes
+//! Native password fields do not accept input-method composition, so keystrokes
 //! always arrive as plain characters. GPUI text inputs keep the IME attached;
 //! typing letters with a Chinese input method and switching to English
 //! mid-composition can leave the pending pinyin committed (or dropped) in the
-//! password box, which silently corrupts the stored password. Detaching the
-//! IME context while a password input is focused matches the native behavior
-//! and restores it when focus leaves the field.
+//! password box, which silently corrupts the stored password. Windows detaches
+//! the IME context while a password input is focused; macOS temporarily
+//! selects an ASCII-capable input source and restores the previous one when
+//! focus leaves the field.
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, Entity, Subscription, Window};
@@ -62,7 +63,13 @@ impl PasswordImeBinding {
                 subscriptions: imp::bind(input, window, cx, switch),
             }
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "macos")]
+        {
+            Self {
+                subscriptions: macos::bind(input, window, cx, switch),
+            }
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
             let _ = (input, window, cx, switch);
             Self {
@@ -202,5 +209,135 @@ mod imp {
             RawWindowHandle::Win32(win32) => Some(HWND(win32.hwnd.get() as *mut std::ffi::c_void)),
             _ => None,
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::*;
+    use gpui_kit::{Focusable, WeakFocusHandle};
+    use std::cell::RefCell;
+    use std::ffi::c_void;
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        fn TISCopyCurrentKeyboardInputSource() -> *const c_void;
+        fn TISCopyCurrentASCIICapableKeyboardInputSource() -> *const c_void;
+        fn TISGetInputSourceProperty(
+            input_source: *const c_void,
+            property_key: *const c_void,
+        ) -> *const c_void;
+        fn TISSelectInputSource(input_source: *const c_void) -> i32;
+        static kTISPropertyInputSourceIsASCIICapable: *const c_void;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: *const c_void);
+        fn CFBooleanGetValue(boolean: *const c_void) -> u8;
+    }
+
+    struct PasswordFocus {
+        handle: WeakFocusHandle,
+        switch: PasswordImeSwitch,
+    }
+
+    /// Input source that was active before switching to ASCII for a password
+    /// field. Restoring it keeps the user's Chinese/English mode intact.
+    struct SavedInputSource(*const c_void);
+
+    thread_local! {
+        static PASSWORD_FOCUSES: RefCell<Vec<PasswordFocus>> = const { RefCell::new(Vec::new()) };
+        static SAVED_INPUT_SOURCE: RefCell<Option<SavedInputSource>> =
+            const { RefCell::new(None) };
+    }
+
+    pub(super) fn bind(
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut App,
+        switch: PasswordImeSwitch,
+    ) -> Vec<Subscription> {
+        let focus_handle = input.focus_handle(cx);
+        PASSWORD_FOCUSES.with(|focuses| {
+            focuses.borrow_mut().push(PasswordFocus {
+                handle: focus_handle.downgrade(),
+                switch: switch.clone(),
+            });
+        });
+
+        let focus_in_switch = switch.clone();
+        let focus_in = window.on_focus_in(&focus_handle, cx, move |_window, _cx| {
+            if focus_in_switch.get() {
+                lock_ime();
+            }
+        });
+
+        let focus_out = window.on_focus_out(&focus_handle, cx, move |_, window, _cx| {
+            if !password_input_focused(window) {
+                unlock_ime();
+            }
+        });
+
+        vec![focus_in, focus_out]
+    }
+
+    fn password_input_focused(window: &Window) -> bool {
+        PASSWORD_FOCUSES.with(|focuses| {
+            let mut focuses = focuses.borrow_mut();
+            focuses.retain(|focus| focus.handle.upgrade().is_some());
+            focuses.iter().any(|focus| {
+                focus.switch.get()
+                    && focus
+                        .handle
+                        .upgrade()
+                        .is_some_and(|handle| handle.is_focused(window))
+            })
+        })
+    }
+
+    fn lock_ime() {
+        SAVED_INPUT_SOURCE.with(|saved| {
+            if saved.borrow().is_some() {
+                return;
+            }
+            unsafe {
+                let current = TISCopyCurrentKeyboardInputSource();
+                if current.is_null() {
+                    return;
+                }
+                if is_ascii_capable(current) {
+                    CFRelease(current);
+                    return;
+                }
+                let ascii = TISCopyCurrentASCIICapableKeyboardInputSource();
+                if ascii.is_null() {
+                    CFRelease(current);
+                    return;
+                }
+                if TISSelectInputSource(ascii) == 0 {
+                    *saved.borrow_mut() = Some(SavedInputSource(current));
+                } else {
+                    CFRelease(current);
+                }
+                CFRelease(ascii);
+            }
+        });
+    }
+
+    fn unlock_ime() {
+        SAVED_INPUT_SOURCE.with(|saved| {
+            if let Some(previous) = saved.borrow_mut().take() {
+                unsafe {
+                    TISSelectInputSource(previous.0);
+                    CFRelease(previous.0);
+                }
+            }
+        });
+    }
+
+    unsafe fn is_ascii_capable(source: *const c_void) -> bool {
+        let value = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable);
+        !value.is_null() && CFBooleanGetValue(value) != 0
     }
 }
