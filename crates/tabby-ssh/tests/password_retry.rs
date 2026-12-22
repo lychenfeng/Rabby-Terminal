@@ -153,8 +153,15 @@ fn accept_any_host() -> Arc<Mutex<KnownHosts>> {
     Arc::new(Mutex::new(KnownHosts::new()))
 }
 
+/// Serializes tests that override `HOME` so they do not interfere with each
+/// other while writing `known_hosts` files.
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn retry_password_reuses_open_connection() {
+    let _lock = ENV_LOCK.lock().await;
+    let home = tempfile::tempdir().unwrap();
+    let _home = EnvGuard::set("HOME", home.path());
     let server = TestServer::new("correct", false);
     let port = spawn_server(server.clone()).await;
 
@@ -183,6 +190,9 @@ async fn retry_password_reuses_open_connection() {
 
 #[tokio::test]
 async fn retry_password_can_fail_again_and_succeed_later() {
+    let _lock = ENV_LOCK.lock().await;
+    let home = tempfile::tempdir().unwrap();
+    let _home = EnvGuard::set("HOME", home.path());
     let server = TestServer::new("correct", false);
     let port = spawn_server(server.clone()).await;
 
@@ -290,6 +300,7 @@ impl Drop for EnvGuard {
 
 #[tokio::test]
 async fn host_key_change_is_reported_with_both_keys() {
+    let _lock = ENV_LOCK.lock().await;
     let old_key = PrivateKey::random(&mut russh::keys::ssh_key::rand_core::OsRng, Algorithm::Ed25519)
         .unwrap();
     let new_key = PrivateKey::random(&mut russh::keys::ssh_key::rand_core::OsRng, Algorithm::Ed25519)

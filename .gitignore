@@ -5,3 +5,4 @@
 .env
 /dist
 /.ssh
+**/.ssh/
