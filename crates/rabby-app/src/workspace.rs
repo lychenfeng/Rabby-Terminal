@@ -13,6 +13,7 @@ use gpui_kit::component::{
     menu::{DropdownMenu, PopupMenuItem},
     resizable_panel,
     scroll::ScrollableElement,
+    status_bar::StatusBar,
     v_flex, ActiveTheme, Icon, InteractiveElementExt, Sizable, WindowExt,
 };
 use gpui_kit::{
@@ -31,6 +32,7 @@ use rabby_terminal::view::{InputWriter, TerminalView, TerminalViewConfig};
 use rabby_terminal::vterm::{ChannelListener, CursorShapeKind, TerminalCore};
 use rabby_terminal::zmodem::{ZmodemEvent, ZmodemMonitor};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
@@ -295,6 +297,10 @@ pub struct WorkspaceView {
     /// Horizontal scroll position of the top/bottom tab strip.
     tab_scroll_horizontal: ScrollHandle,
     about: Entity<AboutView>,
+    /// Current process memory usage in bytes, shown in the status bar.
+    memory_usage_bytes: Option<u64>,
+    /// Periodic task refreshing `memory_usage_bytes`.
+    _memory_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -312,6 +318,9 @@ impl WorkspaceView {
                     cx.notify();
                 }
             });
+        let home_subscription = cx.observe(&home, |_, _, cx| cx.notify());
+        let memory_usage_bytes = crate::process_memory::current_process_memory();
+        let memory_task = Self::spawn_memory_task(cx);
         Self {
             focus_handle: cx.focus_handle(),
             home,
@@ -323,8 +332,70 @@ impl WorkspaceView {
             focused_leaf: None,
             tab_scroll_horizontal: ScrollHandle::default(),
             about: cx.new(|_| AboutView::new()),
-            _subscriptions: vec![settings_subscription],
+            memory_usage_bytes,
+            _memory_task: Some(memory_task),
+            _subscriptions: vec![settings_subscription, home_subscription],
         }
+    }
+
+    fn spawn_memory_task(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let bytes = cx
+                .background_executor()
+                .spawn(async { crate::process_memory::current_process_memory() })
+                .await;
+            let updated = this.update(cx, |view, cx| {
+                if view.memory_usage_bytes != bytes {
+                    view.memory_usage_bytes = bytes;
+                    cx.notify();
+                }
+            });
+            if updated.is_err() {
+                break;
+            }
+        })
+    }
+
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> StatusBar {
+        let mut bar = StatusBar::new();
+
+        if let Some(status) = self.home.read(cx).sync_status().cloned() {
+            let color = if status.is_error {
+                cx.theme().danger
+            } else if status.enabled {
+                cx.theme().success
+            } else {
+                cx.theme().muted_foreground
+            };
+
+            let label = if status.enabled {
+                t!("home.sync.enabled", message = status.message)
+            } else {
+                t!("home.sync.disabled", message = status.message)
+            };
+
+            bar = bar.left(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .relative()
+                            .size(px(8.0))
+                            .child(gpui_kit::component::badge::Badge::new().dot().color(color)),
+                    )
+                    .child(Label::new(label).text_xs().text_color(color)),
+            );
+        }
+
+        if let Some(bytes) = self.memory_usage_bytes {
+            bar = bar.right(
+                Label::new(t!("home.status.memory", size = format_memory_size(bytes))).text_xs(),
+            );
+        }
+
+        bar
     }
 
     /// Open the About dialog with app info, repository link, and update checks.
@@ -2073,6 +2144,7 @@ impl Render for WorkspaceView {
         let bottom = tab_position == "bottom";
         let window_padding = appearance.window_padding as f32;
 
+        let mut is_sftp = false;
         let content: AnyElement = match self.active {
             ActiveTab::Home => {
                 if self.show_settings {
@@ -2087,7 +2159,10 @@ impl Render for WorkspaceView {
                 .find(|tab| tab.id == active_id)
                 .map(|tab| match &tab.content {
                     TabContent::Terminal(terminal) => terminal.clone().into_any_element(),
-                    TabContent::Sftp(sftp) => sftp.clone().into_any_element(),
+                    TabContent::Sftp(sftp) => {
+                        is_sftp = true;
+                        sftp.clone().into_any_element()
+                    }
                 })
                 .unwrap_or_else(|| self.home.clone().into_any_element()),
         };
@@ -2095,11 +2170,12 @@ impl Render for WorkspaceView {
         let content = div().flex_1().min_w(px(0.0)).min_h(px(0.0)).child(content);
 
         let mut root = div()
-            .size_full()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
             .relative()
             .p(px(window_padding))
-            .bg(cx.theme().background)
-            .track_focus(&focus_handle);
+            .bg(cx.theme().background);
         if show_tab_bar {
             let tab_bar = self.render_tab_bar(vertical, right, bottom, cx);
             // Vertical tab bars keep a user-chosen width, bounded so neither
@@ -2139,6 +2215,44 @@ impl Render for WorkspaceView {
         } else {
             root = root.flex().flex_col().child(content);
         }
-        root
+
+        let mut outer = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(cx.theme().background)
+            .track_focus(&focus_handle)
+            .child(root);
+        // SftpView renders its own bottom status bar.
+        if !is_sftp {
+            outer = outer.child(self.render_status_bar(cx));
+        }
+        outer
+    }
+}
+
+fn format_memory_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let size = bytes as f64;
+    if size >= GB {
+        format!("{:.2} GB", size / GB)
+    } else if size >= MB {
+        format!("{:.1} MB", size / MB)
+    } else {
+        format!("{:.0} KB", size / KB)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_memory_size;
+
+    #[test]
+    fn test_format_memory_size() {
+        assert_eq!(format_memory_size(512 * 1024), "512 KB");
+        assert_eq!(format_memory_size(128 * 1024 * 1024), "128.0 MB");
+        assert_eq!(format_memory_size(2 * 1024 * 1024 * 1024), "2.00 GB");
     }
 }

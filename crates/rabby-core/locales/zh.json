@@ -298,7 +298,8 @@
       "group_deleted": "已删除分组「{name}」，组内连接已移至未分组",
       "moved_to_group": "已移动到「{group}」",
       "ssh_config_imported": "已从 ~/.ssh/config 导入 {added} 个连接",
-      "ssh_config_no_new": "~/.ssh/config 中没有新的连接可导入"
+      "ssh_config_no_new": "~/.ssh/config 中没有新的连接可导入",
+      "memory": "内存：{size}"
     },
     "error": {
       "host_required": "主机不能为空",

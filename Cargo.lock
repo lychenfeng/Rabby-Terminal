@@ -7495,6 +7495,7 @@ dependencies = [
  "crossbeam-channel",
  "embed-resource",
  "gpui-kit",
+ "libc",
  "notify-rust",
  "rabby-core",
  "rabby-local",

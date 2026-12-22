@@ -298,7 +298,8 @@
       "group_deleted": "Deleted group \"{name}\"; its connections moved to Ungrouped",
       "moved_to_group": "Moved to \"{group}\"",
       "ssh_config_imported": "Imported {added} connections from ~/.ssh/config",
-      "ssh_config_no_new": "No new connections to import from ~/.ssh/config"
+      "ssh_config_no_new": "No new connections to import from ~/.ssh/config",
+      "memory": "Memory: {size}"
     },
     "error": {
       "host_required": "Host cannot be empty",

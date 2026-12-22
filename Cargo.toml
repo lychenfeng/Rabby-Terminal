@@ -47,3 +47,8 @@ anyhow = "1"
 # Logging
 tracing = "0.1"
 tracing-subscriber = "0.3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

@@ -11,7 +11,6 @@ use gpui_kit::component::{
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     scroll::ScrollableElement,
     select::{Select, SelectEvent, SelectState},
-    status_bar::StatusBar,
     v_flex, ActiveTheme, IndexPath, Sizable, WindowExt,
 };
 use gpui_kit::{
@@ -589,6 +588,11 @@ impl HomeView {
     pub fn set_sync_status(&mut self, status: SyncStatusInfo, cx: &mut Context<Self>) {
         self.sync_status = Some(status);
         cx.notify();
+    }
+
+    /// Current sync status shown in the workspace status bar.
+    pub fn sync_status(&self) -> Option<&SyncStatusInfo> {
+        self.sync_status.as_ref()
     }
 
     /// Reflect whether the embedded MCP server is enabled in the Home menu.
@@ -1893,41 +1897,6 @@ impl HomeView {
             )
     }
 
-    fn render_sync_status(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(status) = self.sync_status.as_ref() else {
-            return div().into_any_element();
-        };
-
-        let color = if status.is_error {
-            cx.theme().danger
-        } else if status.enabled {
-            cx.theme().success
-        } else {
-            cx.theme().muted_foreground
-        };
-
-        let label = if status.enabled {
-            t!("home.sync.enabled", message = status.message)
-        } else {
-            t!("home.sync.disabled", message = status.message)
-        };
-
-        StatusBar::new()
-            .left(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(8.0))
-                            .child(gpui_kit::component::badge::Badge::new().dot().color(color)),
-                    )
-                    .child(Label::new(label).text_xs().text_color(color)),
-            )
-            .into_any_element()
-    }
-
     fn render_empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div().w_full().py_20().child(
             Empty::new()
@@ -2499,7 +2468,6 @@ impl Render for HomeView {
                     .p_3()
                     .child(content),
             )
-            .child(self.render_sync_status(cx))
     }
 }
 

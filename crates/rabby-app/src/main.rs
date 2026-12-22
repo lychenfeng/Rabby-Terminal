@@ -43,6 +43,7 @@ mod mcp_service;
 mod notifications;
 mod password_ime;
 mod portable;
+mod process_memory;
 mod session;
 mod settings;
 mod sftp_session;
