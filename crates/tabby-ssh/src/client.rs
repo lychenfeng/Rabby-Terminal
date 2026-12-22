@@ -38,7 +38,6 @@ pub struct HostKeyMismatch {
 
 /// SSH connection handler implementing russh's client::Handler.
 pub struct SshHandler {
-    known_hosts: Arc<Mutex<KnownHosts>>,
     host: String,
     port: u16,
     policy: HostKeyPolicy,
@@ -57,9 +56,8 @@ fn known_hosts_file_for(_host: &str) -> std::path::PathBuf {
 }
 
 impl SshHandler {
-    pub fn new(known_hosts: Arc<Mutex<KnownHosts>>, host: String, port: u16) -> Self {
+    pub fn new(_known_hosts: Arc<Mutex<KnownHosts>>, host: String, port: u16) -> Self {
         Self {
-            known_hosts,
             host: host.clone(),
             port,
             policy: HostKeyPolicy::Strict,
@@ -565,9 +563,11 @@ impl SshSession {
         known_hosts: Arc<Mutex<KnownHosts>>,
         accept_new_hosts: bool,
     ) -> std::result::Result<Self, SshConnectError> {
-        let mut config = SshConfig::default();
-        config.keepalive_interval = Some(Duration::from_secs(30));
-        config.inactivity_timeout = Some(Duration::from_secs(300));
+        let config = SshConfig {
+            keepalive_interval: Some(Duration::from_secs(30)),
+            inactivity_timeout: Some(Duration::from_secs(300)),
+            ..Default::default()
+        };
 
         let addr = format!("{}:{}", host, port);
         let handle = Self::open_handle(
@@ -635,9 +635,11 @@ impl SshSession {
     where
         R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let mut config = SshConfig::default();
-        config.keepalive_interval = Some(Duration::from_secs(30));
-        config.inactivity_timeout = Some(Duration::from_secs(300));
+        let config = SshConfig {
+            keepalive_interval: Some(Duration::from_secs(30)),
+            inactivity_timeout: Some(Duration::from_secs(300)),
+            ..Default::default()
+        };
 
         let handler = SshHandler::new(known_hosts, host.to_string(), port)
             .with_accept_new_hosts(accept_new_hosts);
@@ -760,7 +762,7 @@ impl SshSession {
 
     /// Open an interactive shell session.
     pub async fn open_shell(&mut self, cols: u32, rows: u32) -> Result<ShellChannel> {
-        let mut channel = self
+        let channel = self
             .handle
             .channel_open_session()
             .await

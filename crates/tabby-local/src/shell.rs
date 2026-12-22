@@ -1,4 +1,6 @@
+#[cfg(unix)]
 use std::env;
+#[cfg(windows)]
 use std::process::Command;
 
 /// Shell information
@@ -24,6 +26,7 @@ impl ShellDetector {
                     is_default: true,
                 });
             }
+            None
         }
 
         #[cfg(windows)]
@@ -43,14 +46,17 @@ impl ShellDetector {
                 }
             }
 
-            return Some(ShellInfo {
+            Some(ShellInfo {
                 name: "cmd".to_string(),
                 path: "cmd.exe".to_string(),
                 is_default: true,
-            });
+            })
         }
 
-        None
+        #[cfg(not(any(unix, windows)))]
+        {
+            None
+        }
     }
 
     /// List all available shells (simplified implementation)

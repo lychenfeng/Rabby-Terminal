@@ -119,6 +119,7 @@ impl ShellProfile {
     }
 
     /// Detect shell type from name
+    #[cfg(unix)]
     fn detect_shell_type(name: &str) -> ShellType {
         let name_lower = name.to_lowercase();
 

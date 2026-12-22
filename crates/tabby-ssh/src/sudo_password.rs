@@ -1,5 +1,5 @@
 use regex::Regex;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 const SUDO_PROMPT_MARKER: &str = "[sudo";
 const MAX_PROMPT_LENGTH: usize = 4096;
@@ -8,34 +8,37 @@ const PASTE_HINT_LABEL: &str = " Tabby ";
 const PASTE_HINT_PROMPT: &str = "Press Enter to paste saved password";
 const PASTE_HINT_LENGTH: usize = PASTE_HINT_LABEL.len() + 1 + PASTE_HINT_PROMPT.len();
 
-static SUDO_PROMPT_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    let patterns = [
-        r"(?i)^\[sudo\] password for ([^:]+):\s*$",
-        r"(?i)^\[sudo\] Passwort für ([^:]+):\s*$",
-        r"(?i)^\[sudo\] Mot de passe de ([^:]+)\s+:\s*$",
-        r"(?i)^\[sudo\] [Cc]ontraseña para ([^:]+):\s*$",
-        r"(?i)^\[sudo\] [Ss]enha para ([^:]+):\s*$",
-        r"(?i)^\[sudo\] [Pp]assword di ([^:]+):\s*$",
-        r"(?i)^\[sudo\] ([^\s]+) 的密码[：:]\s*$",
-        r"(?i)^\[sudo\] ([^\s]+) 的密碼[：:]\s*$",
-        r"(?i)^\[sudo\] ([^\s]+) のパスワード[：:]\s*$",
-        r"(?i)^\[sudo\] ([^\s]+) 암호[：:]\s*$",
-        r"(?i)^\[sudo\] пароль для ([^:]+):\s*$",
-        r"(?i)^\[sudo\] hasło użytkownika ([^:]+):\s*$",
-        r"(?i)^\[sudo\] ([^\s]+) için parola:\s*$",
-        r"(?i)^\[sudo\] [Hh]eslo pro ([^:]+):\s*$",
-        r"(?i)^\[sudo\] lösenord för ([^:]+):\s*$",
-        r"(?i)^\[sudo\] adgangskode for ([^:]+):\s*$",
-        r"(?i)^\[sudo\] kata sandi untuk ([^:]+):\s*$",
-        r"(?i)^\[sudo\] пароль до ([^:]+):\s*$",
-        r"(?i)^\[sudo\] lozinka za ([^:]+):\s*$",
-        r"(?i)^\[sudo: authenticate\] .+?[：:]\s*$",
-    ];
-    patterns
-        .into_iter()
-        .map(|pattern| Regex::new(pattern).expect("sudo prompt pattern must compile"))
-        .collect()
-});
+fn sudo_prompt_patterns() -> &'static [Regex] {
+    static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
+    PATTERNS.get_or_init(|| {
+        let patterns = [
+            r"(?i)^\[sudo\] password for ([^:]+):\s*$",
+            r"(?i)^\[sudo\] Passwort für ([^:]+):\s*$",
+            r"(?i)^\[sudo\] Mot de passe de ([^:]+)\s+:\s*$",
+            r"(?i)^\[sudo\] [Cc]ontraseña para ([^:]+):\s*$",
+            r"(?i)^\[sudo\] [Ss]enha para ([^:]+):\s*$",
+            r"(?i)^\[sudo\] [Pp]assword di ([^:]+):\s*$",
+            r"(?i)^\[sudo\] ([^\s]+) 的密码[：:]\s*$",
+            r"(?i)^\[sudo\] ([^\s]+) 的密碼[：:]\s*$",
+            r"(?i)^\[sudo\] ([^\s]+) のパスワード[：:]\s*$",
+            r"(?i)^\[sudo\] ([^\s]+) 암호[：:]\s*$",
+            r"(?i)^\[sudo\] пароль для ([^:]+):\s*$",
+            r"(?i)^\[sudo\] hasło użytkownika ([^:]+):\s*$",
+            r"(?i)^\[sudo\] ([^\s]+) için parola:\s*$",
+            r"(?i)^\[sudo\] [Hh]eslo pro ([^:]+):\s*$",
+            r"(?i)^\[sudo\] lösenord för ([^:]+):\s*$",
+            r"(?i)^\[sudo\] adgangskode for ([^:]+):\s*$",
+            r"(?i)^\[sudo\] kata sandi untuk ([^:]+):\s*$",
+            r"(?i)^\[sudo\] пароль до ([^:]+):\s*$",
+            r"(?i)^\[sudo\] lozinka za ([^:]+):\s*$",
+            r"(?i)^\[sudo: authenticate\] .+?[：:]\s*$",
+        ];
+        patterns
+            .into_iter()
+            .map(|pattern| Regex::new(pattern).expect("sudo prompt pattern must compile"))
+            .collect()
+    })
+}
 
 /// Incremental UTF-8 decoder that keeps an incomplete trailing sequence for
 /// the next chunk, mirroring Node's `StringDecoder`.
@@ -123,7 +126,7 @@ impl SudoPromptMatcher {
         if !self.text.to_lowercase().contains(SUDO_PROMPT_MARKER) {
             return None;
         }
-        let patterns = &*SUDO_PROMPT_PATTERNS;
+        let patterns = sudo_prompt_patterns();
         for offset in 0..patterns.len() {
             let index = (self.last_matched_pattern_index + offset) % patterns.len();
             let username = patterns[index].captures(&self.text).map(|captures| {

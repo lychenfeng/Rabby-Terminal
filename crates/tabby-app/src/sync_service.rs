@@ -334,11 +334,12 @@ mod tests {
     use tabby_sync::Group;
 
     fn local_settings(path: &std::path::Path) -> SyncSettings {
-        let mut settings = SyncSettings::default();
-        settings.backend = "local".to_string();
-        settings.local_path = path.to_string_lossy().to_string();
-        settings.namespace = "test-ns".to_string();
-        settings
+        SyncSettings {
+            backend: "local".to_string(),
+            local_path: path.to_string_lossy().to_string(),
+            namespace: "test-ns".to_string(),
+            ..Default::default()
+        }
     }
 
     fn test_credentials() -> SyncCredentials {
@@ -350,9 +351,11 @@ mod tests {
 
     #[test]
     fn test_build_backend_config_webdav() {
-        let mut settings = SyncSettings::default();
-        settings.webdav_url = "https://dav.example.com/dav".to_string();
-        settings.webdav_username = "alice".to_string();
+        let settings = SyncSettings {
+            webdav_url: "https://dav.example.com/dav".to_string(),
+            webdav_username: "alice".to_string(),
+            ..Default::default()
+        };
         let credentials = SyncCredentials {
             webdav_password: "secret".to_string(),
             ..SyncCredentials::default()
@@ -376,8 +379,10 @@ mod tests {
 
     #[test]
     fn test_build_backend_config_webdav_prefers_bearer_token() {
-        let mut settings = SyncSettings::default();
-        settings.webdav_url = "https://dav.example.com".to_string();
+        let settings = SyncSettings {
+            webdav_url: "https://dav.example.com".to_string(),
+            ..Default::default()
+        };
         let credentials = SyncCredentials {
             webdav_password: "secret".to_string(),
             webdav_token: "token".to_string(),
@@ -408,12 +413,14 @@ mod tests {
 
     #[test]
     fn test_build_backend_config_s3() {
-        let mut settings = SyncSettings::default();
-        settings.backend = "s3".to_string();
-        settings.s3_endpoint = "https://r2.example.com".to_string();
-        settings.s3_region = "auto".to_string();
-        settings.s3_bucket = "tabby-sync".to_string();
-        settings.s3_path_style = false;
+        let settings = SyncSettings {
+            backend: "s3".to_string(),
+            s3_endpoint: "https://r2.example.com".to_string(),
+            s3_region: "auto".to_string(),
+            s3_bucket: "tabby-sync".to_string(),
+            s3_path_style: false,
+            ..Default::default()
+        };
         let credentials = SyncCredentials {
             s3_access_key: "access".to_string(),
             s3_secret_key: "secret".to_string(),
@@ -442,8 +449,10 @@ mod tests {
 
     #[test]
     fn test_build_backend_config_s3_validation() {
-        let mut settings = SyncSettings::default();
-        settings.backend = "s3".to_string();
+        let mut settings = SyncSettings {
+            backend: "s3".to_string(),
+            ..Default::default()
+        };
         let mut credentials = SyncCredentials::default();
         assert!(build_backend_config(&settings, &credentials).is_err());
         settings.s3_bucket = "bucket".to_string();
@@ -455,8 +464,10 @@ mod tests {
 
     #[test]
     fn test_build_backend_config_unknown_backend() {
-        let mut settings = SyncSettings::default();
-        settings.backend = "ftp".to_string();
+        let settings = SyncSettings {
+            backend: "ftp".to_string(),
+            ..Default::default()
+        };
         assert!(build_backend_config(&settings, &SyncCredentials::default()).is_err());
     }
 
@@ -557,8 +568,10 @@ mod tests {
         assert!(result.is_ok());
 
         let mut local_payload = SyncPayload::new();
-        let mut local_settings = tabby_settings::AppSettings::default();
-        local_settings.updated_at = 500;
+        let local_settings = tabby_settings::AppSettings {
+            updated_at: 500,
+            ..Default::default()
+        };
         local_payload.settings = Some(local_settings);
         let (result, payload_after) =
             execute_action(SyncAction::SyncNow, &settings, &credentials, local_payload).await;

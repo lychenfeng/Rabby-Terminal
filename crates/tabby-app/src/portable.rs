@@ -1,11 +1,11 @@
-use std::path::{Path, PathBuf};
+//! Portable mode support (FR-PL04 / T-E02).
+//!
+//! When portable mode is enabled, the app stores all data (config, secrets,
+//! sync state) in a `data/` directory next to the executable instead of the
+//! platform config directory. This makes the app fully self-contained on
+//! removable media (primarily Windows, but works everywhere).
 
-/// Portable mode support (FR-PL04 / T-E02).
-///
-/// When portable mode is enabled, the app stores all data (config, secrets,
-/// sync state) in a `data/` directory next to the executable instead of the
-/// platform config directory. This makes the app fully self-contained on
-/// removable media (primarily Windows, but works everywhere).
+use std::path::PathBuf;
 
 /// Environment variable that forces portable mode on/off.
 pub const PORTABLE_ENV_VAR: &str = "RABBY_TERMINAL_PORTABLE";
@@ -62,6 +62,7 @@ pub fn config_path() -> PathBuf {
 }
 
 /// Ensure the data directory exists (creating it if needed).
+#[allow(dead_code)]
 pub fn ensure_data_dir() -> std::io::Result<PathBuf> {
     let dir = data_dir();
     std::fs::create_dir_all(&dir)?;
@@ -112,6 +113,7 @@ fn executable_dir() -> Option<PathBuf> {
 }
 
 /// Enable portable mode by creating the marker file and data dir.
+#[allow(dead_code)]
 pub fn enable_portable() -> std::io::Result<PathBuf> {
     let exe_dir = executable_dir().ok_or_else(|| {
         std::io::Error::new(

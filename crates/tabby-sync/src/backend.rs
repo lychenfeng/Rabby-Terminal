@@ -169,7 +169,7 @@ impl LocalDirBackend {
             if path.is_dir() {
                 Self::walk_dir(&path, root, results)?;
             } else if let Ok(relative) = path.strip_prefix(root) {
-                results.push(relative.to_string_lossy().to_string());
+                results.push(relative.to_string_lossy().replace('\\', "/"));
             }
         }
         Ok(())

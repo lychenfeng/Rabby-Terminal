@@ -12,11 +12,8 @@ use gpui_kit::component::{
     label::Label,
     menu::{DropdownMenu, PopupMenuItem},
     resizable_panel,
-    sidebar::{
-        Sidebar, SidebarCollapsible, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuItem,
-    },
     scroll::ScrollableElement,
-    v_flex, ActiveTheme, Icon, InteractiveElementExt, Side, Sizable, WindowExt,
+    v_flex, ActiveTheme, Icon, InteractiveElementExt, Sizable, WindowExt,
 };
 use gpui_kit::{
     div, point, prelude::*, px, AnyElement, App, AppContext, Context, Entity, FocusHandle,
@@ -70,9 +67,11 @@ impl LocalPtySession {
         Self,
         crossbeam_channel::Receiver<alacritty_terminal::event::Event>,
     )> {
-        let mut options = tty::Options::default();
-        options.shell = Some(tty::Shell::new(shell.to_string(), args));
-        options.drain_on_exit = false;
+        let options = tty::Options {
+            shell: Some(tty::Shell::new(shell.to_string(), args)),
+            drain_on_exit: false,
+            ..Default::default()
+        };
 
         let window_size = alacritty_terminal::event::WindowSize {
             num_lines: rows,
@@ -277,7 +276,7 @@ fn resolve_monospace_font(family: &str) -> SharedString {
             return SharedString::new_static("DejaVu Sans Mono");
         }
     }
-    SharedString::new(family.to_string())
+    SharedString::new(family)
 }
 
 /// The main workspace view: a pinned Home tab, terminal tabs, and content area.
@@ -332,6 +331,7 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    #[allow(dead_code)]
     pub fn tab_count(&self) -> usize {
         self.tabs.len()
     }
@@ -979,7 +979,7 @@ impl WorkspaceView {
                         std::thread::spawn(move || {
                             let _ = crate::notifications::Notifier::notify_info(
                                 t!("workspace.zmodem.title"),
-                                &message,
+                                message,
                             );
                         });
                     }
@@ -1065,7 +1065,7 @@ impl WorkspaceView {
                         std::thread::spawn(move || {
                             let _ = crate::notifications::Notifier::notify_info(
                                 t!("workspace.zmodem.title"),
-                                &message,
+                                message,
                             );
                         });
                     }
@@ -1218,7 +1218,6 @@ impl WorkspaceView {
         let placeholder = t!("workspace.ssh.password_placeholder").to_string();
         let submit_label = t!("workspace.ssh.password_submit").to_string();
         let commands = commands.clone();
-        let tried_password = tried_password;
 
         cx.with_window(cx.entity_id(), |window, cx| {
             let input = cx.new(|cx| {
@@ -1321,7 +1320,7 @@ impl WorkspaceView {
         }
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) {
             if tab.title.as_ref() != title {
-                tab.title = SharedString::new(title.to_string());
+                tab.title = SharedString::new(title);
                 cx.notify();
             }
         }

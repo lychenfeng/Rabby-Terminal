@@ -23,6 +23,7 @@ pub enum UpdateCheck {
 ///
 /// Checks GitHub releases for a newer version and optionally performs the
 /// update. The actual binary replacement is handled by `self_update`.
+#[allow(dead_code)]
 pub struct Updater {
     owner: String,
     repo: String,
@@ -30,6 +31,7 @@ pub struct Updater {
     current_version: String,
 }
 
+#[allow(dead_code)]
 impl Updater {
     /// Create an updater for the current application.
     pub fn new() -> Self {

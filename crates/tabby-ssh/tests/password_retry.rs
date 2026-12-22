@@ -219,22 +219,16 @@ async fn retry_password_can_fail_again_and_succeed_later() {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]
-struct HostKeyServer {
-    key: PrivateKey,
-}
+struct HostKeyServer;
 
 impl russh::server::Server for HostKeyServer {
     type Handler = HostKeyServerHandler;
     fn new_client(&mut self, _: Option<std::net::SocketAddr>) -> Self::Handler {
-        HostKeyServerHandler {
-            key: self.key.clone(),
-        }
+        HostKeyServerHandler
     }
 }
 
-struct HostKeyServerHandler {
-    key: PrivateKey,
-}
+struct HostKeyServerHandler;
 
 #[async_trait]
 impl ServerHandler for HostKeyServerHandler {
@@ -252,7 +246,7 @@ async fn spawn_host_key_server(key: PrivateKey) -> u16 {
     let config = Arc::new(config);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = HostKeyServer { key: config.keys[0].clone() };
+    let server = HostKeyServer;
     tokio::spawn(async move {
         loop {
             let Ok((socket, _)) = listener.accept().await else {

@@ -61,14 +61,14 @@ impl HotkeyManager {
         let command = binding.command.clone();
         self.command_map
             .entry(command)
-            .or_insert_with(Vec::new)
+            .or_default()
             .push(binding.clone());
         self.bindings.push(binding);
     }
 
     /// Remove a key binding
     pub fn remove_binding(&mut self, command: &str) -> bool {
-        if let Some(bindings) = self.command_map.remove(command) {
+        if self.command_map.remove(command).is_some() {
             self.bindings.retain(|b| b.command != command);
             true
         } else {

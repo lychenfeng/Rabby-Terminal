@@ -18,6 +18,7 @@ impl Notifier {
     }
 
     /// Show a notification for a completed process/command.
+    #[allow(dead_code)]
     pub fn notify_process_complete(command: &str, exit_code: i32) -> Result<()> {
         let title = if exit_code == 0 {
             t!("notifications.process.completed")
@@ -29,10 +30,11 @@ impl Notifier {
             command = command,
             exit_code = exit_code
         );
-        Self::notify(&title, &body)
+        Self::notify(title, &body)
     }
 
     /// Show a notification for a sync result.
+    #[allow(dead_code)]
     pub fn notify_sync(success: bool, message: &str) -> Result<()> {
         let title = if success {
             t!("notifications.sync.completed")
@@ -43,6 +45,7 @@ impl Notifier {
     }
 
     /// Show an error notification.
+    #[allow(dead_code)]
     pub fn notify_error(message: &str) -> Result<()> {
         Self::notify(t!("notifications.error"), message)
     }

@@ -314,7 +314,7 @@ impl TerminalCore {
             .filter(|line| *line < self.size.rows);
         let cursor = CursorInfo {
             line: cursor_viewport_line.unwrap_or(0),
-            column: cursor_point.column.0 as usize,
+            column: cursor_point.column.0,
             shape: match cursor_style.shape {
                 alacritty_terminal::vte::ansi::CursorShape::Block => CursorShapeKind::Block,
                 alacritty_terminal::vte::ansi::CursorShape::Underline => CursorShapeKind::Underline,
@@ -402,7 +402,7 @@ impl TerminalCore {
             let point = indexed.point;
             let line = point.line.0;
             if current_line != Some(line) {
-                if let Some(_) = current_line {
+                if current_line.is_some() {
                     lines.push(std::mem::take(&mut current));
                 }
                 current_line = Some(line);

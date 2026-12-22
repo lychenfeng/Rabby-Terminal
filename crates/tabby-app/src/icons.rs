@@ -5,7 +5,7 @@
 
 use gpui_kit::component::Icon;
 use gpui_kit::{img, px, AnyElement, Hsla, Image, ImageFormat, ImageSource, IntoElement, Styled};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, OnceLock};
 
 /// A selectable built-in icon with its stable persistence id.
 pub struct IconDef {
@@ -46,15 +46,16 @@ pub const OS_ICONS: &[IconDef] = &[
 /// Compact, multi-color brand mark used inline in the UI (title bars).
 const APP_LOGO_SVG: &[u8] = include_bytes!("../../../assets/icons/app/logo.svg");
 
-static APP_LOGO_IMAGE: LazyLock<Arc<Image>> =
-    LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Svg, APP_LOGO_SVG.to_vec())));
+static APP_LOGO_IMAGE: OnceLock<Arc<Image>> = OnceLock::new();
 
 /// Render the application logo at the given pixel size.
 ///
 /// Uses `img` (not the monochrome `Icon` mask) so the full-color logo is
 /// preserved.
 pub fn app_logo(size: f32) -> impl IntoElement {
-    img(ImageSource::from(APP_LOGO_IMAGE.clone()))
+    let image = APP_LOGO_IMAGE
+        .get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Svg, APP_LOGO_SVG.to_vec())));
+    img(ImageSource::from(image.clone()))
         .flex_shrink_0()
         .size(px(size))
 }

@@ -1,10 +1,10 @@
-use anyhow::{Context, Result};
+//! URL protocol handler for `rabby-terminal://` links (FR-PL06 / T-E02).
+//!
+//! Parses incoming `rabby-terminal://` URLs into connection actions. The protocol
+//! registration (Info.plist / .desktop / registry) is platform-specific and
+//! handled at packaging time; this module handles the parsing/dispatch side.
 
-/// URL protocol handler for `rabby-terminal://` links (FR-PL06 / T-E02).
-///
-/// Parses incoming `rabby-terminal://` URLs into connection actions. The protocol
-/// registration (Info.plist / .desktop / registry) is platform-specific and
-/// handled at packaging time; this module handles the parsing/dispatch side.
+use anyhow::{Context, Result};
 
 /// A parsed rabby-terminal:// URL action.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +179,7 @@ fn query_and_baud(query: Option<&str>) -> Option<u32> {
 }
 
 /// Build a `rabby-terminal://ssh/...` URL from connection parameters.
+#[allow(dead_code)]
 pub fn build_ssh_url(host: &str, user: Option<&str>, port: Option<u16>) -> String {
     let mut url = format!("{}://ssh/", SCHEME);
     if let Some(user) = user {
@@ -187,7 +188,7 @@ pub fn build_ssh_url(host: &str, user: Option<&str>, port: Option<u16>) -> Strin
     }
     url.push_str(host);
     if let Some(port) = port {
-        url.push_str(":");
+        url.push(':');
         url.push_str(&port.to_string());
     }
     url

@@ -1,8 +1,7 @@
 use anyhow::{Context, Result};
 use std::path::Path;
 
-use crate::client::SshCredentials;
-use tabby_core::profile::{Profile, ProfileOptions, SshOptions};
+use tabby_core::profile::{Profile, ProfileOptions};
 
 /// A parsed OpenSSH config host entry.
 #[derive(Debug, Clone)]

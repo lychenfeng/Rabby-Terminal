@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use tabby_core::t;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// Actions that can be triggered from the tray menu.

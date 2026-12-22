@@ -1,8 +1,8 @@
-/// Unicode width calculation for terminal characters
-///
-/// This module provides utilities for calculating the display width of Unicode
-/// characters, handling wide characters (CJK, emoji), combining characters,
-/// and zero-width characters.
+//! Unicode width calculation for terminal characters
+//!
+//! This module provides utilities for calculating the display width of Unicode
+//! characters, handling wide characters (CJK, emoji), combining characters,
+//! and zero-width characters.
 
 /// Get the display width of a character
 ///
@@ -14,7 +14,7 @@ pub fn char_width(ch: char) -> usize {
     let cp = ch as u32;
 
     // Control characters (including C0 and C1 controls)
-    if cp < 32 || (cp >= 0x7F && cp < 0xA0) {
+    if cp < 32 || (0x7F..0xA0).contains(&cp) {
         return 0;
     }
 

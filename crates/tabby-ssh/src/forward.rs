@@ -88,7 +88,7 @@ impl ForwardSession {
         handles.push(tokio::spawn(async move {
             loop {
                 match listener.accept().await {
-                    Ok((mut stream, _addr)) => {
+                    Ok((stream, _addr)) => {
                         let handle = handle_clone.clone();
                         let th = target_host.clone();
                         let tp = target_port;

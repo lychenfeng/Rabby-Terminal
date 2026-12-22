@@ -51,10 +51,16 @@ pub enum HomeViewMode {
     List,
 }
 
+type ProfileCallback = Box<dyn Fn(&Profile) + 'static>;
+
+/// A home section: an optional group header with its connections and grid indices.
+type HomeSection = (Option<Group>, Vec<(ConnectionItem, usize)>);
+
 /// A connection item displayed on the Home page.
 #[derive(Debug, Clone)]
 pub struct ConnectionItem {
     pub profile: Profile,
+    #[allow(dead_code)]
     pub group_name: Option<String>,
 }
 
@@ -66,6 +72,7 @@ impl ConnectionItem {
         }
     }
 
+    #[allow(dead_code)]
     pub fn with_group(mut self, group_name: &str) -> Self {
         self.group_name = Some(group_name.to_string());
         self
@@ -150,6 +157,7 @@ impl HomeState {
     }
 
     /// Get connections belonging to a specific group (None = ungrouped).
+    #[allow(dead_code)]
     pub fn connections_for_group(&self, group_id: Option<uuid::Uuid>) -> Vec<&ConnectionItem> {
         self.connections
             .iter()
@@ -310,12 +318,13 @@ pub struct HomeView {
     group_name_input: Entity<InputState>,
     group_dialog: Option<GroupDialog>,
     /// Callback invoked when a connection is activated (one-click connect).
-    on_connect: Option<Box<dyn Fn(&Profile) + 'static>>,
+    on_connect: Option<ProfileCallback>,
     /// Sync status for the status bar (FR-F17).
     sync_status: Option<SyncStatusInfo>,
     /// Whether the embedded MCP server is enabled (shown in the Home menu).
     mcp_enabled: bool,
     /// Vault for credential lookup (FR-HC01/HC02).
+    #[allow(dead_code)]
     vault: Option<tabby_core::Vault>,
     /// Transient status/error message shown under the search bar.
     status_message: Option<String>,
@@ -326,6 +335,7 @@ pub struct HomeView {
 
 /// Context menu actions available for a connection (FR-A02).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum ContextMenuAction {
     Connect,
     OpenSftp,
@@ -339,6 +349,7 @@ pub enum ContextMenuAction {
 #[derive(Debug, Clone)]
 pub struct SyncStatusInfo {
     pub enabled: bool,
+    #[allow(dead_code)]
     pub last_sync: Option<String>,
     pub message: String,
     pub is_error: bool,
@@ -510,12 +521,14 @@ impl HomeView {
         cx.notify();
     }
 
+    #[allow(dead_code)]
     pub fn with_on_connect(mut self, f: impl Fn(&Profile) + 'static) -> Self {
         self.on_connect = Some(Box::new(f));
         self
     }
 
     /// Attach a vault for credential lookup (FR-HC01/HC02).
+    #[allow(dead_code)]
     pub fn with_vault(mut self, vault: tabby_core::Vault) -> Self {
         self.vault = Some(vault);
         self
@@ -525,6 +538,7 @@ impl HomeView {
     ///
     /// Returns the secret if the vault is unlocked and contains an entry
     /// for the profile's id. Credentials are never logged in plaintext.
+    #[allow(dead_code)]
     pub fn lookup_credential(&self, profile: &Profile) -> Option<tabby_core::Secret> {
         let vault = self.vault.as_ref()?;
         if !vault.is_unlocked() {
@@ -535,6 +549,7 @@ impl HomeView {
     }
 
     /// Store a credential for a profile (FR-HC02).
+    #[allow(dead_code)]
     pub fn store_credential(
         &mut self,
         profile: &Profile,
@@ -549,6 +564,7 @@ impl HomeView {
     }
 
     /// Whether a vault is attached and unlocked.
+    #[allow(dead_code)]
     pub fn has_vault(&self) -> bool {
         self.vault
             .as_ref()
@@ -653,17 +669,15 @@ impl HomeView {
                     cx.stop_propagation();
                 }
             }
-            "escape" => {
-                if !self.state.search_query.is_empty() {
-                    self.state.search_query.clear();
-                    self.selected_profile = self.filtered_ids().first().copied();
-                    let input = self.search_input.clone();
-                    input.update(cx, |state, cx| {
-                        state.set_value(String::new(), window, cx);
-                    });
-                    cx.notify();
-                    cx.stop_propagation();
-                }
+            "escape" if !self.state.search_query.is_empty() => {
+                self.state.search_query.clear();
+                self.selected_profile = self.filtered_ids().first().copied();
+                let input = self.search_input.clone();
+                input.update(cx, |state, cx| {
+                    state.set_value(String::new(), window, cx);
+                });
+                cx.notify();
+                cx.stop_propagation();
             }
             _ => {}
         }
@@ -1952,7 +1966,7 @@ impl HomeView {
         groups: &[Group],
         connections: &[(ConnectionItem, usize)],
         hide_empty_groups: bool,
-    ) -> Vec<(Option<Group>, Vec<(ConnectionItem, usize)>)> {
+    ) -> Vec<HomeSection> {
         let mut sections = Vec::new();
         let mut assigned = vec![false; connections.len()];
         for group in groups {
@@ -1987,7 +2001,7 @@ impl HomeView {
 
     fn render_sections(
         &self,
-        sections: &[(Option<Group>, Vec<(ConnectionItem, usize)>)],
+        sections: &[HomeSection],
         view_mode: HomeViewMode,
         has_groups: bool,
         cx: &mut Context<Self>,

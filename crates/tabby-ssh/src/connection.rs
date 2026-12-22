@@ -71,8 +71,10 @@ impl SshConnection {
     ///
     /// This is a placeholder implementation. Full implementation would use russh.
     pub async fn connect(&mut self) -> Result<()> {
-        let mut state = self.state.lock().unwrap();
-        *state = ConnectionState::Connecting;
+        {
+            let mut state = self.state.lock().unwrap();
+            *state = ConnectionState::Connecting;
+        }
 
         // Placeholder: In real implementation, this would:
         // 1. Establish TCP connection
@@ -90,7 +92,10 @@ impl SshConnection {
         // Simulate connection
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
-        *state = ConnectionState::Connected;
+        {
+            let mut state = self.state.lock().unwrap();
+            *state = ConnectionState::Connected;
+        }
         Ok(())
     }
 

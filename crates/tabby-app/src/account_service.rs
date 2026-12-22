@@ -55,6 +55,7 @@ impl AccountVault {
         }
     }
 
+    #[allow(dead_code)]
     pub fn path(&self) -> &Path {
         self.vault.path()
     }
@@ -276,10 +277,11 @@ impl AccountVault {
         }
         for account in &accounts {
             let key = account.id.to_string();
-            if !secret_map.contains_key(&key) {
+            if let std::collections::hash_map::Entry::Vacant(entry) = secret_map.entry(key.clone())
+            {
                 if let Some(existing) = self.bundle.secrets.get(&key) {
                     if !existing.is_empty() {
-                        secret_map.insert(key, existing.clone());
+                        entry.insert(existing.clone());
                     }
                 }
             }
@@ -524,7 +526,7 @@ mod tests {
     }
     #[test]
     fn test_vault_delete_tombstone_removes_restored_account() {
-        use tabby_core::{Tombstone, TombstoneKind};
+        use tabby_core::TombstoneKind;
 
         let dir = tempfile::TempDir::new().unwrap();
         let mut vault = AccountVault::new(dir.path().join("accounts.vault"));

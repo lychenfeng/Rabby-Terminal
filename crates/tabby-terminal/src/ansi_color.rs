@@ -207,18 +207,13 @@ impl ColorConverter {
 }
 
 /// Color value enum (unified representation)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ColorValue {
     Ansi(AnsiColor),
     Indexed(u8),
     Rgb(u8, u8, u8),
+    #[default]
     Default,
-}
-
-impl Default for ColorValue {
-    fn default() -> Self {
-        Self::Default
-    }
 }
 
 #[cfg(test)]

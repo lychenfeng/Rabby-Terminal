@@ -79,12 +79,13 @@ pub fn decrypt_payload(manifest: &Manifest, blob: &[u8], password: &str) -> Resu
 
     let key = derive_key(password, &manifest.kdf)?;
     let (nonce_bytes, ciphertext) = blob.split_at(24);
-    let nonce = XNonce::from_slice(nonce_bytes);
+    let nonce = XNonce::try_from(nonce_bytes)
+        .map_err(|_| anyhow::anyhow!("Invalid nonce length"))?;
 
     let cipher = XChaCha20Poly1305::new(&key.into());
     let mut plaintext = Zeroizing::new(
         cipher
-            .decrypt(nonce, ciphertext)
+            .decrypt(&nonce, ciphertext)
             .map_err(|e| anyhow::anyhow!("Decryption failed (wrong password?): {:?}", e))?,
     );
 

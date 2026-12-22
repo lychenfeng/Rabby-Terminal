@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn test_selection_contains() {
-        let mut selection = Selection::new(0, 0, 5, 0);
+        let selection = Selection::new(0, 0, 5, 0);
 
         assert!(selection.contains(0, 0));
         assert!(selection.contains(3, 0));

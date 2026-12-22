@@ -115,6 +115,8 @@ fn select_index_for(options: &[&str], value: &str) -> Option<IndexPath> {
         .map(|row| IndexPath::default().row(row))
 }
 
+type SettingsChangeCallback = Box<dyn Fn(&AppSettings) + 'static>;
+
 /// The settings view (T-C03 / FR-CF02).
 ///
 /// Provides a sectioned settings UI bound to [`AppSettings`], persisted
@@ -124,7 +126,7 @@ pub struct SettingsView {
     active_section: SettingsSection,
     focus_handle: FocusHandle,
     /// Callback invoked after any change is persisted.
-    on_change: Option<Box<dyn Fn(&AppSettings) + 'static>>,
+    on_change: Option<SettingsChangeCallback>,
     /// In-memory backend credentials (persisted to keychain on action).
     webdav_password: String,
     webdav_token: String,
@@ -733,13 +735,14 @@ impl SettingsView {
         view
     }
 
+    #[allow(dead_code)]
     pub fn with_on_change(mut self, f: impl Fn(&AppSettings) + 'static) -> Self {
         self.on_change = Some(Box::new(f));
         self
     }
 
     pub fn settings(&self) -> &AppSettings {
-        &self.manager.settings()
+        self.manager.settings()
     }
 
     pub fn set_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
@@ -816,10 +819,8 @@ impl SettingsView {
                             }
                             this.set_section(section, cx);
                             window.focus(&this.focus_handle, cx);
-                            if section == SettingsSection::Sync {
-                                if !this.sync_credentials_loaded {
-                                    this.load_sync_credentials(window, cx);
-                                }
+                            if section == SettingsSection::Sync && !this.sync_credentials_loaded {
+                                this.load_sync_credentials(window, cx);
                             }
                         });
                     })

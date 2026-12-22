@@ -10,21 +10,11 @@ pub struct SearchMatch {
 }
 
 /// Search options
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SearchOptions {
     pub case_sensitive: bool,
     pub regex: bool,
     pub whole_word: bool,
-}
-
-impl Default for SearchOptions {
-    fn default() -> Self {
-        Self {
-            case_sensitive: false,
-            regex: false,
-            whole_word: false,
-        }
-    }
 }
 
 /// Terminal search engine
@@ -230,8 +220,10 @@ mod tests {
         let mut engine = SearchEngine::new();
         let lines = vec!["Hello World".to_string(), "hello rust".to_string()];
 
-        let mut options = SearchOptions::default();
-        options.case_sensitive = true;
+        let options = SearchOptions {
+            case_sensitive: true,
+            ..Default::default()
+        };
         engine.set_options(options);
 
         engine.set_query("Hello");
@@ -250,8 +242,10 @@ mod tests {
             "no match".to_string(),
         ];
 
-        let mut options = SearchOptions::default();
-        options.regex = true;
+        let options = SearchOptions {
+            regex: true,
+            ..Default::default()
+        };
         engine.set_options(options);
 
         engine.set_query(r"foo\d+");
@@ -269,8 +263,10 @@ mod tests {
             "say hello".to_string(),
         ];
 
-        let mut options = SearchOptions::default();
-        options.whole_word = true;
+        let options = SearchOptions {
+            whole_word: true,
+            ..Default::default()
+        };
         engine.set_options(options);
 
         engine.set_query("hello");

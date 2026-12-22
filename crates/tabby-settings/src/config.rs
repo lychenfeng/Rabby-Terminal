@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// Application settings
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct AppSettings {
     pub terminal: TerminalSettings,
     pub appearance: AppearanceSettings,
@@ -17,20 +17,6 @@ pub struct AppSettings {
     /// used to resolve setting conflicts during sync.
     #[serde(default)]
     pub updated_at: u64,
-}
-
-impl Default for AppSettings {
-    fn default() -> Self {
-        Self {
-            terminal: TerminalSettings::default(),
-            appearance: AppearanceSettings::default(),
-            ssh: SshSettings::default(),
-            general: GeneralSettings::default(),
-            sync: SyncSettings::default(),
-            mcp: tabby_core::mcp::McpSettings::default(),
-            updated_at: 0,
-        }
-    }
 }
 
 /// Configuration sync settings (FR-SY01, FR-SY02, FR-SY04, FR-D05).

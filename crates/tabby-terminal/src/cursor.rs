@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 /// Cursor shape
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum CursorShape {
     /// Block cursor (default)
+    #[default]
     Block,
     /// Underline cursor
     Underline,
@@ -11,38 +12,22 @@ pub enum CursorShape {
     Bar,
 }
 
-impl Default for CursorShape {
-    fn default() -> Self {
-        Self::Block
-    }
-}
-
 /// Cursor visibility
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CursorVisibility {
+    #[default]
     Visible,
     Hidden,
 }
 
-impl Default for CursorVisibility {
-    fn default() -> Self {
-        Self::Visible
-    }
-}
-
 /// Cursor blinking state
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CursorBlink {
     /// Cursor blinks
+    #[default]
     Enabled,
     /// Cursor does not blink
     Disabled,
-}
-
-impl Default for CursorBlink {
-    fn default() -> Self {
-        Self::Enabled
-    }
 }
 
 /// Cursor state

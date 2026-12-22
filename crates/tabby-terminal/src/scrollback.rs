@@ -1,5 +1,3 @@
-use serde::{Deserialize, Serialize};
-
 /// Scrollback buffer for terminal history
 #[derive(Debug, Clone)]
 pub struct ScrollbackBuffer {

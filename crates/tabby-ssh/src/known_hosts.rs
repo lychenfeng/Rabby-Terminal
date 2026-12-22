@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Known host entry
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,7 +72,7 @@ impl KnownHosts {
 
                 self.entries
                     .entry(entry.hostname.clone())
-                    .or_insert_with(Vec::new)
+                    .or_default()
                     .push(entry);
             }
         }
@@ -91,7 +91,7 @@ impl KnownHosts {
 
         let mut content = String::new();
 
-        for (hostname, entries) in &self.entries {
+        for entries in self.entries.values() {
             for entry in entries {
                 content.push_str(&format!(
                     "{} {} {}\n",
@@ -116,7 +116,7 @@ impl KnownHosts {
 
         self.entries
             .entry(hostname)
-            .or_insert_with(Vec::new)
+            .or_default()
             .push(entry);
     }
 
@@ -285,7 +285,7 @@ mod tests {
 
         known_hosts.save().unwrap();
 
-        let mut loaded = KnownHosts::from_file(path).unwrap();
+        let loaded = KnownHosts::from_file(path).unwrap();
         assert_eq!(loaded.len(), 1);
         assert!(loaded.has_host_key("example.com", "AAAAB3NzaC1yc2E..."));
     }

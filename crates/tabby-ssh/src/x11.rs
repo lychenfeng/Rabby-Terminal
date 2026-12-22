@@ -30,7 +30,7 @@ impl Default for X11Config {
 /// the server will forward X11 connections through the SSH channel.
 pub async fn request_x11_forwarding(handle: &Handle<SshHandler>, config: &X11Config) -> Result<()> {
     // Open a session channel for X11 forwarding.
-    let mut channel = handle
+    let channel = handle
         .channel_open_session()
         .await
         .context("Failed to open session channel for X11")?;

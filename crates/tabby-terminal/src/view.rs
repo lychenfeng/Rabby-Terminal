@@ -12,8 +12,8 @@ use gpui_kit::{
     InteractiveElement, IntoElement,
     KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Size,
-    StatefulInteractiveElement, Styled, Subscription, Task, TextAlign, TextRun, UnderlineStyle,
-    Window, canvas, div, fill, font, hsla, point, px, rgb, size,
+    Styled, Subscription, Task, TextAlign, TextRun, UnderlineStyle,
+    Window, canvas, div, fill, font, hsla, point, px, size,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -24,8 +24,7 @@ use crate::ansi_color::ColorValue;
 use crate::color::Rgb as SchemeRgb;
 use crate::search::{SearchMatch, SearchOptions};
 use crate::selection::Selection;
-use crate::terminal::TerminalSize;
-use crate::vterm::{ChannelListener, CursorShapeKind, RenderSnapshot, SnapshotCell, TerminalCore};
+use crate::vterm::{ChannelListener, CursorShapeKind, TerminalCore};
 
 gpui_kit::actions!(
     terminal_view,
@@ -178,10 +177,6 @@ pub struct TerminalView {
     is_selecting: bool,
     /// Whether the pointer moved after mouse-down (distinguishes drag from click).
     selection_dragged: bool,
-    /// Last render snapshot (for hit testing).
-    last_snapshot: Option<RenderSnapshot>,
-    /// Whether the view has been measured.
-    measured: bool,
     /// Bytes to write to the PTY/SSH (set by the app layer).
     input_writer: Option<Arc<Mutex<dyn InputWriter>>>,
     /// Cursor blink state.
@@ -220,8 +215,6 @@ impl TerminalView {
             selection_end: None,
             is_selecting: false,
             selection_dragged: false,
-            last_snapshot: None,
-            measured: false,
             input_writer: None,
             cursor_visible: true,
             blink_task,
@@ -575,7 +568,7 @@ impl Focusable for TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         let config = self.config.clone();
         let focus_handle = self.focus_handle.clone();
         let entity = cx.entity();
@@ -718,7 +711,7 @@ impl Render for TerminalView {
                             / cell_height.as_f32())
                             .floor() as usize;
 
-                        entity.update(cx, |this, cx| {
+                        entity.update(cx, |this, _cx| {
                             this.cell_width = cell_width;
                             this.cell_height = cell_height;
                             this.view_origin = bounds.origin;
@@ -732,7 +725,6 @@ impl Render for TerminalView {
                                     }
                                 }
                             }
-                            this.measured = true;
                         });
 
                         // Take a snapshot for painting.
@@ -958,15 +950,6 @@ fn encode_keystroke(keystroke: &gpui_kit::Keystroke, app_cursor: bool) -> Option
     let modifiers = &keystroke.modifiers;
     let key = keystroke.key.as_str();
 
-    // Modifier prefix for ctrl/alt.
-    let mut prefix = 0u8;
-    if modifiers.control {
-        prefix |= 0x02; // Ctrl
-    }
-    if modifiers.alt {
-        prefix |= 0x04; // Alt (Meta)
-    }
-
     match key {
         "enter" => bytes.push(b'\r'),
         "tab" => {
@@ -1063,7 +1046,12 @@ fn encode_keystroke(keystroke: &gpui_kit::Keystroke, app_cursor: bool) -> Option
         }
         _ => {
             // Regular character.
-            if let Some(ch) = keystroke.key_char.as_ref().or(Some(&keystroke.key).filter(|_| key.len() == 1)).and_then(|s| s.chars().next()) {
+            if let Some(ch) = keystroke
+                .key_char
+                .as_ref()
+                .or((key.len() == 1).then_some(&keystroke.key))
+                .and_then(|s| s.chars().next())
+            {
                 if modifiers.control {
                     // Ctrl+letter -> control character.
                     let lower = ch.to_ascii_lowercase();

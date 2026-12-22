@@ -33,13 +33,13 @@ impl RabbyMcpServer {
             .clone()
     }
 
-    fn session_control_allowed(&self) -> Result<(), CallToolResult> {
+    fn session_control_allowed(&self) -> Result<(), Box<CallToolResult>> {
         if self.current_settings().allow_session_control {
             Ok(())
         } else {
-            Err(tool_error(
+            Err(Box::new(tool_error(
                 "session control tools are disabled in MCP settings",
-            ))
+            )))
         }
     }
 }
@@ -222,7 +222,7 @@ impl RabbyMcpServer {
             },
             "open_profile" => {
                 if let Err(error) = self.session_control_allowed() {
-                    return Ok(error);
+                    return Ok(*error);
                 }
                 let Some(id_or_name) =
                     param_str(&args, "profile_id").or_else(|| param_str(&args, "name"))
@@ -236,7 +236,7 @@ impl RabbyMcpServer {
             }
             "new_local_tab" => {
                 if let Err(error) = self.session_control_allowed() {
-                    return Ok(error);
+                    return Ok(*error);
                 }
                 match self.backend.open_local_tab().await {
                     Ok(tab) => Ok(tool_json(&tab)),
@@ -245,7 +245,7 @@ impl RabbyMcpServer {
             }
             "select_tab" => {
                 if let Err(error) = self.session_control_allowed() {
-                    return Ok(error);
+                    return Ok(*error);
                 }
                 let Some(tab_id) = param_str(&args, "tab_id") else {
                     return Ok(tool_error("missing required parameter `tab_id`"));
@@ -257,7 +257,7 @@ impl RabbyMcpServer {
             }
             "close_tab" => {
                 if let Err(error) = self.session_control_allowed() {
-                    return Ok(error);
+                    return Ok(*error);
                 }
                 let Some(tab_id) = param_str(&args, "tab_id") else {
                     return Ok(tool_error("missing required parameter `tab_id`"));

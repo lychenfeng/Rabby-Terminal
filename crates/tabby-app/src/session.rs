@@ -525,7 +525,6 @@ async fn handle_auth_failure(
                             if accept {
                                 match parse_host_key(&mismatch.presented_key).and_then(|key| {
                                     tabby_ssh::replace_known_host_key(&hk_host, hk_port, &key)
-                                        .map_err(anyhow::Error::from)
                                 }) {
                                     Ok(_) => match connect_ssh_session(config).await {
                                         Ok(session) => return Some(session),

@@ -1,12 +1,12 @@
-use chrono::Utc;
+//! The object layout for sync packages (FR-O01..O03).
+//!
+//! Layout:
+//! - `<prefix>/<namespace>/latest.enc` — most recent snapshot
+//! - `<prefix>/<namespace>/manifest.json` — manifest for latest
+//! - `<prefix>/<namespace>/history/<timestamp>-<device>.enc` — historical snapshots
+//! - `<prefix>/<namespace>/history/<timestamp>-<device>.manifest.json`
 
-/// The object layout for sync packages (FR-O01..O03).
-///
-/// Layout:
-/// - `<prefix>/<namespace>/latest.enc` — most recent snapshot
-/// - `<prefix>/<namespace>/manifest.json` — manifest for latest
-/// - `<prefix>/<namespace>/history/<timestamp>-<device>.enc` — historical snapshots
-/// - `<prefix>/<namespace>/history/<timestamp>-<device>.manifest.json`
+use chrono::Utc;
 
 /// The number of historical snapshots to retain (FR-O02).
 pub const DEFAULT_HISTORY_LIMIT: usize = 10;

@@ -1,11 +1,10 @@
-/// Zmodem protocol detection and basic capture (FR-SSH12, T-D03).
-///
-/// This is a P2 best-effort implementation: it detects Zmodem (rz/sz)
-/// transfer initiation in the output stream and notifies the user. Full
-/// Zmodem file transfer (rz/sz) is a future enhancement.
+//! Zmodem protocol detection and basic capture (FR-SSH12, T-D03).
+//!
+//! This is a P2 best-effort implementation: it detects Zmodem (rz/sz)
+//! transfer initiation in the output stream and notifies the user. Full
+//! Zmodem file transfer (rz/sz) is a future enhancement.
 
 /// Zmodem start strings detected in the output stream.
-const ZMODEM_SEND_INIT: &[u8] = b"**B00";
 const ZMODEM_RZ_INIT: &[u8] = b"rz\r";
 const ZMODEM_SZ_INIT: &[u8] = b"sz\r";
 const ZMODEM_CRCCONST: &[u8] = b"**";

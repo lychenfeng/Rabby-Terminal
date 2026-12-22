@@ -14,7 +14,7 @@ pub struct BackpressureController {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BackpressureState {
+pub enum BackpressureState {
     /// Normal operation - accept all data
     Normal,
     /// High pressure - slow down producer
@@ -93,7 +93,7 @@ impl BackpressureController {
     /// Wait until we can accept more data
     ///
     /// Returns true if we can proceed, false if timeout occurred
-    pub fn wait_for_capacity(&self, queue_size: usize, timeout: Duration) -> bool {
+    pub fn wait_for_capacity(&self, _queue_size: usize, timeout: Duration) -> bool {
         let start = Instant::now();
         let mut state = self.state.lock().unwrap();
 

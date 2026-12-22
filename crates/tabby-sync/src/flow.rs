@@ -17,7 +17,7 @@ pub enum SyncResult {
     /// Successfully pushed local state to the backend.
     Pushed { snapshot_path: String },
     /// Successfully pulled remote state and merged locally.
-    Pulled { payload: SyncPayload },
+    Pulled { payload: Box<SyncPayload> },
     /// No changes to sync.
     UpToDate,
     /// Remote changes were merged into local state and uploaded (FR-F05).
@@ -185,7 +185,9 @@ impl SyncFlow {
         };
 
         self.status = SyncStatus::Enabled;
-        Ok(SyncResult::Pulled { payload })
+        Ok(SyncResult::Pulled {
+            payload: Box::new(payload),
+        })
     }
 
     /// Bidirectional sync: pull remote, merge by stable ID, push merged
@@ -244,7 +246,7 @@ impl SyncFlow {
     /// - Returns a [`RestoreReport`] with counts of added/updated/skipped items.
     pub async fn restore(&mut self) -> Result<RestoreReport> {
         let payload = match self.pull().await? {
-            SyncResult::Pulled { payload } => payload,
+            SyncResult::Pulled { payload } => *payload,
             SyncResult::UpToDate => {
                 return Ok(RestoreReport {
                     profiles_added: 0,
