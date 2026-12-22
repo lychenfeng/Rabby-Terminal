@@ -8,12 +8,11 @@ use gpui_kit::component::{
     h_flex, ActiveTheme, Sizable,
 };
 use gpui_kit::{
-    App, AppContext, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Hsla,
-    InteractiveElement, IntoElement,
-    KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Size,
-    Styled, Subscription, Task, TextAlign, TextRun, UnderlineStyle,
-    Window, canvas, div, fill, font, hsla, point, px, size,
+    canvas, div, fill, font, hsla, point, px, size, App, AppContext, Bounds, ClipboardItem,
+    Context, Entity, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyBinding,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, Render, ScrollDelta, ScrollEvent, SharedString, Size, Styled, Subscription, Task,
+    TextAlign, TextRun, UnderlineStyle, Window,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -199,9 +198,7 @@ pub trait InputWriter: Send + Sync {
 
 impl TerminalView {
     pub fn new(core: TerminalCore, config: TerminalViewConfig, cx: &mut Context<Self>) -> Self {
-        let blink_task = config
-            .cursor_blink
-            .then(|| Self::spawn_blink_task(cx));
+        let blink_task = config.cursor_blink.then(|| Self::spawn_blink_task(cx));
         let scroll_handle = TerminalScrollHandle::new(core.shared_term());
         Self {
             core,
@@ -284,8 +281,8 @@ impl TerminalView {
 
     /// Resize the terminal to fit the given pixel dimensions.
     pub fn resize_to(&mut self, width: Pixels, height: Pixels, cx: &mut Context<Self>) {
-        let cols = ((width.as_f32() - self.config.padding * 2.0) / self.cell_width.as_f32())
-            .floor() as usize;
+        let cols = ((width.as_f32() - self.config.padding * 2.0) / self.cell_width.as_f32()).floor()
+            as usize;
         let rows = ((height.as_f32() - self.config.padding * 2.0) / self.cell_height.as_f32())
             .floor() as usize;
         if cols == 0 || rows == 0 {
@@ -364,8 +361,8 @@ impl TerminalView {
     fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_input.is_none() {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-            let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
-                match event {
+            let subscription =
+                cx.subscribe(&input, |this, input, event: &InputEvent, cx| match event {
                     InputEvent::Change => {
                         this.search_query = input.read(cx).value().to_string();
                         this.refresh_search();
@@ -381,8 +378,7 @@ impl TerminalView {
                         cx.notify();
                     }
                     _ => {}
-                }
-            });
+                });
             self._subscriptions.push(subscription);
             self.search_input = Some(input);
         }
@@ -444,14 +440,15 @@ impl TerminalView {
             return;
         }
         // Ctrl+Shift+V or Cmd+V: paste
-        if ((modifiers.control && modifiers.shift) || modifiers.platform) && keystroke.key == "v"
-        {
+        if ((modifiers.control && modifiers.shift) || modifiers.platform) && keystroke.key == "v" {
             self.paste_from_clipboard(cx);
             return;
         }
 
         // Encode the keystroke to VT bytes and send to the session.
-        let app_cursor = self.core.mode(alacritty_terminal::term::TermMode::APP_CURSOR);
+        let app_cursor = self
+            .core
+            .mode(alacritty_terminal::term::TermMode::APP_CURSOR);
         if let Some(bytes) = encode_keystroke(keystroke, app_cursor) {
             self.send_input(&bytes);
         }
@@ -568,7 +565,11 @@ impl Focusable for TerminalView {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
         let config = self.config.clone();
         let focus_handle = self.focus_handle.clone();
         let entity = cx.entity();
@@ -666,21 +667,33 @@ impl Render for TerminalView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 this.handle_key_down(event, cx);
             }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.handle_mouse_down(event, cx);
-            }))
-            .on_mouse_down(MouseButton::Middle, cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.handle_mouse_down(event, cx);
-            }))
-            .on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.handle_mouse_down(event, cx);
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.handle_mouse_down(event, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.handle_mouse_down(event, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.handle_mouse_down(event, cx);
+                }),
+            )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 this.handle_mouse_move(event, cx);
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                this.handle_mouse_up(event, cx);
-            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.handle_mouse_up(event, cx);
+                }),
+            )
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 this.handle_scroll(event, cx);
             }))
@@ -706,10 +719,10 @@ impl Render for TerminalView {
                         // Resize terminal to fit.
                         let cols = ((bounds.size.width.as_f32() - config.padding * 2.0)
                             / cell_width.as_f32())
-                            .floor() as usize;
+                        .floor() as usize;
                         let rows = ((bounds.size.height.as_f32() - config.padding * 2.0)
                             / cell_height.as_f32())
-                            .floor() as usize;
+                        .floor() as usize;
 
                         entity.update(cx, |this, _cx| {
                             this.cell_width = cell_width;
@@ -751,16 +764,16 @@ impl Render for TerminalView {
                     },
                     move |_bounds,
                           (
-                              bounds,
-                              snapshot,
-                              selection,
-                              search_matches,
-                              search_current,
-                              cell_width,
-                              cell_height,
-                              config,
-                              cursor_visible,
-                          ),
+                        bounds,
+                        snapshot,
+                        selection,
+                        search_matches,
+                        search_current,
+                        cell_width,
+                        cell_height,
+                        config,
+                        cursor_visible,
+                    ),
                           window,
                           cx| {
                         let cursor_shape = config.cursor_shape;
@@ -785,7 +798,8 @@ impl Render for TerminalView {
                                 }
                                 let x = origin.x + cell_width * col_idx as f32;
                                 let y = origin.y + cell_height * row_idx as f32;
-                                let cell_bounds = Bounds::new(point(x, y), size(cell_width, cell_height));
+                                let cell_bounds =
+                                    Bounds::new(point(x, y), size(cell_width, cell_height));
 
                                 // Selection highlight.
                                 let is_selected = selection
@@ -840,10 +854,9 @@ impl Render for TerminalView {
                                                 point(x, y + cell_height - px(2.0)),
                                                 size(cell_width, px(2.0)),
                                             ),
-                                            _ => Bounds::new(
-                                                point(x, y),
-                                                size(px(2.0), cell_height),
-                                            ),
+                                            _ => {
+                                                Bounds::new(point(x, y), size(px(2.0), cell_height))
+                                            }
                                         };
                                         window.paint_quad(fill(cursor_rect, cursor_color));
                                     }
@@ -851,14 +864,13 @@ impl Render for TerminalView {
 
                                 // Glyph.
                                 if cell.ch != ' ' && !cell.flags.hidden {
-                                    let glyph_color = if is_cursor
-                                        && cursor_shape == CursorShapeKind::Block
-                                    {
-                                        // Invert: use background color as fg.
-                                        bg
-                                    } else {
-                                        color_to_hsla(&cell.fg).unwrap_or(fg)
-                                    };
+                                    let glyph_color =
+                                        if is_cursor && cursor_shape == CursorShapeKind::Block {
+                                            // Invert: use background color as fg.
+                                            bg
+                                        } else {
+                                            color_to_hsla(&cell.fg).unwrap_or(fg)
+                                        };
 
                                     let mut text = String::new();
                                     text.push(cell.ch);
@@ -889,9 +901,12 @@ impl Render for TerminalView {
                                         strikethrough: None,
                                     }];
 
-                                    let shaped = window
-                                        .text_system()
-                                        .shape_line(shared, px(config.font_size), &runs, None);
+                                    let shaped = window.text_system().shape_line(
+                                        shared,
+                                        px(config.font_size),
+                                        &runs,
+                                        None,
+                                    );
                                     let _ = shaped.paint(
                                         point(x, y),
                                         cell_height,
@@ -1057,7 +1072,11 @@ fn encode_keystroke(keystroke: &gpui_kit::Keystroke, app_cursor: bool) -> Option
                     let lower = ch.to_ascii_lowercase();
                     if lower.is_ascii_alphabetic() {
                         bytes.push((lower as u8) - b'a' + 1);
-                    } else if lower.is_ascii_digit() || lower == '[' || lower == '\\' || lower == ']' {
+                    } else if lower.is_ascii_digit()
+                        || lower == '['
+                        || lower == '\\'
+                        || lower == ']'
+                    {
                         match lower {
                             '1' => bytes.push(0x1b),
                             '2' => bytes.push(0x00),
@@ -1072,7 +1091,12 @@ fn encode_keystroke(keystroke: &gpui_kit::Keystroke, app_cursor: bool) -> Option
                     }
                 } else if modifiers.alt {
                     bytes.push(0x1b);
-                    if let Some(c) = keystroke.key_char.as_ref().map(|s| s.as_bytes()).or(Some(key.as_bytes())) {
+                    if let Some(c) = keystroke
+                        .key_char
+                        .as_ref()
+                        .map(|s| s.as_bytes())
+                        .or(Some(key.as_bytes()))
+                    {
                         bytes.extend_from_slice(c);
                     }
                 } else {
@@ -1153,7 +1177,10 @@ mod tests {
             key: "up".to_string(),
             key_char: None,
         };
-        assert_eq!(encode_keystroke(&keystroke, false), Some(b"\x1b[A".to_vec()));
+        assert_eq!(
+            encode_keystroke(&keystroke, false),
+            Some(b"\x1b[A".to_vec())
+        );
     }
 
     #[test]
@@ -1186,7 +1213,10 @@ mod tests {
             key: "tab".to_string(),
             key_char: None,
         };
-        assert_eq!(encode_keystroke(&keystroke, false), Some(b"\x1b[Z".to_vec()));
+        assert_eq!(
+            encode_keystroke(&keystroke, false),
+            Some(b"\x1b[Z".to_vec())
+        );
     }
 
     #[test]

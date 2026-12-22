@@ -1,3 +1,3 @@
 pub mod session;
 
-pub use session::{TelnetSession, TelnetConfig};
+pub use session::{TelnetConfig, TelnetSession};

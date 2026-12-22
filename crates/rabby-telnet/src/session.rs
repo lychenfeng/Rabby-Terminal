@@ -151,7 +151,8 @@ impl TelnetSession {
             .map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
         if let Some(ref mut s) = *stream {
             use std::io::Write;
-            s.write_all(data).context("Failed to write to telnet server")?;
+            s.write_all(data)
+                .context("Failed to write to telnet server")?;
             s.flush().ok();
             Ok(())
         } else {
@@ -296,7 +297,12 @@ mod tests {
     #[test]
     fn test_parse_mixed_data_and_commands() {
         let input = [
-            b'h', b'i', command::IAC, command::DO, command::OPTION_ECHO, b'!',
+            b'h',
+            b'i',
+            command::IAC,
+            command::DO,
+            command::OPTION_ECHO,
+            b'!',
         ];
         let (data, responses) = parse_telnet_stream(&input);
         assert_eq!(data, b"hi!");

@@ -58,7 +58,10 @@ impl PtySession {
 
     /// Read from PTY (blocking)
     pub fn read(&self, buffer: &mut [u8]) -> Result<usize> {
-        let mut state = self.inner.lock().map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
+        let mut state = self
+            .inner
+            .lock()
+            .map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
 
         if let Some(ref mut reader) = state.reader {
             reader.read(buffer).context("Failed to read from PTY")
@@ -69,7 +72,10 @@ impl PtySession {
 
     /// Write to PTY
     pub fn write(&self, data: &[u8]) -> Result<()> {
-        let mut state = self.inner.lock().map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
+        let mut state = self
+            .inner
+            .lock()
+            .map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
 
         if let Some(ref mut writer) = state.writer {
             writer.write_all(data).context("Failed to write to PTY")?;
@@ -82,7 +88,10 @@ impl PtySession {
 
     /// Resize the PTY
     pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
-        let state = self.inner.lock().map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
 
         state
             .master

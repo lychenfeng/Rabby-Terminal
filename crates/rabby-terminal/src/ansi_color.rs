@@ -102,11 +102,9 @@ impl Color256 {
     /// - 232-255: Grayscale (24 colors)
     pub fn to_rgb(index: u8) -> (u8, u8, u8) {
         match index {
-            0..=15 => {
-                AnsiColor::from_index(index)
-                    .map(|c| c.to_rgb())
-                    .unwrap_or((0, 0, 0))
-            }
+            0..=15 => AnsiColor::from_index(index)
+                .map(|c| c.to_rgb())
+                .unwrap_or((0, 0, 0)),
             16..=231 => {
                 // 6x6x6 color cube
                 let idx = index - 16;

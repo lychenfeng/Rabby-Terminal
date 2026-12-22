@@ -24,10 +24,10 @@ use gpui_kit::{
     MouseButton, ParentElement, Pixels, Render, ScrollStrategy, SharedString, Styled, Subscription,
     UniformListScrollHandle, WeakEntity, Window,
 };
-use serde::{Deserialize, Serialize};
 use rabby_core::profile::Profile;
 use rabby_core::t;
 use rabby_ssh::{SftpEntry, TransferOptions};
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::session;
@@ -3163,19 +3163,24 @@ impl SftpView {
             .px_3()
             .items_center()
             .hover(|style| style.bg(cx.theme().muted))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| {
-                this.active_pane = pane;
-                cx.notify();
-            }))
-            .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
-                window.focus(&this.focus_handle, cx);
-                this.active_pane = pane;
-                if event.click_count() >= 2 {
-                    this.go_up_pane(pane, cx);
-                } else {
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, cx| {
+                    this.active_pane = pane;
                     cx.notify();
-                }
-            }))
+                }),
+            )
+            .on_click(
+                cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    this.active_pane = pane;
+                    if event.click_count() >= 2 {
+                        this.go_up_pane(pane, cx);
+                    } else {
+                        cx.notify();
+                    }
+                }),
+            )
             .context_menu(move |menu, _, _| {
                 build_pane_menu(menu, menu_view.clone(), pane, remote_connected)
             })
@@ -3191,11 +3196,7 @@ impl SftpView {
                     .flex_1()
                     .min_w(px(0.0))
                     .overflow_hidden()
-                    .child(
-                        Label::new("..")
-                            .text_sm()
-                            .text_color(cx.theme().primary),
-                    ),
+                    .child(Label::new("..").text_sm().text_color(cx.theme().primary)),
             )
             .child(div().w(px(64.0)).flex_none())
             .child(div().w(px(108.0)).flex_none())
@@ -3295,32 +3296,23 @@ impl SftpView {
                     })),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .child(
-                        Label::new(display_name)
-                            .truncate()
-                            .text_sm()
-                            .text_color(if is_dir {
-                                cx.theme().primary
-                            } else {
-                                cx.theme().foreground
-                            }),
-                    ),
+                div().flex_1().min_w(px(0.0)).overflow_hidden().child(
+                    Label::new(display_name)
+                        .truncate()
+                        .text_sm()
+                        .text_color(if is_dir {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().foreground
+                        }),
+                ),
             )
             .child(
-                div()
-                    .w(px(64.0))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .child(
-                        Label::new(size)
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground),
-                    ),
+                div().w(px(64.0)).flex_none().flex().justify_end().child(
+                    Label::new(size)
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground),
+                ),
             )
             .child(
                 div().w(px(108.0)).flex_none().child(

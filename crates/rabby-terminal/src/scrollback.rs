@@ -29,7 +29,9 @@ impl ScrollbackBuffer {
     /// Get a line by index (0 = oldest visible line)
     pub fn get_line(&self, index: usize) -> Option<&str> {
         let actual_index = if self.scroll_offset > 0 {
-            self.lines.len().saturating_sub(1 + index + self.scroll_offset)
+            self.lines
+                .len()
+                .saturating_sub(1 + index + self.scroll_offset)
         } else {
             index
         };

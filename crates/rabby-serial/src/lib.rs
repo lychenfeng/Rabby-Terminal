@@ -1,6 +1,6 @@
 pub mod session;
 
 pub use session::{
-    SerialSession, SerialConfig, DataBitsConfig, ParityConfig, StopBitsConfig, FlowControlConfig,
-    PortInfo, list_ports,
+    list_ports, DataBitsConfig, FlowControlConfig, ParityConfig, PortInfo, SerialConfig,
+    SerialSession, StopBitsConfig,
 };

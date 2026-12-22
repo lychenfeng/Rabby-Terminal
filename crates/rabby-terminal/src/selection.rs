@@ -211,10 +211,7 @@ mod tests {
 
     #[test]
     fn test_get_selected_text_single_line() {
-        let lines = vec![
-            "Hello World".to_string(),
-            "Second line".to_string(),
-        ];
+        let lines = vec!["Hello World".to_string(), "Second line".to_string()];
 
         let selection = Selection::new(0, 0, 4, 0);
         let text = selection.get_selected_text(&lines);
@@ -223,11 +220,7 @@ mod tests {
 
     #[test]
     fn test_get_selected_text_multi_line() {
-        let lines = vec![
-            "Hello".to_string(),
-            "World".to_string(),
-            "Test".to_string(),
-        ];
+        let lines = vec!["Hello".to_string(), "World".to_string(), "Test".to_string()];
 
         let selection = Selection::new(0, 0, 4, 1);
         let text = selection.get_selected_text(&lines);

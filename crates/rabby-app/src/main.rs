@@ -11,14 +11,14 @@ use gpui_kit::{
     prelude::*, px, AnyWindowHandle, App, Bounds, Context, Entity, Focusable, Subscription, Window,
     WindowBounds, WindowOptions,
 };
-use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
-use std::rc::Rc;
 use rabby_core::config::{self, AppConfig};
 use rabby_core::i18n;
 use rabby_core::profile::{Profile, ProfileOptions};
 use rabby_core::t;
 use rabby_settings::SettingsManager;
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
 use workspace::WorkspaceView;
 
 use home::{HomeEvent, HomeView, SyncStatusInfo};

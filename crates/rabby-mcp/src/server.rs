@@ -2,10 +2,10 @@
 
 use std::sync::{Arc, RwLock};
 
+use rabby_core::mcp::{check_command, McpSettings};
 use rmcp::model::*;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use serde_json::{json, Map, Value};
-use rabby_core::mcp::{check_command, McpSettings};
 
 use crate::backend::{ExecResult, McpBackend};
 
@@ -278,10 +278,7 @@ impl RabbyMcpServer {
 impl ServerHandler for RabbyMcpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(
-                "rabby-terminal",
-                env!("RABBY_VERSION"),
-            ))
+            .with_server_info(Implementation::new("rabby-terminal", env!("RABBY_VERSION")))
             .with_instructions(
                 "Rabby Terminal MCP server. Tools operate on the running terminal app. \
                  run_command executes shell commands subject to the user's configured \

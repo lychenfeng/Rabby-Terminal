@@ -47,14 +47,20 @@ impl TerminalSession {
 
     /// Resize the terminal
     pub fn resize(&self, cols: usize, rows: usize) -> anyhow::Result<()> {
-        let mut state = self.inner.lock().map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
+        let mut state = self
+            .inner
+            .lock()
+            .map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
         state.size = TerminalSize { cols, rows };
         Ok(())
     }
 
     /// Get current terminal size
     pub fn size(&self) -> anyhow::Result<TerminalSize> {
-        let state = self.inner.lock().map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
+        let state = self
+            .inner
+            .lock()
+            .map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
         Ok(state.size)
     }
 }

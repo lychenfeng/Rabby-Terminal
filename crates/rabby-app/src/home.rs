@@ -19,11 +19,11 @@ use gpui_kit::{
     Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
     Styled, Subscription, Window,
 };
-use std::collections::HashSet;
 use rabby_core::profile::{Profile, ProfileOptions, ProfileType};
 use rabby_core::t;
 use rabby_core::Account;
 use rabby_sync::models::Group;
+use std::collections::HashSet;
 
 use crate::choice::Choice;
 
@@ -2192,13 +2192,13 @@ impl HomeView {
             }
             let edit_view = view.clone();
             let delete_view = view.clone();
-            menu.item(PopupMenuItem::new(t!("home.context.edit")).on_click(
-                move |_, window, cx| {
+            menu.item(
+                PopupMenuItem::new(t!("home.context.edit")).on_click(move |_, window, cx| {
                     edit_view.update(cx, |this, cx| {
                         this.begin_edit_profile(profile_id, window, cx);
                     });
-                },
-            ))
+                }),
+            )
             .item(
                 PopupMenuItem::new(t!("home.context.delete"))
                     .danger()

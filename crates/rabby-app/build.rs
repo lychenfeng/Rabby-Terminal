@@ -7,11 +7,8 @@ fn main() {
         println!("cargo:rustc-link-arg=/ENTRY:mainCRTStartup");
         println!("cargo:rerun-if-changed=resources/rabby-terminal.rc");
         println!("cargo:rerun-if-changed=../../assets/icons/app/icon.ico");
-        embed_resource::compile(
-            "resources/rabby-terminal.rc",
-            embed_resource::NONE,
-        )
-        .manifest_optional()
-        .unwrap();
+        embed_resource::compile("resources/rabby-terminal.rc", embed_resource::NONE)
+            .manifest_optional()
+            .unwrap();
     }
 }

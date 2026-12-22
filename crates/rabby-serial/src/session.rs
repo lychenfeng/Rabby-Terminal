@@ -150,15 +150,22 @@ impl SerialSession {
 
     /// Write bytes to the serial port.
     pub fn write(&self, data: &[u8]) -> Result<()> {
-        let mut port = self.port.lock().map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
-        port.write_all(data).context("Failed to write to serial port")?;
+        let mut port = self
+            .port
+            .lock()
+            .map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
+        port.write_all(data)
+            .context("Failed to write to serial port")?;
         port.flush().context("Failed to flush serial port")?;
         Ok(())
     }
 
     /// Read available bytes from the serial port (blocking, with timeout).
     pub fn read(&self, buffer: &mut [u8]) -> Result<usize> {
-        let mut port = self.port.lock().map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
+        let mut port = self
+            .port
+            .lock()
+            .map_err(|e| anyhow::anyhow!("Lock error: {}", e))?;
         port.read(buffer).context("Failed to read from serial port")
     }
 
@@ -275,7 +282,10 @@ mod tests {
 
     #[test]
     fn test_flow_control_conversion() {
-        assert_eq!(FlowControl::from(FlowControlConfig::None), FlowControl::None);
+        assert_eq!(
+            FlowControl::from(FlowControlConfig::None),
+            FlowControl::None
+        );
         assert_eq!(
             FlowControl::from(FlowControlConfig::Hardware),
             FlowControl::Hardware

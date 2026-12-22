@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use rabby_ssh::{KnownHosts, SshConnectError, SshCredentials, SshSession};
 use russh::keys::ssh_key::{Algorithm, PrivateKey};
 use russh::server::{Auth, Handler as ServerHandler, Msg, Response, Session};
 use russh::{Channel, ChannelId, MethodSet};
-use rabby_ssh::{KnownHosts, SshConnectError, SshCredentials, SshSession};
 
 #[derive(Clone)]
 struct TestServer {
@@ -121,8 +121,11 @@ impl ServerHandler for TestServer {
 }
 
 async fn spawn_server(server: TestServer) -> u16 {
-    let key = PrivateKey::random(&mut russh::keys::ssh_key::rand_core::OsRng, Algorithm::Ed25519)
-        .expect("generate host key");
+    let key = PrivateKey::random(
+        &mut russh::keys::ssh_key::rand_core::OsRng,
+        Algorithm::Ed25519,
+    )
+    .expect("generate host key");
     let mut config = russh::server::Config::default();
     config.keys.push(key);
     config.auth_rejection_time = Duration::from_millis(50);
@@ -139,7 +142,9 @@ async fn spawn_server(server: TestServer) -> u16 {
             let Ok((socket, _)) = listener.accept().await else {
                 break;
             };
-            if let Ok(stream) = russh::server::run_stream(config.clone(), socket, server.clone()).await {
+            if let Ok(stream) =
+                russh::server::run_stream(config.clone(), socket, server.clone()).await
+            {
                 tokio::spawn(async move {
                     let _ = stream.await;
                 });
@@ -301,10 +306,16 @@ impl Drop for EnvGuard {
 #[tokio::test]
 async fn host_key_change_is_reported_with_both_keys() {
     let _lock = ENV_LOCK.lock().await;
-    let old_key = PrivateKey::random(&mut russh::keys::ssh_key::rand_core::OsRng, Algorithm::Ed25519)
-        .unwrap();
-    let new_key = PrivateKey::random(&mut russh::keys::ssh_key::rand_core::OsRng, Algorithm::Ed25519)
-        .unwrap();
+    let old_key = PrivateKey::random(
+        &mut russh::keys::ssh_key::rand_core::OsRng,
+        Algorithm::Ed25519,
+    )
+    .unwrap();
+    let new_key = PrivateKey::random(
+        &mut russh::keys::ssh_key::rand_core::OsRng,
+        Algorithm::Ed25519,
+    )
+    .unwrap();
 
     // Start the server with the NEW key, then record the OLD key for its port
     // in an isolated HOME so the handler's ~/.ssh/known_hosts is ours.

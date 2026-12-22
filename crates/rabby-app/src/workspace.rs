@@ -18,10 +18,9 @@ use gpui_kit::component::{
 use gpui_kit::{
     div, point, prelude::*, px, AnyElement, App, AppContext, Context, Entity, FocusHandle,
     Focusable, InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollDelta,
-    ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window,
+    ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, Window,
 };
-use std::sync::{Arc, Mutex};
 use rabby_core::profile::{Profile, ProfileOptions};
 use rabby_core::split::{SplitDirection, SplitTree};
 use rabby_core::t;
@@ -31,6 +30,7 @@ use rabby_terminal::terminal::TerminalSize;
 use rabby_terminal::view::{InputWriter, TerminalView, TerminalViewConfig};
 use rabby_terminal::vterm::{ChannelListener, CursorShapeKind, TerminalCore};
 use rabby_terminal::zmodem::{ZmodemEvent, ZmodemMonitor};
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
@@ -1599,15 +1599,13 @@ impl WorkspaceView {
                         .gap_2()
                         .items_center()
                         .cursor_pointer()
-                        .child(
-                            Icon::new(IconName::House)
-                                .size(px(14.0))
-                                .text_color(if home_active {
-                                    cx.theme().primary
-                                } else {
-                                    cx.theme().muted_foreground
-                                }),
-                        )
+                        .child(Icon::new(IconName::House).size(px(14.0)).text_color(
+                            if home_active {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            },
+                        ))
                         .child(
                             div().flex_1().min_w(px(0.0)).overflow_hidden().child(
                                 Label::new(t!("workspace.tab.home"))
@@ -1686,9 +1684,7 @@ impl WorkspaceView {
                                 .border_1()
                                 .border_color(cx.theme().border)
                         })
-                        .when(!selected, |el| {
-                            el.hover(|style| style.bg(cx.theme().muted))
-                        })
+                        .when(!selected, |el| el.hover(|style| style.bg(cx.theme().muted)))
                         .child(
                             h_flex()
                                 .id(SharedString::new(format!("tab-select-{id}")))
@@ -1697,27 +1693,22 @@ impl WorkspaceView {
                                 .gap_2()
                                 .items_center()
                                 .cursor_pointer()
-                                .child(
-                                    Icon::new(IconName::Terminal)
-                                        .size(px(14.0))
-                                        .text_color(if selected {
-                                            cx.theme().primary
+                                .child(Icon::new(IconName::Terminal).size(px(14.0)).text_color(
+                                    if selected {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    },
+                                ))
+                                .child(div().flex_1().min_w(px(0.0)).overflow_hidden().child(
+                                    Label::new(title).truncate().text_sm().text_color(
+                                        if selected {
+                                            cx.theme().foreground
                                         } else {
                                             cx.theme().muted_foreground
-                                        }),
-                                )
-                                .child(
-                                    div().flex_1().min_w(px(0.0)).overflow_hidden().child(
-                                        Label::new(title)
-                                            .truncate()
-                                            .text_sm()
-                                            .text_color(if selected {
-                                                cx.theme().foreground
-                                            } else {
-                                                cx.theme().muted_foreground
-                                            }),
+                                        },
                                     ),
-                                )
+                                ))
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| this.switch_tab(id, cx)),
                                 ),
@@ -1797,49 +1788,46 @@ impl WorkspaceView {
         }
 
         // Horizontal strip: the Home tab and controls stay fixed; session tabs scroll.
-        let home_tab = h_flex()
-            .id("tab-home")
-            .h(px(30.0))
-            .flex_none()
-            .items_center()
-            .px(px(8.0))
-            .rounded(px(6.0))
-            .when(home_active, |el| {
-                el.bg(cx.theme().background)
-                    .border_1()
-                    .border_color(cx.theme().border)
-            })
-            .when(!home_active, |el| {
-                el.hover(|style| style.bg(cx.theme().muted))
-            })
-            .child(
-                h_flex()
-                    .id("tab-home-select")
-                    .gap(px(8.0))
-                    .items_center()
-                    .cursor_pointer()
-                    .child(
-                        Icon::new(IconName::House)
-                            .size(px(14.0))
-                            .text_color(if home_active {
+        let home_tab =
+            h_flex()
+                .id("tab-home")
+                .h(px(30.0))
+                .flex_none()
+                .items_center()
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .when(home_active, |el| {
+                    el.bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                })
+                .when(!home_active, |el| {
+                    el.hover(|style| style.bg(cx.theme().muted))
+                })
+                .child(
+                    h_flex()
+                        .id("tab-home-select")
+                        .gap(px(8.0))
+                        .items_center()
+                        .cursor_pointer()
+                        .child(Icon::new(IconName::House).size(px(14.0)).text_color(
+                            if home_active {
                                 cx.theme().primary
                             } else {
                                 cx.theme().muted_foreground
-                            }),
-                    )
-                    .child(
-                        Label::new(t!("workspace.tab.home"))
-                            .text_sm()
-                            .text_color(if home_active {
+                            },
+                        ))
+                        .child(Label::new(t!("workspace.tab.home")).text_sm().text_color(
+                            if home_active {
                                 cx.theme().foreground
                             } else {
                                 cx.theme().muted_foreground
-                            }),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.switch_to_home(window, cx);
-                    })),
-            );
+                            },
+                        ))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.switch_to_home(window, cx);
+                        })),
+                );
 
         let mut tab_items: Vec<AnyElement> = Vec::new();
         for (id, title, is_active, ssh_profile) in tabs {
@@ -1854,25 +1842,23 @@ impl WorkspaceView {
                     .dropdown_menu(move |menu, _, _| {
                         let view_menu = view_menu.clone();
                         let view_clone = view_menu.clone();
-                        let mut menu = menu.item(
-                            PopupMenuItem::new(t!("workspace.tab.clone")).on_click(
+                        let mut menu =
+                            menu.item(PopupMenuItem::new(t!("workspace.tab.clone")).on_click(
                                 move |_, _, cx| {
                                     view_clone.update(cx, |this, cx| {
                                         this.clone_tab(id, cx);
                                     });
                                 },
-                            ),
-                        );
+                            ));
                         if let Some(profile) = ssh_profile.clone() {
                             let view_menu = view_menu.clone();
-                            menu = menu.item(PopupMenuItem::new("SFTP").on_click(
-                                move |_, _, cx| {
+                            menu =
+                                menu.item(PopupMenuItem::new("SFTP").on_click(move |_, _, cx| {
                                     let profile = profile.clone();
                                     view_menu.update(cx, |this, cx| {
                                         this.open_sftp_profile(&profile, cx);
                                     });
-                                },
-                            ));
+                                }));
                         }
                         menu
                     }),
@@ -1899,39 +1885,32 @@ impl WorkspaceView {
                             .border_1()
                             .border_color(cx.theme().border)
                     })
-                    .when(!selected, |el| {
-                        el.hover(|style| style.bg(cx.theme().muted))
-                    })
+                    .when(!selected, |el| el.hover(|style| style.bg(cx.theme().muted)))
                     .child(
                         h_flex()
                             .id(SharedString::new(format!("tab-select-{id}")))
                             .gap(px(8.0))
                             .items_center()
                             .cursor_pointer()
-                            .child(
-                                Icon::new(IconName::Terminal)
-                                    .size(px(14.0))
-                                    .text_color(if selected {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    }),
-                            )
+                            .child(Icon::new(IconName::Terminal).size(px(14.0)).text_color(
+                                if selected {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().muted_foreground
+                                },
+                            ))
                             .child(
                                 div().max_w(px(200.0)).overflow_hidden().child(
-                                    Label::new(title)
-                                        .truncate()
-                                        .text_sm()
-                                        .text_color(if selected {
+                                    Label::new(title).truncate().text_sm().text_color(
+                                        if selected {
                                             cx.theme().foreground
                                         } else {
                                             cx.theme().muted_foreground
-                                        }),
+                                        },
+                                    ),
                                 ),
                             )
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.switch_tab(id, cx)),
-                            ),
+                            .on_click(cx.listener(move |this, _, _, cx| this.switch_tab(id, cx))),
                     )
                     .child(suffix)
                     .into_any_element(),

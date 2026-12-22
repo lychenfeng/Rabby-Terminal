@@ -114,10 +114,7 @@ impl KnownHosts {
             timestamp: Some(chrono::Utc::now().to_rfc3339()),
         };
 
-        self.entries
-            .entry(hostname)
-            .or_default()
-            .push(entry);
+        self.entries.entry(hostname).or_default().push(entry);
     }
 
     /// Remove a host key

@@ -104,7 +104,8 @@ impl BackpressureController {
             }
 
             let remaining = timeout - elapsed;
-            let (new_state, _wait_timeout_result) = self.condvar.wait_timeout(state, remaining).unwrap();
+            let (new_state, _wait_timeout_result) =
+                self.condvar.wait_timeout(state, remaining).unwrap();
             state = new_state;
         }
 

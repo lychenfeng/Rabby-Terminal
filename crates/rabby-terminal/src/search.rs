@@ -278,10 +278,7 @@ mod tests {
     #[test]
     fn test_navigation() {
         let mut engine = SearchEngine::new();
-        let lines = vec![
-            "test".to_string(),
-            "test test".to_string(),
-        ];
+        let lines = vec!["test".to_string(), "test test".to_string()];
 
         engine.set_query("test");
         engine.search(&lines);

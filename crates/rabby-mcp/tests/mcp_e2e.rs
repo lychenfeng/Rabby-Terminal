@@ -3,10 +3,10 @@
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use serde_json::{json, Value};
 use rabby_core::mcp::McpSettings;
 use rabby_mcp::backend::{BoxFuture, ExecResult, McpBackend, ProfileInfo, TabInfo};
 use rabby_mcp::RunningMcpServer;
+use serde_json::{json, Value};
 
 const TOKEN: &str = "test-token-0123456789abcdef";
 

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use argon2::{Algorithm, Argon2, ParamsBuilder, Version};
 use chacha20poly1305::aead::{Aead, Generate, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -38,9 +38,8 @@ pub fn encrypt_payload(
     kdf: &ManifestKdf,
 ) -> Result<(Manifest, Vec<u8>)> {
     let key = derive_key(password, kdf)?;
-    let mut plaintext = Zeroizing::new(
-        serde_json::to_vec(payload).context("Failed to serialize sync payload")?,
-    );
+    let mut plaintext =
+        Zeroizing::new(serde_json::to_vec(payload).context("Failed to serialize sync payload")?);
     let checksum = blake3::hash(&plaintext).as_bytes().to_vec();
 
     let cipher = XChaCha20Poly1305::new(&key.into());
@@ -79,8 +78,8 @@ pub fn decrypt_payload(manifest: &Manifest, blob: &[u8], password: &str) -> Resu
 
     let key = derive_key(password, &manifest.kdf)?;
     let (nonce_bytes, ciphertext) = blob.split_at(24);
-    let nonce = XNonce::try_from(nonce_bytes)
-        .map_err(|_| anyhow::anyhow!("Invalid nonce length"))?;
+    let nonce =
+        XNonce::try_from(nonce_bytes).map_err(|_| anyhow::anyhow!("Invalid nonce length"))?;
 
     let cipher = XChaCha20Poly1305::new(&key.into());
     let mut plaintext = Zeroizing::new(
@@ -181,10 +180,8 @@ mod tests {
     #[test]
     fn test_encrypt_decrypt_preserves_profile_icon() {
         let mut payload = test_payload();
-        let mut profile = rabby_core::profile::Profile::new_ssh(
-            "Box".to_string(),
-            "example.com".to_string(),
-        );
+        let mut profile =
+            rabby_core::profile::Profile::new_ssh("Box".to_string(), "example.com".to_string());
         profile.icon = Some("ubuntu".to_string());
         payload.profiles.push(profile);
 

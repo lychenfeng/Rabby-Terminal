@@ -2,7 +2,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Result;
-use russh::ChannelMsg;
 use rabby_core::profile::{Profile, ProfileOptions};
 use rabby_core::t;
 use rabby_serial::{
@@ -11,6 +10,7 @@ use rabby_serial::{
 use rabby_ssh::sudo_password::{clear_paste_hint, paste_hint, SudoPasswordMiddleware};
 use rabby_ssh::{KnownHosts, ShellChannel, SshConnectError, SshCredentials, SshSession};
 use rabby_telnet::{TelnetConfig, TelnetSession};
+use russh::ChannelMsg;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::{watch, Mutex as AsyncMutex};
 
@@ -32,7 +32,10 @@ fn ssh_runtime() -> &'static tokio::runtime::Runtime {
 /// Commands sent from the UI thread to an SSH session worker.
 pub enum SessionCommand {
     Input(Vec<u8>),
-    Resize { cols: u16, rows: u16 },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     /// A password typed into the retry prompt after the server rejected the
     /// initial one.
     Password(String),
@@ -409,8 +412,7 @@ pub fn run_ssh_session(
         // Remove the "connecting" status line printed before the handshake.
         let _ = output.send(SessionOutput::Data(b"\x1b[1A\r\x1b[2K".to_vec()));
 
-        let mut sudo_password =
-            SudoPasswordMiddleware::new(config.user.clone(), password.clone());
+        let mut sudo_password = SudoPasswordMiddleware::new(config.user.clone(), password.clone());
 
         enum Event {
             Remote(Option<ChannelMsg>),
@@ -562,10 +564,7 @@ async fn handle_auth_failure(
                 }
             }
             SshConnectFailure::InvalidJumpHost(spec) => {
-                send_error(
-                    output,
-                    &t!("session.error.invalid_jump_host", spec = spec),
-                );
+                send_error(output, &t!("session.error.invalid_jump_host", spec = spec));
                 return None;
             }
             SshConnectFailure::Other(error) => {
@@ -726,7 +725,11 @@ fn forward_remote_output(
     output: &UnboundedSender<SessionOutput>,
 ) -> bool {
     let action = sudo_password.feed_from_session(data);
-    if action.clear_hint && output.send(SessionOutput::Data(clear_paste_hint())).is_err() {
+    if action.clear_hint
+        && output
+            .send(SessionOutput::Data(clear_paste_hint()))
+            .is_err()
+    {
         return false;
     }
     if output.send(SessionOutput::Data(data.to_vec())).is_err() {
@@ -860,7 +863,11 @@ mod tests {
             SshConnectError::Other(anyhow::Error::new(error)),
         );
         match failure {
-            SshConnectFailure::HostKeyChanged { host, port, mismatch: got } => {
+            SshConnectFailure::HostKeyChanged {
+                host,
+                port,
+                mismatch: got,
+            } => {
                 assert_eq!(host, "10.0.0.5");
                 assert_eq!(port, 2233);
                 assert_eq!(got, mismatch);
@@ -893,12 +900,13 @@ mod tests {
         // Owner fails before any clone has subscribed; a later clone must still
         // observe the failure instead of waiting forever for a state change.
         shared.fail("connection failed".to_string());
-        let error = tokio::time::timeout(std::time::Duration::from_secs(1), shared.open_shell(80, 24))
-            .await
-            .expect("clone should not hang")
-            .err()
-            .expect("clone should fail when the owner failed")
-            .to_string();
+        let error =
+            tokio::time::timeout(std::time::Duration::from_secs(1), shared.open_shell(80, 24))
+                .await
+                .expect("clone should not hang")
+                .err()
+                .expect("clone should fail when the owner failed")
+                .to_string();
         assert!(error.contains("connection failed"), "{error}");
     }
 
