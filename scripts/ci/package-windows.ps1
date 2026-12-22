@@ -31,7 +31,7 @@ switch ($Arch) {
 
 rustup target add $Target | Write-Host
 
-cargo build --release --locked -p tabby-app --bin rabby-terminal --target $Target
+cargo build --release --locked -p rabby-app --bin rabby-terminal --target $Target
 if ($LASTEXITCODE -ne 0) {
     throw "cargo build failed"
 }

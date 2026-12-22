@@ -57,13 +57,13 @@
 - [x] T-C04 快捷键系统 + 命令体系（FR-K01/K03）
 - [x] T-C05 主题/明暗配色（FR-TM01/TM03）— **深色 / 浅色 / 高对比度映射到 gpui-kit `Theme`（app/theme.rs），组件与界面统一读取 `cx.theme()` token**
 - [x] T-C06 安全存储 vault + OS 钥匙串 + 日志脱敏（FR-SEC01/03/04）— **vault.rs（Argon2id+XChaCha20-Poly1305+zeroize）**
-- [x] T-C07 账号列表与管理 — **tabby-core/account.rs + account_service.rs AccountVault + settings.rs「账号」分区**：新建/编辑/删除账号，密码 / 私钥认证；账号与密码整体使用主密码加密保存在本地 `accounts.vault`（Argon2id + XChaCha20-Poly1305），支持解锁/锁定
+- [x] T-C07 账号列表与管理 — **rabby-core/account.rs + account_service.rs AccountVault + settings.rs「账号」分区**：新建/编辑/删除账号，密码 / 私钥认证；账号与密码整体使用主密码加密保存在本地 `accounts.vault`（Argon2id + XChaCha20-Poly1305），支持解锁/锁定
 - [x] T-C08 多语言（FR-CF06）— **`tabby_core::i18n` 按键取词，内嵌 `locales/en.json` / `zh.json`，设置页通用分区切换语言并即时刷新；缺失键回退英文**
 
 ## M-D 扩展连接
 
-- [x] T-D01 串口连接（FR-C01/C02）— **tabby-serial crate + 应用内交互式标签页 + Home 串口表单（端口/波特率/数据位/校验/停止位/流控）**；FR-C03..C06（readline/hex/换行转换/自动重连）待补
-- [x] T-D02 Telnet 连接（FR-N01）— **tabby-telnet crate（RFC 854 IAC）+ 应用内交互式标签页 + Home Telnet 表单**；NAWS 等选项协商待补
+- [x] T-D01 串口连接（FR-C01/C02）— **rabby-serial crate + 应用内交互式标签页 + Home 串口表单（端口/波特率/数据位/校验/停止位/流控）**；FR-C03..C06（readline/hex/换行转换/自动重连）待补
+- [x] T-D02 Telnet 连接（FR-N01）— **rabby-telnet crate（RFC 854 IAC）+ 应用内交互式标签页 + Home Telnet 表单**；NAWS 等选项协商待补
 - [~] T-D03 Zmodem 传输（FR-SSH12）— **zmodem.rs 检测已接入 SSH/串口/Telnet 输出流并提示+桌面通知（P2）；完整 rz/sz 传输待补**
 - [x] T-D04 X11 转发、登录脚本、算法自定义、导入器（FR-SSH09/10/14/15）— **x11.rs/login_script.rs/algorithms.rs/importers.rs**；跳板机 direct-tcpip 隧道已实现（jump.rs `connect_via_jumps` / `connect_through_jump`，Home 表单含跳板机字段）
 
@@ -76,16 +76,16 @@
 ## M-F 配置同步 + Home 首页
 
 ### 数据模型与加密
-- [x] T-F01 `Group` / `Profile` / `Secret` 模型 + serde — **tabby-sync/models.rs**
-- [x] T-F02 Argon2id KDF + AEAD + zeroize（FR-E01..E08，除钥匙串外）— **tabby-sync/crypto.rs + vault.rs**
-- [x] T-F03 系统钥匙串集成（keyring，含降级）— **tabby-sync/keychain.rs**
+- [x] T-F01 `Group` / `Profile` / `Secret` 模型 + serde — **rabby-sync/models.rs**
+- [x] T-F02 Argon2id KDF + AEAD + zeroize（FR-E01..E08，除钥匙串外）— **rabby-sync/crypto.rs + vault.rs**
+- [x] T-F03 系统钥匙串集成（keyring，含降级）— **rabby-sync/keychain.rs**
 
 ### 同步后端与流程
-- [x] T-F04 `Backend` trait + 本地目录后端（FR-SY03）— **tabby-sync/backend.rs**
-- [x] T-F05 WebDAV 后端（FR-SY01）— **tabby-sync/webdav.rs**：PUT/GET/DELETE、MKCOL 自动建目录、HEAD/`exists`、PROPFIND Multistatus XML 解析与递归 `list`、Basic / Bearer 认证
-- [x] T-F06 S3 兼容后端（FR-SY02）— **tabby-sync/s3.rs**：自定义 endpoint/region/path-style 校验、`exists`（HeadObject）、list/put/get/delete；模拟 S3 测试覆盖
-- [x] T-F07 对象布局 / manifest / 历史快照（FR-O01..O03）— **tabby-sync/layout.rs**
-- [x] T-F08 同步流程：启用/推送/拉取/冲突/离线（FR-F01..F07）— **tabby-sync/flow.rs**：`pull` 通过 `exists` 区分空远端与网络/认证错误；`sync` 按稳定 ID 合并后回传；历史保留数可配置
+- [x] T-F04 `Backend` trait + 本地目录后端（FR-SY03）— **rabby-sync/backend.rs**
+- [x] T-F05 WebDAV 后端（FR-SY01）— **rabby-sync/webdav.rs**：PUT/GET/DELETE、MKCOL 自动建目录、HEAD/`exists`、PROPFIND Multistatus XML 解析与递归 `list`、Basic / Bearer 认证
+- [x] T-F06 S3 兼容后端（FR-SY02）— **rabby-sync/s3.rs**：自定义 endpoint/region/path-style 校验、`exists`（HeadObject）、list/put/get/delete；模拟 S3 测试覆盖
+- [x] T-F07 对象布局 / manifest / 历史快照（FR-O01..O03）— **rabby-sync/layout.rs**
+- [x] T-F08 同步流程：启用/推送/拉取/冲突/离线（FR-F01..F07）— **rabby-sync/flow.rs**：`pull` 通过 `exists` 区分空远端与网络/认证错误；`sync` 按稳定 ID 合并后回传；历史保留数可配置
 - [x] T-F09 跨设备还原 + 幂等合并（FR-R01..R03）— **flow.rs `restore_into()` 直接合入本地负载 + `merge_payloads()`**
 
 ### Home 首页
@@ -111,10 +111,10 @@
 
 ## M-H MCP 服务（外部 AI Agent 接入）
 
-- [x] T-H01 命令策略引擎（`tabby-core/mcp.rs`）— **`McpSettings` + `check_command`：控制操作符/命令替换逐段校验、deny 优先、denylist/allowlist/read_only、glob 匹配、环境前缀与全路径归一化；16 个单测**
-- [x] T-H02 MCP 服务端（`tabby-mcp`）— **`rmcp` 3.16 + Streamable HTTP（POST + SSE）仅监听 127.0.0.1，8 个开箱即用工具，Bearer Token 鉴权 + allowed_hosts/allowed_origins 防护；9 单测 + 9 端到端测试**
+- [x] T-H01 命令策略引擎（`rabby-core/mcp.rs`）— **`McpSettings` + `check_command`：控制操作符/命令替换逐段校验、deny 优先、denylist/allowlist/read_only、glob 匹配、环境前缀与全路径归一化；16 个单测**
+- [x] T-H02 MCP 服务端（`rabby-mcp`）— **`rmcp` 3.16 + Streamable HTTP（POST + SSE）仅监听 127.0.0.1，8 个开箱即用工具，Bearer Token 鉴权 + allowed_hosts/allowed_origins 防护；9 单测 + 9 端到端测试**
 - [x] T-H03 精确命令执行 — **`exec_local` 独立进程组捕获精确 stdout/stderr/exit code（超时强杀、输出上限）；SSH 标签页经 `SshSession::exec_capture` 远程 exec 返回 `ExecOutput`**
-- [x] T-H04 应用接入 — **`tabby-app/mcp_service.rs`（`UiBackend` + `McpController`，UI 请求经通道转发到 GPUI 前台任务；token 存钥匙串）；WorkspaceView MCP 方法与 `TerminalCore::text_lines`**
+- [x] T-H04 应用接入 — **`rabby-app/mcp_service.rs`（`UiBackend` + `McpController`，UI 请求经通道转发到 GPUI 前台任务；token 存钥匙串）；WorkspaceView MCP 方法与 `TerminalCore::text_lines`**
 - [x] T-H05 设置界面与菜单 — **设置页独立「MCP」分区（启用/端口/令牌/策略/黑白名单/权限开关/状态/客户端示例）；Home 顶部栏「MCP」菜单一键开关并跳转 MCP 设置；`settings.yaml` 的 `mcp` 字段全部可界面配置；中英文 i18n**
 - [x] T-H06 文档 — **`docs/adr/003-mcp-server.md`**
 

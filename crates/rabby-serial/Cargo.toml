@@ -1,0 +1,18 @@
+[package]
+name = "rabby-serial"
+description = "Serial port connection support"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rabby-core = { path = "../rabby-core" }
+rabby-terminal = { path = "../rabby-terminal" }
+serialport = "4.10"
+serde = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

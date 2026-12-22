@@ -1,0 +1,31 @@
+[package]
+name = "rabby-sync"
+description = "Encrypted configuration sync (WebDAV / S3 / local)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rabby-core = { path = "../rabby-core" }
+rabby-settings = { path = "../rabby-settings" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+argon2 = "0.6"
+chacha20poly1305 = { version = "0.11", features = ["getrandom"] }
+zeroize = { version = "1.9", features = ["derive"] }
+blake3 = "1.8"
+keyring = "4.2"
+async-trait = "0.1"
+reqwest = "0.13.5"
+rust-s3 = "0.39.0"
+quick-xml = "0.41"
+urlencoding = "2"
+
+[dev-dependencies]
+serde_yaml = { workspace = true }
+tempfile = "3"

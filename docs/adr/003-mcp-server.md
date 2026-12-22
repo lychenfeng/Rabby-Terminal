@@ -23,7 +23,7 @@ Rabby Terminal 需要允许外部 AI Agent（Claude Code、Cursor、Zed 等）�
 ### 1. 架构
 
 ```
-外部 AI Agent ──HTTP(Bearer)──► tabby-mcp (后台线程 + tokio runtime)
+外部 AI Agent ──HTTP(Bearer)──► rabby-mcp (后台线程 + tokio runtime)
                                   │  rmcp::ServerHandler (tools/list, tools/call)
                                   │  1. 工具级开关校验
                                   │  2. CommandPolicy::check(command) 白/黑名单
@@ -35,11 +35,11 @@ Rabby Terminal 需要允许外部 AI Agent（Claude Code、Cursor、Zed 等）�
               WorkspaceView / HomeView / SettingsView / 本地 exec
 ```
 
-- 新增 `crates/tabby-mcp/`：官方 `rmcp` crate（Apache-2.0）实现 `ServerHandler`，
+- 新增 `crates/rabby-mcp/`：官方 `rmcp` crate（Apache-2.0）实现 `ServerHandler`，
   `StreamableHttpService` 提供 `/mcp`（Streamable HTTP：POST + SSE），仅绑定
   `127.0.0.1`。
-- `tabby-mcp` 通过 `McpBackend` trait 与宿主交互，不依赖 GPUI，可独立单测。
-- 宿主 `tabby-app` 实现 `McpBackend`（`mcp_service.rs`）：通过 tokio `mpsc` + `oneshot`
+- `rabby-mcp` 通过 `McpBackend` trait 与宿主交互，不依赖 GPUI，可独立单测。
+- 宿主 `rabby-app` 实现 `McpBackend`（`mcp_service.rs`）：通过 tokio `mpsc` + `oneshot`
   把读取标签页/屏幕、打开连接等请求转发到 GPUI 前台任务执行。
 - 命令执行（`run_command`）不经过 UI：默认在**本地独立子进程**执行（`sh -c` / `cmd /C`），
   捕获精确 `stdout`、`stderr` 与 `exit code`，带超时与输出上限；可选 `tab_id` 指向
@@ -99,7 +99,7 @@ mcp:
     - shutdown
 ```
 
-`McpSettings` 定义在 `tabby-core`（纯逻辑，可单测），`AppSettings` 通过
+`McpSettings` 定义在 `rabby-core`（纯逻辑，可单测），`AppSettings` 通过
 `#[serde(default)] pub mcp: McpSettings` 接入（旧配置自动补默认）。
 
 ### 5. 设置界面

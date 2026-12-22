@@ -12,14 +12,14 @@ We need to define the architecture and key design decisions.
 ### Workspace Structure
 - Monorepo with Cargo workspace
 - Multiple crates for separation of concerns:
-  - `tabby-core`: Core models, configuration, profile management
-  - `tabby-app`: Main application entry point, GPUI integration
-  - `tabby-terminal`: Terminal emulation and rendering
-  - `tabby-ssh`: SSH client functionality
-  - `tabby-local`: Local shell integration
-  - `tabby-serial`: Serial port support
-  - `tabby-telnet`: Telnet client
-  - `tabby-settings`: Settings UI
+  - `rabby-core`: Core models, configuration, profile management
+  - `rabby-app`: Main application entry point, GPUI integration
+  - `rabby-terminal`: Terminal emulation and rendering
+  - `rabby-ssh`: SSH client functionality
+  - `rabby-local`: Local shell integration
+  - `rabby-serial`: Serial port support
+  - `rabby-telnet`: Telnet client
+  - `rabby-settings`: Settings UI
 
 ### Technology Choices
 - **UI**: GPUI Kit components (`gpui-kit`, re-exporting GPU-accelerated GPUI); terminal grid self-painted with GPUI `canvas`

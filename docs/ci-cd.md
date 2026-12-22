@@ -156,7 +156,7 @@ gitlab-runner register \
 - 当前 `check:linux` 标记为 `allow_failure: true`，因为仓库里现有代码尚未全部通过 `cargo fmt --check`；
   清理完毕后可去掉该设置使其成为合入门禁。
 - Windows 未签名安装包首次运行会触发 SmartScreen 提示；正式分发前可配置代码签名证书。
-- 应用内自动更新模块（`crates/tabby-app/src/updater.rs`）目前使用 `self_update` 的 GitHub 后端，尚未改为读取
+- 应用内自动更新模块（`crates/rabby-app/src/updater.rs`）目前使用 `self_update` 的 GitHub 后端，尚未改为读取
   GitLab Releases；如需“应用内检查更新”，需要另行接入 GitLab Releases / API。
 
 ## GitHub Actions

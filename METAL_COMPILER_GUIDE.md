@@ -79,17 +79,17 @@ cd /Users/zengqian/Code/Tabby-Terminal/Tabby-Rust
 # 清理之前的构建
 cargo clean
 
-# 编译 tabby-app
-cargo build -p tabby-app
+# 编译 rabby-app
+cargo build -p rabby-app
 
 # 或仅检查编译
-cargo check -p tabby-app
+cargo check -p rabby-app
 ```
 
 ### 5. 运行应用
 
 ```bash
-cargo run -p tabby-app
+cargo run -p rabby-app
 ```
 
 ## Metal Shader 编译原理
@@ -154,7 +154,7 @@ cd /Users/zengqian/Code/Tabby-Terminal/gpui/crates/gpui_renderer_metal/src
 xcrun -sdk macosx metal -c shaders.metal -o /tmp/shaders.air
 
 # 查看详细错误
-cargo build -p tabby-app -vv
+cargo build -p rabby-app -vv
 ```
 
 ### 问题 4: SDK 路径错误
@@ -176,7 +176,7 @@ sudo xcode-select --install
 如果不想使用 Metal，可以尝试 wgpu 渲染器（跨平台）：
 
 ```toml
-# crates/tabby-app/Cargo.toml
+# crates/rabby-app/Cargo.toml
 [dependencies]
 gpui = { path = "../gpui/crates/gpui", default-features = false, features = ["wgpu"] }
 ```
@@ -209,8 +209,8 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 - [ ] `xcode-select -p` 指向 Xcode.app
 - [ ] `xcrun --find metal` 返回有效路径
 - [ ] Metal shader 测试编译成功
-- [ ] `cargo check -p tabby-app` 无错误
-- [ ] `cargo run -p tabby-app` 可以运行
+- [ ] `cargo check -p rabby-app` 无错误
+- [ ] `cargo run -p rabby-app` 可以运行
 
 ## 参考资料
 

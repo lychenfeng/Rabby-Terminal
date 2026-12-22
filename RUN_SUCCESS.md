@@ -42,7 +42,7 @@ Tabby-Rust 已成功编译并运行！
 
 ```bash
 cd /Users/zengqian/Code/Tabby-Terminal/Tabby-Rust
-cargo run -p tabby-app
+cargo run -p rabby-app
 ```
 
 ## 应用特性
@@ -59,12 +59,12 @@ cargo run -p tabby-app
 ```
 Tabby-Rust/
 ├── crates/
-│   ├── tabby-core/          # 核心模型 (26 tests)
-│   ├── tabby-terminal/      # 终端模拟 (64 tests)
-│   ├── tabby-local/         # 本地 shell (3 tests)
-│   ├── tabby-ssh/           # SSH 客户端 (14 tests)
-│   ├── tabby-settings/      # 设置管理 (17 tests)
-│   └── tabby-app/           # 主应用 (GPUI UI)
+│   ├── rabby-core/          # 核心模型 (26 tests)
+│   ├── rabby-terminal/      # 终端模拟 (64 tests)
+│   ├── rabby-local/         # 本地 shell (3 tests)
+│   ├── rabby-ssh/           # SSH 客户端 (14 tests)
+│   ├── rabby-settings/      # 设置管理 (17 tests)
+│   └── rabby-app/           # 主应用 (GPUI UI)
 ├── gpui/                    # GPUI 仓库 (项目根目录)
 ├── Cargo.toml               # Workspace 配置
 └── 文档...

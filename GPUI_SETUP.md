@@ -27,7 +27,7 @@ which metal
 4. 重新编译项目：
 ```bash
 cd /Users/zengqian/Code/Tabby-Terminal/Tabby-Rust
-cargo build -p tabby-app
+cargo build -p rabby-app
 ```
 
 ### 方案 2：使用 Linux 平台（开发测试）
@@ -44,17 +44,17 @@ gpui = { path = "../gpui/crates/gpui", features = ["x11"] }
 
 ### 方案 3：暂时禁用 GPUI（当前方案）
 
-保持 GPUI 依赖但注释掉 tabby-app，专注于核心功能开发：
+保持 GPUI 依赖但注释掉 rabby-app，专注于核心功能开发：
 
 ```toml
 # Cargo.toml
 members = [
-    "crates/tabby-core",
-    "crates/tabby-terminal",
-    "crates/tabby-local",
-    "crates/tabby-ssh",
-    "crates/tabby-settings",
-    # "crates/tabby-app",  # 暂时禁用，等待 Xcode 安装
+    "crates/rabby-core",
+    "crates/rabby-terminal",
+    "crates/rabby-local",
+    "crates/rabby-ssh",
+    "crates/rabby-settings",
+    # "crates/rabby-app",  # 暂时禁用，等待 Xcode 安装
 ]
 ```
 
@@ -88,7 +88,7 @@ GPUI 采用平台特定的渲染后端：
 如果不想安装 Xcode，可以尝试使用 wgpu 渲染器（跨平台）：
 
 ```toml
-# crates/tabby-app/Cargo.toml
+# crates/rabby-app/Cargo.toml
 [dependencies]
 gpui = { path = "../gpui/crates/gpui", default-features = false, features = ["wgpu"] }
 ```
@@ -115,7 +115,7 @@ cargo check -p gpui
 
 1. 安装完整 Xcode
 2. 配置 xcode-select 指向 Xcode.app
-3. 重新编译 tabby-app
+3. 重新编译 rabby-app
 4. 运行测试应用
 
 ## 参考资料

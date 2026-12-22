@@ -47,7 +47,7 @@ DEB_ROOT="$STAGE/deb/rabby-terminal"
 rm -rf "$STAGE"
 mkdir -p "$TAR_DIR" "$DIST"
 
-cargo build --release --locked -p tabby-app --bin rabby-terminal
+cargo build --release --locked -p rabby-app --bin rabby-terminal
 
 BIN="$ROOT_DIR/target/release/rabby-terminal"
 strip "$BIN" 2>/dev/null || true

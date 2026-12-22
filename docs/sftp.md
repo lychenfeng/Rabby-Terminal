@@ -1,7 +1,7 @@
 # SFTP 双栏文件管理
 
 > 对应功能：FR-SSH11（SFTP 文件浏览 / 上传下载）
-> 相关代码：`crates/tabby-ssh/src/sftp.rs`、`crates/tabby-app/src/sftp_session.rs`、`crates/tabby-app/src/sftp_view.rs`、`crates/tabby-app/src/workspace.rs`
+> 相关代码：`crates/rabby-ssh/src/sftp.rs`、`crates/rabby-app/src/sftp_session.rs`、`crates/rabby-app/src/sftp_view.rs`、`crates/rabby-app/src/workspace.rs`
 > 设计决策：`docs/adr/002-sftp-dual-pane.md`
 
 ## 1. 功能概览
@@ -186,7 +186,7 @@ Rabby Terminal 的 SFTP 采用**本地 / 远程双栏**布局，打开后作为�
 
 ## 5. 架构与数据流
 
-### 5.1 SFTP 客户端（`tabby-ssh`）
+### 5.1 SFTP 客户端（`rabby-ssh`）
 
 - `SshSession::open_sftp()`：在现有 SSH 连接上打开 session 通道，请求 `sftp` 子系统，返回 `SftpClient`。
 - `SftpClient` 封装 `russh-sftp`：
@@ -290,6 +290,6 @@ pub enum SftpResponse {
 
 ## 7. 测试覆盖
 
-- `tabby-ssh::sftp::tests`：条目与元数据结构、`plan_transfer` 续传 / 重启判定（含同大小重启）、`TransferControl` 暂停 / 继续 / 取消状态机。
-- `tabby-app::sftp_view::tests`：远程路径拼接与上级路径、文件名校验、大小格式化、权限格式化、排序 / 过滤 / 隐藏文件、本地目录排序辅助。
+- `rabby-ssh::sftp::tests`：条目与元数据结构、`plan_transfer` 续传 / 重启判定（含同大小重启）、`TransferControl` 暂停 / 继续 / 取消状态机。
+- `rabby-app::sftp_view::tests`：远程路径拼接与上级路径、文件名校验、大小格式化、权限格式化、排序 / 过滤 / 隐藏文件、本地目录排序辅助。
 - 全量验证命令：`cargo test --workspace`。

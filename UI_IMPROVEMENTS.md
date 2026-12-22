@@ -69,7 +69,7 @@
 
 ### 方法 1：Mission Control
 1. 按下 `F3` 或 `Control + Up Arrow`
-2. 查找 "tabby-app" 窗口
+2. 查找 "rabby-app" 窗口
 3. 点击查看
 
 ### 方法 2：Dock

@@ -26,8 +26,8 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
 
 rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
 
-cargo build --release --locked -p tabby-app --bin rabby-terminal --target aarch64-apple-darwin
-cargo build --release --locked -p tabby-app --bin rabby-terminal --target x86_64-apple-darwin
+cargo build --release --locked -p rabby-app --bin rabby-terminal --target aarch64-apple-darwin
+cargo build --release --locked -p rabby-app --bin rabby-terminal --target x86_64-apple-darwin
 
 mkdir -p "$DIST"
 

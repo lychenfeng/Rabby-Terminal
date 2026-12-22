@@ -15,13 +15,13 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 - `vterm.rs` TerminalCore：alacritty_terminal 0.25.1 包装，VT 解析、回滚、选中、搜索、颜色解析；`word_selection_at` 支持双击选词（含 Unicode 宽字符）
 - `view.rs` TerminalView：GPUI canvas 渲染器，单元格网格、键盘输入编码、鼠标选中、滚轮、剪贴板；修复了绘制坐标未基于 canvas bounds origin 的问题；新增增量搜索（Cmd/Ctrl+F，高亮匹配、上下跳转）、括号粘贴（bracketed paste）、OSC 动态标题同步到标签页；选中即复制（copy-on-select）、右键 / 中键粘贴、双击选词、Tab / Shift-Tab 转发（`SendTab` / `SendBackTab` 动作）；按 `TermMode::APP_CURSOR`（DECCKM）编码方向键与 Home/End 为 SS3 序列，兼容 vim 等全屏程序
 - `workspace.rs` WorkspaceView：多标签页 + 固定「首页」标签页 + 终端区域 + LocalPtySession（alacritty EventLoop），PTY Wakeup 事件驱动实时重绘；新标签页标题使用本地化「本地终端」并可被 OSC 动态标题替换
-- 104 个 tabby-terminal 测试（含 17 个 vterm、11 个 view、8 个 zmodem）
+- 104 个 rabby-terminal 测试（含 17 个 vterm、11 个 view、8 个 zmodem）
 
 ### ✅ M-B: SSH 客户端 (100% 完成)
 
 **真实 russh 集成**：
 - `client.rs` SshHandler/SshSession：russh::client::Handler、known_hosts 校验、密码/公钥/键盘交互认证、accept-new 未知主机信任并记录 known_hosts、密码认证失败时回退 keyboard-interactive
-- `session.rs`（tabby-app）：后台线程 + 独立 tokio runtime 运行交互式 SSH shell，远程输出/输入/resize 与 TerminalView 双向桥接；支持密码、私钥路径及 ~/.ssh 默认私钥自动探测
+- `session.rs`（rabby-app）：后台线程 + 独立 tokio runtime 运行交互式 SSH shell，远程输出/输入/resize 与 TerminalView 双向桥接；支持密码、私钥路径及 ~/.ssh 默认私钥自动探测
 - **SFTP 双栏文件管理**（详见 `docs/sftp.md`、ADR-002）：
   - `sftp.rs` SftpClient：`russh-sftp` 包装，提供 `canonicalize` / `list` / `read_file` / `read_file_limited` / `write_file` / `upload` / `download` / `upload_with_progress` / `download_with_progress` / `create_dir` / `remove_file` / `remove_dir` / `remove_dir_all`（递归、跳过符号链接）/ `rename` / `set_permissions` / `set_mtime` / `read_link` / `free_space` / `metadata` / `exists`；`TransferControl` 支持暂停/继续/取消，`TransferOptions` 支持限速与保留 mtime；流式 64 KB 分块、完成后校验大小；`plan_transfer` 仅在目标小于源时续传，不再静默跳过同大小文件
   - `SshSession::open_sftp`：在 SSH 连接上打开 session 通道并请求 `sftp` 子系统，返回 `SftpClient`
@@ -50,16 +50,16 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
   - 新增「行间距」配置项 `terminal.line_height`（1.0×–2.5×，步长 0.1，默认 1.4；旧配置缺省自动补默认值）
   - 通用字体项 `Monospace` 会按平台映射为 Menlo / Consolas / DejaVu Sans Mono，避免字体缺失告警
   - `TerminalCore` 运行时支持切换配色方案与回滚历史，修复快照忽略配色方案的问题
-- `tabby-core`：`Group` 模型迁入 `group.rs`，`AppConfig` 持久化 `profiles` + `groups`
-- 10 个 vault 测试；账号模型 `account.rs`（密码/私钥认证）；tabby-core 共 74 个测试
+- `rabby-core`：`Group` 模型迁入 `group.rs`，`AppConfig` 持久化 `profiles` + `groups`
+- 10 个 vault 测试；账号模型 `account.rs`（密码/私钥认证）；rabby-core 共 74 个测试
 - 设置页「账号」分区：账号列表、新建/编辑/删除；账号与密码整体经主密码派生密钥加密存入 `accounts.vault`（Argon2id + XChaCha20-Poly1305），`settings.yaml` 不保存账号明文；支持解锁/锁定保险箱
-- **多语言（FR-CF06）**：`tabby-core/i18n.rs` 按键取词的轻量本地化，语言包内嵌 `locales/en.json` / `zh.json`，缺失键回退英文；设置页「通用」提供语言选择，切换后 `i18n::set_language` 立即生效并刷新窗口；默认语言来自 `settings.yaml` 的 `general.language`
+- **多语言（FR-CF06）**：`rabby-core/i18n.rs` 按键取词的轻量本地化，语言包内嵌 `locales/en.json` / `zh.json`，缺失键回退英文；设置页「通用」提供语言选择，切换后 `i18n::set_language` 立即生效并刷新窗口；默认语言来自 `settings.yaml` 的 `general.language`
 - **连接图标选择**：连接表单新增「图标」下拉，内置 15 个 Simple Icons OS SVG（`assets/icons/os/`，`icons.rs` 内嵌并通过 gpui-kit `Icon` 渲染），保存到 `Profile.icon` 并随配置/同步包往返；未选择时回退为连接类型字形
 
 ### ✅ M-D: 扩展连接 (75% 完成)
 
-- `tabby-serial` crate：SerialSession（波特率/数据位/校验/停止位/流控）+ 后台读线程（T-D01）
-- `tabby-telnet` crate：TelnetSession + RFC 854 IAC 解析 + 选项协商（T-D02）
+- `rabby-serial` crate：SerialSession（波特率/数据位/校验/停止位/流控）+ 后台读线程（T-D01）
+- `rabby-telnet` crate：TelnetSession + RFC 854 IAC 解析 + 选项协商（T-D02）
 - `zmodem.rs` ZmodemMonitor：rz/sz/流头检测（T-D03，P2 best-effort）
 - 算法/登录脚本/导入器/X11（T-D04，见 M-B）
 - 15 个 serial/telnet 测试 + 8 个 zmodem 测试
@@ -74,7 +74,7 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 
 ### ✅ M-F: 配置同步 + Home (核心完成)
 
-- `tabby-sync` crate：models/crypto/backend/layout/keychain/flow
+- `rabby-sync` crate：models/crypto/backend/layout/keychain/flow
   - Argon2id + XChaCha20-Poly1305 + blake3 + zeroize（T-F01/F02）
   - Backend trait + LocalDirBackend（T-F04）；WebDAV（PROPFIND XML 递归 list / MKCOL / exists / Basic+Bearer）与 S3 兼容（endpoint/region/path-style / HeadObject exists）完整实现
   - 对象布局 + manifest + 历史快照 + 修剪（T-F07）
@@ -96,19 +96,19 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
   - 搜索框按名称/主机/IP/用户/分组实时过滤，`↑↓` 选择、`Enter` 连接、`Esc` 清空；选中项随过滤自动更新
   - 分组分区展示、未分组区、空状态引导；分组新建/重命名/删除、移动到分组选择器；分组与归属持久化到 `config.yaml`
   - 网格/列表视图切换；连接卡片/行支持拖拽排序与拖入分组/未分组；右键上下文菜单（连接/打开 SFTP（仅 SSH）/编辑/克隆/移动到分组/删除）；SSH 卡片/行提供 SFTP 快捷按钮
-- tabby-sync 70 个测试（含 WebDAV / S3 本地模拟服务集成测试）+ tabby-app 75 个测试（2 ignored）+ tabby-core 74 个测试
+- rabby-sync 70 个测试（含 WebDAV / S3 本地模拟服务集成测试）+ rabby-app 75 个测试（2 ignored）+ rabby-core 74 个测试
 
 ### ✅ M-H: MCP 服务（外部 AI Agent 接入）
 
-- `tabby-core/src/mcp.rs`：`McpSettings` + `CommandPolicy` 纯逻辑策略引擎——命令按 shell 控制操作符（`;` `&&` `||` `|` `&` 换行）与命令替换（`$(...)`、反引号）切段逐段校验；`deny` 始终优先于 `allow`；`denylist`（默认）/ `allowlist` / `read_only` 三种模式；glob 匹配程序名与整段命令；环境变量前缀与完整路径归一化；解析失败保守拒绝；16 个单测
-- `crates/tabby-mcp/`（新 crate，`rmcp` 3.16 + `axum` + `tokio`）：`RabbyMcpServer` 实现 `ServerHandler`，暴露 8 个工具（`list_tabs` / `get_screen` / `run_command` / `list_profiles` / `open_profile` / `new_local_tab` / `select_tab` / `close_tab`）；`RunningMcpServer` 在独立线程 + tokio runtime 中以 **Streamable HTTP（POST + SSE）** 仅监听 `127.0.0.1`；Bearer Token 鉴权中间件（常量时间比较、401）、`allowed_hosts` 防 DNS rebinding、`allowed_origins` 拒绝浏览器跨站 Origin；`/health` 探活
+- `rabby-core/src/mcp.rs`：`McpSettings` + `CommandPolicy` 纯逻辑策略引擎——命令按 shell 控制操作符（`;` `&&` `||` `|` `&` 换行）与命令替换（`$(...)`、反引号）切段逐段校验；`deny` 始终优先于 `allow`；`denylist`（默认）/ `allowlist` / `read_only` 三种模式；glob 匹配程序名与整段命令；环境变量前缀与完整路径归一化；解析失败保守拒绝；16 个单测
+- `crates/rabby-mcp/`（新 crate，`rmcp` 3.16 + `axum` + `tokio`）：`RabbyMcpServer` 实现 `ServerHandler`，暴露 8 个工具（`list_tabs` / `get_screen` / `run_command` / `list_profiles` / `open_profile` / `new_local_tab` / `select_tab` / `close_tab`）；`RunningMcpServer` 在独立线程 + tokio runtime 中以 **Streamable HTTP（POST + SSE）** 仅监听 `127.0.0.1`；Bearer Token 鉴权中间件（常量时间比较、401）、`allowed_hosts` 防 DNS rebinding、`allowed_origins` 拒绝浏览器跨站 Origin；`/health` 探活
 - `exec.rs`：`exec_local` 以独立子进程（`sh -c` / `cmd /C`，独立进程组）执行命令，捕获精确 `stdout` / `stderr` / `exit code`（含信号名），带超时与进程组 `SIGKILL`、1 MiB 输出上限
-- `crates/tabby-ssh/src/client.rs`：`SshSession::exec_capture` 经 SSH exec 通道返回精确 stdout/stderr/exit code（`ExecOutput`）；`tabby-app/src/session.rs` 提取 `connect_ssh_session` 复用跳板机连接
-- `tabby-app/src/mcp_service.rs`：`UiBackend` 实现 `McpBackend`，通过 tokio `mpsc` + `oneshot` 把 UI 操作转发到 GPUI 前台任务（不阻塞 UI 线程）；`run_command` 指定 SSH 标签页时在独立线程上远程 exec，否则本地执行；`McpController` 按设置启停/重启服务；token 存系统钥匙串（`mcp-token`），首次启用自动生成
-- `tabby-app/src/workspace.rs`：`mcp_tabs` / `mcp_screen_text` / `switch_tab_by_str` / `close_tab_by_str` / `mcp_ssh_launch`；`tabby-terminal/src/vterm.rs` `text_lines` 支持可见区或回滚历史读取
+- `crates/rabby-ssh/src/client.rs`：`SshSession::exec_capture` 经 SSH exec 通道返回精确 stdout/stderr/exit code（`ExecOutput`）；`rabby-app/src/session.rs` 提取 `connect_ssh_session` 复用跳板机连接
+- `rabby-app/src/mcp_service.rs`：`UiBackend` 实现 `McpBackend`，通过 tokio `mpsc` + `oneshot` 把 UI 操作转发到 GPUI 前台任务（不阻塞 UI 线程）；`run_command` 指定 SSH 标签页时在独立线程上远程 exec，否则本地执行；`McpController` 按设置启停/重启服务；token 存系统钥匙串（`mcp-token`），首次启用自动生成
+- `rabby-app/src/workspace.rs`：`mcp_tabs` / `mcp_screen_text` / `switch_tab_by_str` / `close_tab_by_str` / `mcp_ssh_launch`；`rabby-terminal/src/vterm.rs` `text_lines` 支持可见区或回滚历史读取
 - 设置界面新增独立「MCP」分区：启用开关、传输（仅 Streamable HTTP）、端口、地址、令牌（显示/复制/重新生成）、策略模式、`run_command` 与会话控制开关、白名单/黑名单多行编辑、运行状态与客户端配置示例；`settings.yaml` 的 `mcp` 字段全部可在界面配置（旧配置缺省自动补默认）
 - Home 顶部栏新增「MCP」菜单按钮：显示开关状态，一键开启/关闭并进入「MCP 设置」
-- 测试：tabby-core mcp 16 + tabby-mcp 9 单测与 9 个端到端测试（鉴权/工具列表/黑白名单/复合命令/allowlist/运行时策略变更/Origin/Host 校验）
+- 测试：rabby-core mcp 16 + rabby-mcp 9 单测与 9 个端到端测试（鉴权/工具列表/黑白名单/复合命令/allowlist/运行时策略变更/Origin/Host 校验）
 - ADR：`docs/adr/003-mcp-server.md`
 
 ### ✅ M-G: 扩展点 (60% 完成)
@@ -124,16 +124,16 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
 ```
 Tabby-Rust/
 ├── crates/
-│   ├── tabby-core/          # 核心模型 + account + group/config + vault + i18n + extension + mcp 策略 (90 tests)
-│   ├── tabby-terminal/      # 终端模拟 + GPUI view + zmodem (105 tests)
-│   ├── tabby-local/         # 本地 shell PTY (3 tests, 2 ignored)
-│   ├── tabby-ssh/           # SSH / SFTP 客户端 + sudo 密码助手 (69 tests)
-│   ├── tabby-settings/      # 设置管理 (21 tests)
-│   ├── tabby-serial/        # 串口 (7 tests)
-│   ├── tabby-telnet/        # Telnet (8 tests)
-│   ├── tabby-sync/          # 配置同步 (70 tests)
-│   ├── tabby-mcp/           # 嵌入式 MCP 服务（Streamable HTTP + 命令策略执行）(18 tests)
-│   └── tabby-app/           # 主应用 GPUI (77 tests, 2 ignored)
+│   ├── rabby-core/          # 核心模型 + account + group/config + vault + i18n + extension + mcp 策略 (90 tests)
+│   ├── rabby-terminal/      # 终端模拟 + GPUI view + zmodem (105 tests)
+│   ├── rabby-local/         # 本地 shell PTY (3 tests, 2 ignored)
+│   ├── rabby-ssh/           # SSH / SFTP 客户端 + sudo 密码助手 (69 tests)
+│   ├── rabby-settings/      # 设置管理 (21 tests)
+│   ├── rabby-serial/        # 串口 (7 tests)
+│   ├── rabby-telnet/        # Telnet (8 tests)
+│   ├── rabby-sync/          # 配置同步 (70 tests)
+│   ├── rabby-mcp/           # 嵌入式 MCP 服务（Streamable HTTP + 命令策略执行）(18 tests)
+│   └── rabby-app/           # 主应用 GPUI (77 tests, 2 ignored)
 ├── assets/
 ├── docs/adr/
 ├── Cargo.toml               # Workspace
@@ -146,16 +146,16 @@ Tabby-Rust/
 
 | Crate | 测试数 | 状态 |
 |-------|--------|------|
-| tabby-core | 90 | ✅ 通过 |
-| tabby-terminal | 105 | ✅ 通过 |
-| tabby-local | 3 | ✅ 通过 (2 ignored) |
-| tabby-ssh | 69 | ✅ 通过 |
-| tabby-settings | 23 | ✅ 通过 |
-| tabby-serial | 7 | ✅ 通过 |
-| tabby-telnet | 8 | ✅ 通过 |
-| tabby-sync | 70 | ✅ 通过 |
-| tabby-mcp | 18 | ✅ 通过 |
-| tabby-app | 77 | ✅ 通过 (2 ignored) |
+| rabby-core | 90 | ✅ 通过 |
+| rabby-terminal | 105 | ✅ 通过 |
+| rabby-local | 3 | ✅ 通过 (2 ignored) |
+| rabby-ssh | 69 | ✅ 通过 |
+| rabby-settings | 23 | ✅ 通过 |
+| rabby-serial | 7 | ✅ 通过 |
+| rabby-telnet | 8 | ✅ 通过 |
+| rabby-sync | 70 | ✅ 通过 |
+| rabby-mcp | 18 | ✅ 通过 |
+| rabby-app | 77 | ✅ 通过 (2 ignored) |
 | **总计** | **470** | **✅ 全部通过 (4 ignored)** |
 
 ## 技术栈

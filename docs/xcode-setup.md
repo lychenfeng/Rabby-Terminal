@@ -41,7 +41,7 @@ xcrun --find metal
 
 # 重新编译项目
 cd /Users/zengqian/Code/Tabby-Terminal/Tabby-Rust
-cargo check -p tabby-app
+cargo check -p rabby-app
 ```
 
 ## 预期输出
@@ -56,8 +56,8 @@ Build version 27C47
 ## 完成后的步骤
 
 1. 接受 Xcode 许可证
-2. 重新编译 tabby-app：`cargo build -p tabby-app`
-3. 运行应用：`cargo run -p tabby-app`
+2. 重新编译 rabby-app：`cargo build -p rabby-app`
+3. 运行应用：`cargo run -p rabby-app`
 
 ## 故障排除
 

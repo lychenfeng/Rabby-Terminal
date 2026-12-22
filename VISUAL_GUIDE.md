@@ -5,7 +5,7 @@
 ### 方法 1：使用 Mission Control
 
 1. 按下 `F3` 或 `Control + Up Arrow` 打开 Mission Control
-2. 查找 "tabby-app" 窗口
+2. 查找 "rabby-app" 窗口
 3. 点击窗口即可切换到应用
 
 ### 方法 2：使用 Dock
@@ -17,16 +17,16 @@
 
 ```bash
 # 查看运行中的进程
-ps aux | grep tabby-app
+ps aux | grep rabby-app
 
 # 激活窗口（需要安装 Rectangle 或使用 AppleScript）
-osascript -e 'tell application "System Events" to tell process "tabby-app" to set frontmost to true'
+osascript -e 'tell application "System Events" to tell process "rabby-app" to set frontmost to true'
 ```
 
 ### 方法 4：使用 Spotlight
 
 1. 按下 `Cmd + Space` 打开 Spotlight
-2. 输入 "tabby" 或 "tabby-app"
+2. 输入 "tabby" 或 "rabby-app"
 3. 选择应用
 
 ### 方法 5：使用 Alfred（如果安装了）
@@ -51,7 +51,7 @@ screencapture -x /tmp/tabby-fullscreen.png
 
 # 截取特定窗口（需要窗口 ID）
 # 首先获取窗口 ID
-osascript -e 'tell application "System Events" to get id of window 1 of process "tabby-app"'
+osascript -e 'tell application "System Events" to get id of window 1 of process "rabby-app"'
 
 # 然后截取
 screencapture -l <window_id> /tmp/tabby-window.png
@@ -87,7 +87,7 @@ WindowOptions {
 
 ```bash
 # 运行应用并查看输出
-cargo run -p tabby-app 2>&1 | tee app.log
+cargo run -p rabby-app 2>&1 | tee app.log
 
 # 或在另一个终端查看日志
 tail -f app.log
@@ -99,10 +99,10 @@ tail -f app.log
 
 ```bash
 # 停止应用
-pkill tabby-app
+pkill rabby-app
 
 # 重新编译并运行
-cargo run -p tabby-app
+cargo run -p rabby-app
 ```
 
 ### 查看性能
@@ -112,7 +112,7 @@ cargo run -p tabby-app
 open -a "Activity Monitor"
 
 # 或使用 top
-top -pid $(pgrep tabby-app)
+top -pid $(pgrep rabby-app)
 ```
 
 ## 常见问题
@@ -123,11 +123,11 @@ A: 可能窗口在其他桌面或最小化了。使用 Mission Control 查看。
 
 ### Q: 窗口无响应？
 
-A: 检查进程是否在运行：`ps aux | grep tabby-app`
+A: 检查进程是否在运行：`ps aux | grep rabby-app`
 
 ### Q: 如何停止应用？
 
-A: 使用 `pkill tabby-app` 或关闭窗口
+A: 使用 `pkill rabby-app` 或关闭窗口
 
 ### Q: 如何查看窗口位置？
 

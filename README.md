@@ -87,16 +87,16 @@ See [docs/adr/003-mcp-server.md](docs/adr/003-mcp-server.md) for the design.
 ```
 rabby-terminal/
 ├── crates/
-│   ├── tabby-app/          # Main application binary (rabby-terminal)
-│   ├── tabby-core/         # Core models, configuration, vault, i18n, extensions
-│   ├── tabby-terminal/     # Terminal emulation and GPUI view
-│   ├── tabby-ssh/          # SSH / SFTP client, forwarding, jump hosts, sudo helper
-│   ├── tabby-local/        # Local shell PTY
-│   ├── tabby-serial/       # Serial port support
-│   ├── tabby-telnet/       # Telnet support
-│   ├── tabby-sync/         # Encrypted configuration sync (WebDAV/S3)
-│   ├── tabby-settings/     # Settings models and persistence
-│   └── tabby-mcp/          # Embedded MCP server
+│   ├── rabby-app/          # Main application binary (rabby-terminal)
+│   ├── rabby-core/         # Core models, configuration, vault, i18n, extensions
+│   ├── rabby-terminal/     # Terminal emulation and GPUI view
+│   ├── rabby-ssh/          # SSH / SFTP client, forwarding, jump hosts, sudo helper
+│   ├── rabby-local/        # Local shell PTY
+│   ├── rabby-serial/       # Serial port support
+│   ├── rabby-telnet/       # Telnet support
+│   ├── rabby-sync/         # Encrypted configuration sync (WebDAV/S3)
+│   ├── rabby-settings/     # Settings models and persistence
+│   └── rabby-mcp/          # Embedded MCP server
 ├── assets/                 # App icons, OS connection icons
 └── docs/                   # Documentation and ADRs
 ```
@@ -105,7 +105,7 @@ rabby-terminal/
 
 ```bash
 cargo build
-cargo run -p tabby-app        # Builds the rabby-terminal binary
+cargo run -p rabby-app        # Builds the rabby-terminal binary
 ```
 
 The UI dependency is provided by [GPUI Kit](https://github.com/longbridge/gpui-kit) (the `gpui-kit` crate, pinned to a specific upstream commit on GitHub), which re-exports GPUI, the `gpui_kit::component` component library and the icon assets.
@@ -117,7 +117,7 @@ The UI dependency is provided by [GPUI Kit](https://github.com/longbridge/gpui-k
 - Themes use GPUI Kit semantic tokens (`cx.theme()`); `appearance.theme` dark / light / high-contrast is mapped to `gpui_kit::component::Theme` in `theme.rs` (high contrast overrides semantic colors on top of the dark theme).
 - Icons use `gpui_kit::assets::IconName`, and the full icon catalog is registered via `gpui_kit::assets::AllAssets`.
 - Overlays (new/edit connection, group, account, SFTP dialogs, delete confirmation) are hosted by the window `Root` through `WindowExt::open_dialog` / `open_alert_dialog`.
-- UI strings are looked up by key via `tabby_core::t!`; language packs are embedded in `crates/tabby-core/locales/` (`en.json`, `zh.json`) and switch live in the General settings page.
+- UI strings are looked up by key via `tabby_core::t!`; language packs are embedded in `crates/rabby-core/locales/` (`en.json`, `zh.json`) and switch live in the General settings page.
 
 ### Connection Icons
 
@@ -126,12 +126,12 @@ The selected icon id is stored in `Profile.icon` and synced with the configurati
 
 ### Debugging and UI Driver
 
-The `tabby-app` crate provides an optional `driver` feature (binary `rabby-terminal`) that can drive a real window and take screenshots without moving the system pointer:
+The `rabby-app` crate provides an optional `driver` feature (binary `rabby-terminal`) that can drive a real window and take screenshots without moving the system pointer:
 
 ```bash
 printf 'click label:"⚙ Settings"\nscreenshot /tmp/settings.png\n' | \
   GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1100x740 \
-  cargo run -p tabby-app --features driver
+  cargo run -p rabby-app --features driver
 ```
 
 ## CI / Releases

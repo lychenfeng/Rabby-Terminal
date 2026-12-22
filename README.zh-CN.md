@@ -87,16 +87,16 @@ claude mcp add --transport http rabby http://127.0.0.1:7642/mcp \
 ```
 rabby-terminal/
 ├── crates/
-│   ├── tabby-app/          # 主应用二进制（rabby-terminal）
-│   ├── tabby-core/         # 核心模型、配置、保险箱、i18n、扩展
-│   ├── tabby-terminal/     # 终端模拟与 GPUI 视图
-│   ├── tabby-ssh/          # SSH / SFTP 客户端、端口转发、跳板机、sudo 助手
-│   ├── tabby-local/        # 本地 Shell PTY
-│   ├── tabby-serial/       # 串口支持
-│   ├── tabby-telnet/       # Telnet 支持
-│   ├── tabby-sync/         # 加密配置同步（WebDAV/S3）
-│   ├── tabby-settings/     # 设置模型与持久化
-│   └── tabby-mcp/          # 内置 MCP 服务器
+│   ├── rabby-app/          # 主应用二进制（rabby-terminal）
+│   ├── rabby-core/         # 核心模型、配置、保险箱、i18n、扩展
+│   ├── rabby-terminal/     # 终端模拟与 GPUI 视图
+│   ├── rabby-ssh/          # SSH / SFTP 客户端、端口转发、跳板机、sudo 助手
+│   ├── rabby-local/        # 本地 Shell PTY
+│   ├── rabby-serial/       # 串口支持
+│   ├── rabby-telnet/       # Telnet 支持
+│   ├── rabby-sync/         # 加密配置同步（WebDAV/S3）
+│   ├── rabby-settings/     # 设置模型与持久化
+│   └── rabby-mcp/          # 内置 MCP 服务器
 ├── assets/                 # 应用图标、系统连接图标
 └── docs/                   # 文档与 ADR
 ```
@@ -105,7 +105,7 @@ rabby-terminal/
 
 ```bash
 cargo build
-cargo run -p tabby-app        # 构建产物为 rabby-terminal
+cargo run -p rabby-app        # 构建产物为 rabby-terminal
 ```
 
 UI 依赖通过 [GPUI Kit](https://github.com/longbridge/gpui-kit)（`gpui-kit` crate，固定到上游 GitHub 仓库的某个提交）引入，它统一再导出 GPUI、组件库 `gpui_kit::component` 与图标资源。
@@ -117,7 +117,7 @@ UI 依赖通过 [GPUI Kit](https://github.com/longbridge/gpui-kit)（`gpui-kit` 
 - 主题使用 GPUI Kit 的语义化 token（`cx.theme()`），`appearance.theme` 的深色 / 浅色 / 高对比度在 `theme.rs` 中映射到 `gpui_kit::component::Theme`（高对比度在深色主题上覆写语义颜色）。
 - 图标使用 `gpui_kit::assets::IconName`，并以 `gpui_kit::assets::AllAssets` 注册完整图标目录。
 - 弹层（新建/编辑连接、分组、账号、SFTP 对话框、删除确认）通过 `WindowExt::open_dialog` / `open_alert_dialog` 由窗口 `Root` 托管。
-- 界面文案通过 `tabby_core::t!` 按键取词，语言包内嵌于 `crates/tabby-core/locales/`（`en.json`、`zh.json`），在设置页「通用」中切换并立即生效。
+- 界面文案通过 `tabby_core::t!` 按键取词，语言包内嵌于 `crates/rabby-core/locales/`（`en.json`、`zh.json`），在设置页「通用」中切换并立即生效。
 
 ### 连接图标
 
@@ -126,12 +126,12 @@ UI 依赖通过 [GPUI Kit](https://github.com/longbridge/gpui-kit)（`gpui-kit` 
 
 ### 调试与 UI 驱动
 
-`tabby-app` crate 提供可选 `driver` feature（二进制名 `rabby-terminal`），可在不移动系统指针的情况下驱动真实窗口并截图：
+`rabby-app` crate 提供可选 `driver` feature（二进制名 `rabby-terminal`），可在不移动系统指针的情况下驱动真实窗口并截图：
 
 ```bash
 printf 'click label:"⚙ Settings"\nscreenshot /tmp/settings.png\n' | \
   GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1100x740 \
-  cargo run -p tabby-app --features driver
+  cargo run -p rabby-app --features driver
 ```
 
 ## CI / 发布
