@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a universal (arm64 + x86_64) macOS application bundle and package it
+# Build separate arm64 and x86_64 macOS application bundles and package each
 # as a .dmg and a .zip.
 #
 # Requires: macOS host with full Xcode (xcrun metal), Rust with both Apple targets.
@@ -7,7 +7,7 @@
 # Optional environment variables:
 #   MACOS_SIGN_IDENTITY   Developer ID Application identity for codesign
 #                         (default: ad-hoc signing "-")
-#   MACOS_NOTARY_PROFILE  notarytool keychain profile name; when set the .dmg is
+#   MACOS_NOTARY_PROFILE  notarytool keychain profile name; when set each .dmg is
 #                         submitted for notarization and stapled
 set -euo pipefail
 
@@ -21,9 +21,6 @@ BUILD_NUMBER="${CI_PIPELINE_IID:-1}"
 
 APP_NAME="Rabby Terminal"
 DIST="$ROOT_DIR/dist"
-STAGE="$DIST/stage"
-APP="$STAGE/$APP_NAME.app"
-DMG_STAGE="$DIST/dmg"
 
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
 
@@ -32,18 +29,27 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
 cargo build --release --locked -p tabby-app --bin rabby-terminal --target aarch64-apple-darwin
 cargo build --release --locked -p tabby-app --bin rabby-terminal --target x86_64-apple-darwin
 
-rm -rf "$STAGE" "$DMG_STAGE"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$DIST"
+mkdir -p "$DIST"
 
-lipo -create \
-  "target/aarch64-apple-darwin/release/rabby-terminal" \
-  "target/x86_64-apple-darwin/release/rabby-terminal" \
-  -output "$APP/Contents/MacOS/rabby-terminal"
-chmod 755 "$APP/Contents/MacOS/rabby-terminal"
-cp LICENSE NOTICE "$APP/Contents/Resources/"
-cp "$ROOT_DIR/assets/icons/app/icon.icns" "$APP/Contents/Resources/AppIcon.icns"
+package_arch() {
+  local rust_target="$1"
+  local arch="$2"
+  local stage="$DIST/stage-$arch"
+  local app="$stage/$APP_NAME.app"
+  local dmg_stage="$DIST/dmg-$arch"
+  local binary="target/$rust_target/release/rabby-terminal"
+  local zip="$DIST/rabby-terminal-macos-$arch.zip"
+  local dmg="$DIST/rabby-terminal-macos-$arch.dmg"
 
-cat > "$APP/Contents/Info.plist" <<EOF
+  rm -rf "$stage" "$dmg_stage"
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+
+  cp "$binary" "$app/Contents/MacOS/rabby-terminal"
+  chmod 755 "$app/Contents/MacOS/rabby-terminal"
+  cp LICENSE NOTICE "$app/Contents/Resources/"
+  cp "$ROOT_DIR/assets/icons/app/icon.icns" "$app/Contents/Resources/AppIcon.icns"
+
+  cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -80,28 +86,33 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
-  codesign --force --deep --options runtime --timestamp \
-    --sign "$MACOS_SIGN_IDENTITY" "$APP"
-else
-  # Apple Silicon requires at least an ad-hoc signature to run.
-  codesign --force --deep --sign - "$APP"
-fi
+  if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+    codesign --force --deep --options runtime --timestamp \
+      --sign "$MACOS_SIGN_IDENTITY" "$app"
+  else
+    # Apple Silicon requires at least an ad-hoc signature to run.
+    codesign --force --deep --sign - "$app"
+  fi
 
-ditto -c -k --sequesterRsrc --keepParent "$APP" \
-  "$DIST/rabby-terminal-macos-universal.zip"
+  rm -f "$zip" "$dmg"
+  ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
 
-mkdir -p "$DMG_STAGE"
-cp -R "$APP" "$DMG_STAGE/"
-ln -s /Applications "$DMG_STAGE/Applications"
-hdiutil create -volname "Rabby Terminal $VERSION" -srcfolder "$DMG_STAGE" \
-  -ov -format UDZO "$DIST/rabby-terminal-macos-universal.dmg"
+  mkdir -p "$dmg_stage"
+  cp -R "$app" "$dmg_stage/"
+  ln -s /Applications "$dmg_stage/Applications"
+  hdiutil create -volname "Rabby Terminal $VERSION" -srcfolder "$dmg_stage" \
+    -ov -format UDZO "$dmg"
 
-if [ -n "${MACOS_NOTARY_PROFILE:-}" ]; then
-  xcrun notarytool submit "$DIST/rabby-terminal-macos-universal.dmg" \
-    --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
-  xcrun stapler staple "$DIST/rabby-terminal-macos-universal.dmg"
-fi
+  if [ -n "${MACOS_NOTARY_PROFILE:-}" ]; then
+    xcrun notarytool submit "$dmg" \
+      --keychain-profile "$MACOS_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$dmg"
+  fi
 
-rm -rf "$STAGE" "$DMG_STAGE"
+  rm -rf "$stage" "$dmg_stage"
+}
+
+package_arch aarch64-apple-darwin arm64
+package_arch x86_64-apple-darwin x86_64
+
 ls -lh "$DIST"

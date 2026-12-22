@@ -136,7 +136,7 @@ printf 'click label:"⚙ Settings"\nscreenshot /tmp/settings.png\n' | \
 
 ## CI / Releases
 
-`.gitlab-ci.yml` 在推送 `v*` 标签时自动为 Linux（x86_64 / arm64）、macOS（universal arm64 + x86_64）、
+`.gitlab-ci.yml` 在推送 `v*` 标签时自动为 Linux（x86_64 / arm64）、macOS（arm64 / x86_64 分开打包）、
 Windows（x64 / arm64）构建安装包，上传 Package Registry 并创建 GitLab Release 页面。
 Runner 注册与发布流程详见 [docs/ci-cd.md](docs/ci-cd.md)。
 

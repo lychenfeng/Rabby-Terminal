@@ -132,7 +132,7 @@ package:linux:arm64:
     expire_in: 30 days
 
 # ---------------------------------------------------------------------------
-# package: macOS (universal binary: arm64 + x86_64)
+# package: macOS (separate arm64 and x86_64 binaries)
 # ---------------------------------------------------------------------------
 package:macos:
   stage: package
@@ -145,7 +145,7 @@ package:macos:
     - bash scripts/ci/package-macos.sh
     - bash scripts/ci/upload-assets.sh dist
   artifacts:
-    name: "rabby-terminal-macos-universal"
+    name: "rabby-terminal-macos"
     paths:
       - dist/
     expire_in: 30 days
@@ -215,7 +215,8 @@ release:
       | --- | --- |
       | Linux x86_64 | `.deb` / `.tar.gz` |
       | Linux arm64 | `.deb` / `.tar.gz` |
-      | macOS (universal, arm64 + x86_64) | `.dmg` / `.zip` |
+      | macOS arm64 | `rabby-terminal-macos-arm64.dmg` / `.zip` |
+      | macOS x86_64 | `rabby-terminal-macos-x86_64.dmg` / `.zip` |
       | Windows x64 | setup `.exe` (Inno Setup 6 on the runner) / `.zip` |
       | Windows arm64 | setup `.exe` (Inno Setup 6 on the runner) / `.zip` |
 
@@ -235,11 +236,17 @@ release:
         - name: "Linux arm64 (.tar.gz)"
           url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-linux-aarch64.tar.gz"
           link_type: package
-        - name: "macOS universal (.dmg)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-macos-universal.dmg"
+        - name: "macOS arm64 (.dmg)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-macos-arm64.dmg"
           link_type: package
-        - name: "macOS universal (.zip)"
-          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-macos-universal.zip"
+        - name: "macOS arm64 (.zip)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-macos-arm64.zip"
+          link_type: package
+        - name: "macOS x86_64 (.dmg)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-macos-x86_64.dmg"
+          link_type: package
+        - name: "macOS x86_64 (.zip)"
+          url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-macos-x86_64.zip"
           link_type: package
         - name: "Windows x64 (setup .exe)"
           url: "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/rabby-terminal/$CI_COMMIT_TAG/rabby-terminal-windows-x64-setup.exe"

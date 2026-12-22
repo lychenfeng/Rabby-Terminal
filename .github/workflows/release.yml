@@ -89,7 +89,7 @@ jobs:
           if-no-files-found: error
 
   package-macos:
-    name: package (macOS universal)
+    name: package (macOS arm64 / x86_64)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -109,7 +109,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rabby-terminal-macos-universal
+          name: rabby-terminal-macos
           path: dist/*
           if-no-files-found: error
 
