@@ -26,6 +26,7 @@ use rabby_sync::models::Group;
 use std::collections::HashSet;
 
 use crate::choice::Choice;
+use crate::password_ime::PasswordImeBinding;
 
 /// Events emitted by the Home page.
 #[derive(Debug, Clone)]
@@ -330,6 +331,9 @@ pub struct HomeView {
     status_message: Option<String>,
     /// Profile currently selected via keyboard navigation.
     selected_profile: Option<uuid::Uuid>,
+    /// Keeps IME composition off while password inputs are focused (Windows).
+    #[allow(dead_code)]
+    password_ime: Vec<PasswordImeBinding>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -468,6 +472,8 @@ impl HomeView {
             },
         ));
 
+        let password_ime = vec![PasswordImeBinding::bind(&form_password, window, cx)];
+
         Self {
             state: HomeState::new(),
             focus_handle: cx.focus_handle(),
@@ -503,6 +509,7 @@ impl HomeView {
             vault: None,
             status_message: None,
             selected_profile: None,
+            password_ime,
             _subscriptions: subscriptions,
         }
     }

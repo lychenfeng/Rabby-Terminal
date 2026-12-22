@@ -3,7 +3,7 @@ use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
     dialog::{DialogClose, DialogFooter},
-    input::{Input, InputState},
+    input::{Input, InputContentType, InputState},
     label::Label,
     v_flex, WindowExt,
 };
@@ -40,6 +40,7 @@ mod home;
 mod icons;
 mod mcp_service;
 mod notifications;
+mod password_ime;
 mod portable;
 mod session;
 mod settings;
@@ -578,10 +579,12 @@ impl TabbyApp {
                     .placeholder(t!("settings.accounts.placeholder.master_password"))
                     .masked(true)
             });
+            let ime_binding = password_ime::PasswordImeBinding::bind(&input, window, cx);
             let app = app.clone();
             let profile = profile.clone();
             let error = error.clone();
             window.open_dialog(cx, move |dialog, window, cx| {
+                let _ime_binding = &ime_binding;
                 if initial_focus.replace(false) {
                     let handle = input.focus_handle(cx);
                     handle.focus(window, cx);
@@ -602,7 +605,11 @@ impl TabbyApp {
                         v_flex()
                             .gap_3()
                             .child(Label::new(t!("settings.accounts.hint_locked")))
-                            .child(Input::new(&input))
+                            .child(
+                                Input::new(&input)
+                                    .mask_toggle()
+                                    .content_type(InputContentType::Password),
+                            )
                             .when_some(message, |el, error| {
                                 el.child(Alert::error("master-password-error", error))
                             }),

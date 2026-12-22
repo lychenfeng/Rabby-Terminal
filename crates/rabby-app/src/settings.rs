@@ -27,6 +27,7 @@ use rabby_settings::{AppSettings, SettingsManager};
 
 use crate::account_service::{self, AccountVault};
 use crate::choice::Choice;
+use crate::password_ime::PasswordImeBinding;
 use crate::sync_service::{self, SyncAction, SyncCredentials};
 
 /// A sync request emitted by the settings view for the app to execute.
@@ -189,6 +190,9 @@ pub struct SettingsView {
     mcp_status: Option<(String, bool)>,
     /// Whether controls are being refreshed from synced settings.
     loading_controls: bool,
+    /// Keeps IME composition off while password inputs are focused (Windows).
+    #[allow(dead_code)]
+    password_ime: Vec<PasswordImeBinding>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -467,8 +471,13 @@ impl SettingsView {
             loading_mcp_fields: false,
             mcp_status: None,
             loading_controls: false,
+            password_ime: Vec::new(),
             _subscriptions: Vec::new(),
         };
+
+        let vault_ime = PasswordImeBinding::bind(&view.vault_password_input, window, cx);
+        let secret_ime = PasswordImeBinding::bind(&view.account_secret_input, window, cx);
+        view.password_ime = vec![vault_ime, secret_ime];
 
         if let Some(password) = dev_master_password.clone() {
             if view.account_vault.file_exists() {

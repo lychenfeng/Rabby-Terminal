@@ -8,7 +8,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     dialog::{DialogClose, DialogFooter},
     h_flex, h_resizable,
-    input::{Input, InputState},
+    input::{Input, InputContentType, InputState},
     label::Label,
     menu::{DropdownMenu, PopupMenuItem},
     resizable_panel,
@@ -1228,6 +1228,7 @@ impl WorkspaceView {
             if let Some(password) = tried_password {
                 input.update(cx, |state, cx| state.set_value(password, window, cx));
             }
+            let ime_binding = crate::password_ime::PasswordImeBinding::bind(&input, window, cx);
             let initial_focus = std::cell::Cell::new(true);
             let error: std::rc::Rc<std::cell::RefCell<Option<String>>> = Default::default();
             let error_for_click = error.clone();
@@ -1240,6 +1241,7 @@ impl WorkspaceView {
             let required_for_ok = required.clone();
 
             window.open_dialog(cx, move |dialog, window, cx| {
+                let _ime_binding = &ime_binding;
                 if initial_focus.replace(false) {
                     let handle = input.focus_handle(cx);
                     handle.focus(window, cx);
@@ -1252,7 +1254,11 @@ impl WorkspaceView {
                         v_flex()
                             .gap_3()
                             .child(Label::new(prompt.clone()))
-                            .child(Input::new(&input))
+                            .child(
+                                Input::new(&input)
+                                    .mask_toggle()
+                                    .content_type(InputContentType::Password),
+                            )
                             .child(
                                 Label::new(hint.clone())
                                     .text_xs()
