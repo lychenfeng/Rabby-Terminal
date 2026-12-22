@@ -223,7 +223,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
 如果遇到问题：
 
-1. 检查 GPUI_SETUP.md 和 XCODE_LICENSE.md
+1. 检查 GPUI_SETUP.md 和 docs/xcode-setup.md
 2. 查看 cargo build 的详细输出（`-vv` 参数）
 3. 在 GPUI 或 Zed 仓库搜索类似问题
 4. 提交 issue 到项目仓库

@@ -135,7 +135,7 @@ Tabby-Rust/
 - ✅ PROGRESS.md - 进度报告
 - ✅ TASKS.md - 任务清单
 - ✅ GPUI_SETUP.md - GPUI 设置指南
-- ✅ XCODE_LICENSE.md - Xcode 许可证指南
+- ✅ docs/xcode-setup.md - Xcode 许可证指南
 - ✅ METAL_COMPILER_GUIDE.md - Metal 编译指南
 - ✅ AGENTS.md - 架构和编码规范
 

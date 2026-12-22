@@ -48,7 +48,13 @@ $Zip = Join-Path $Dist "rabby-terminal-windows-$Arch.zip"
 if (Test-Path $Zip) {
     Remove-Item $Zip -Force
 }
-Compress-Archive -Path $Binary -DestinationPath $Zip -Force
+$ZipItems = @(
+    $Binary,
+    (Join-Path $RootDir "LICENSE"),
+    (Join-Path $RootDir "NOTICE"),
+    (Join-Path $RootDir "THIRD-PARTY-LICENSES.md")
+)
+Compress-Archive -Path $ZipItems -DestinationPath $Zip -Force
 
 function Find-Iscc {
     $command = Get-Command iscc -ErrorAction SilentlyContinue
@@ -74,6 +80,8 @@ if ($Iscc) {
     $IssScript = Join-Path $RootDir "scripts\ci\windows-installer.iss"
     $Icon = Join-Path $RootDir "assets\icons\app\icon.ico"
     $License = Join-Path $RootDir "LICENSE"
+    $Notice = Join-Path $RootDir "NOTICE"
+    $ThirdParty = Join-Path $RootDir "THIRD-PARTY-LICENSES.md"
     $IsccArgs = @(
         "/Qp",
         "/O$Dist",
@@ -83,6 +91,8 @@ if ($Iscc) {
         "/DBINARY=$Binary",
         "/DICON=$Icon",
         "/DLICENSEFILE=$License",
+        "/DNOTICEFILE=$Notice",
+        "/DTHIRDPARTYFILE=$ThirdParty",
         $IssScript
     )
     & $Iscc @IsccArgs

@@ -46,7 +46,7 @@ package_arch() {
 
   cp "$binary" "$app/Contents/MacOS/rabby-terminal"
   chmod 755 "$app/Contents/MacOS/rabby-terminal"
-  cp LICENSE NOTICE "$app/Contents/Resources/"
+  cp LICENSE NOTICE THIRD-PARTY-LICENSES.md "$app/Contents/Resources/"
   cp "$ROOT_DIR/assets/icons/app/icon.icns" "$app/Contents/Resources/AppIcon.icns"
 
   cat > "$app/Contents/Info.plist" <<EOF

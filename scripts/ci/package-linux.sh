@@ -53,7 +53,7 @@ BIN="$ROOT_DIR/target/release/rabby-terminal"
 strip "$BIN" 2>/dev/null || true
 
 cp "$BIN" "$TAR_DIR/rabby-terminal"
-cp README.md LICENSE NOTICE "$TAR_DIR/"
+cp README.md LICENSE NOTICE THIRD-PARTY-LICENSES.md "$TAR_DIR/"
 tar -czf "$DIST/rabby-terminal-linux-$ARCH.tar.gz" -C "$STAGE" "rabby-terminal-linux-$ARCH"
 
 mkdir -p \
@@ -64,7 +64,7 @@ mkdir -p \
 cp "$BIN" "$DEB_ROOT/usr/bin/rabby-terminal"
 chmod 755 "$DEB_ROOT/usr/bin/rabby-terminal"
 cp LICENSE "$DEB_ROOT/usr/share/doc/rabby-terminal/copyright"
-cp README.md NOTICE "$DEB_ROOT/usr/share/doc/rabby-terminal/"
+cp README.md NOTICE THIRD-PARTY-LICENSES.md "$DEB_ROOT/usr/share/doc/rabby-terminal/"
 
 for size in 16 32 48 64 128 256 512; do
   icon_dir="$DEB_ROOT/usr/share/icons/hicolor/${size}x${size}/apps"

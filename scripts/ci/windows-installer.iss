@@ -6,8 +6,10 @@
 ;   ARCH          x64 | arm64
 ;   BINARY        path to rabby-terminal.exe
 ;   ICON          path to icon.ico
-; Optional define:
-;   LICENSEFILE   path to LICENSE (shows a license page and installs LICENSE.txt)
+; Optional defines:
+;   LICENSEFILE      path to LICENSE (shows a license page and installs LICENSE.txt)
+;   NOTICEFILE       path to NOTICE (installed as NOTICE.txt)
+;   THIRDPARTYFILE   path to THIRD-PARTY-LICENSES.md (installed as THIRD-PARTY-LICENSES.txt)
 
 #ifndef VERSION
   #define VERSION "0.1.0"
@@ -23,6 +25,12 @@
 #endif
 #ifndef LICENSEFILE
   #define LICENSEFILE ""
+#endif
+#ifndef NOTICEFILE
+  #define NOTICEFILE ""
+#endif
+#ifndef THIRDPARTYFILE
+  #define THIRDPARTYFILE ""
 #endif
 
 #define AppName "Rabby Terminal"
@@ -97,6 +105,12 @@ Source: "{#ICON}"; DestDir: "{app}"; DestName: "rabby-terminal.ico"; Flags: igno
 #if LICENSEFILE != ""
 Source: "{#LICENSEFILE}"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 #endif
+#if NOTICEFILE != ""
+Source: "{#NOTICEFILE}"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
+#endif
+#if THIRDPARTYFILE != ""
+Source: "{#THIRDPARTYFILE}"; DestDir: "{app}"; DestName: "THIRD-PARTY-LICENSES.txt"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
@@ -113,3 +127,5 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 [UninstallDelete]
 Type: files; Name: "{app}\rabby-terminal.ico"
 Type: files; Name: "{app}\LICENSE.txt"
+Type: files; Name: "{app}\NOTICE.txt"
+Type: files; Name: "{app}\THIRD-PARTY-LICENSES.txt"

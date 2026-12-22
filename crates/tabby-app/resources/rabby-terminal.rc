@@ -25,7 +25,7 @@ BEGIN
             VALUE "FileDescription", "Rabby Terminal\0"
             VALUE "FileVersion", "0.1.0\0"
             VALUE "InternalName", "rabby-terminal\0"
-            VALUE "LegalCopyright", "Copyright (c) 2024 Tabby-Rust Contributors\0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 chenfengly\0"
             VALUE "OriginalFilename", "rabby-terminal.exe\0"
             VALUE "ProductName", "Rabby Terminal\0"
             VALUE "ProductVersion", "0.1.0\0"

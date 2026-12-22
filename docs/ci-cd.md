@@ -8,7 +8,7 @@
 
 | 阶段 | 作业 | 触发条件 | 产物 |
 | --- | --- | --- | --- |
-| `check` | `check:linux` | MR / 分支 / 手动 Web 触发 | `cargo fmt --check`、`clippy`、`cargo test`（当前 `allow_failure: true`） |
+| `check` | `check:linux` | MR / 分支 / 手动 Web 触发 | `cargo fmt --check`、`clippy`、`cargo test`、`cargo deny check licenses`（当前 `allow_failure: true`） |
 | `package` | `package:linux:x86_64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-linux-x86_64.tar.gz`、`rabby-terminal-linux-amd64.deb` |
 | `package` | `package:linux:arm64` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-linux-aarch64.tar.gz`、`rabby-terminal-linux-arm64.deb` |
 | `package` | `package:macos` | `v*` 标签 / 手动 Web 触发 | `rabby-terminal-macos-arm64.dmg` / `.zip`、`rabby-terminal-macos-x86_64.dmg` / `.zip`（arm64 与 x86_64 分开打包） |

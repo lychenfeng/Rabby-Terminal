@@ -1,13 +1,73 @@
 Rabby Terminal
-Copyright (c) 2024 Rabby Terminal Contributors
+Copyright (c) 2026 chenfengly
 
-This product includes software developed at:
-- Tabby (https://github.com/Eugeny/tabby) - Original terminal emulator
-  Licensed under MIT License
+This product is licensed under the MIT License (see LICENSE).
 
-This project uses the following third-party components:
-- GPUI (https://github.com/zed-industries/zed) - Apache-2.0
+This product is an independent Rust rewrite inspired by the design and
+features of Tabby (https://github.com/Eugeny/tabby), the original terminal
+emulator, Copyright (c) 2017 Tabby Developers, licensed under the MIT License:
+
+---
+MIT License
+
+Copyright (c) 2017 Tabby Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+---
+
+Principal third-party components:
+
+- GPUI Kit (https://github.com/longbridge/gpui-kit) - Apache-2.0
+  Copyright 2024 - 2026 Longbridge (includes gpui-kit, gpui-kit-assets and
+  gpui-component)
+- GPUI (https://github.com/zed-industries/gpui) - Apache-2.0
+- Lucide icons (https://lucide.dev), bundled through gpui-kit-assets - ISC
+  Copyright (c) 2026 Lucide Icons and Contributors; portions are derived from
+  Feather (https://feathericons.com), MIT
 - alacritty_terminal (https://github.com/alacritty/alacritty) - Apache-2.0
+- vte (https://github.com/alacritty/vte) - Apache-2.0 OR MIT
+- russh / russh-keys (https://github.com/warp-tech/russh) - Apache-2.0
+- russh-sftp (https://github.com/AspectUnk/russh-sftp) - Apache-2.0
 - portable-pty (https://github.com/wezterm/wezterm) - MIT
-- russh (https://github.com/wormi4ok/russh) - Apache-2.0
-- Simple Icons (https://simpleicons.org) - CC0 1.0 (operating system icons in assets/icons/os)
+- tokio (https://github.com/tokio-rs/tokio) - MIT
+- serde / serde_json / serde_yaml - MIT OR Apache-2.0
+- rmcp (https://github.com/modelcontextprotocol/rust-sdk) - Apache-2.0
+- serialport (https://github.com/serialport/serialport-rs) - MPL-2.0
+- keyring (https://github.com/open-source-cooperative/keyring-rs) - MIT OR Apache-2.0
+- reqwest (https://github.com/seanmonstar/reqwest) - MIT OR Apache-2.0
+- rust-s3 (https://github.com/durch/rust-s3) - MIT
+- self_update (https://github.com/jaemk/self_update) - MIT
+- tray-icon (https://github.com/tauri-apps/tray-icon) - MIT OR Apache-2.0
+- notify-rust (https://github.com/hoodie/notify-rust) - MIT OR Apache-2.0
+- Simple Icons (https://simpleicons.org) - CC0-1.0 (operating system icons in
+  assets/icons/os)
+- Inno Setup Simplified Chinese translation by Zhenghan Yang (Kira)
+  (https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation) -
+  used for Windows installer localization (scripts/ci/inno/ChineseSimplified.isl)
+
+Notes:
+
+- Dependencies licensed under MPL-2.0 (including serialport and its transitive
+  dependencies) are used unmodified. The MPL-2.0 license text is reproduced in
+  THIRD-PARTY-LICENSES.md.
+- THIRD-PARTY-LICENSES.md lists every external Cargo dependency and reproduces
+  its license text and copyright notices, including the full Apache License 2.0
+  text required by Apache-2.0 section 4.
+- MIT, Apache-2.0 and other license texts are available in LICENSE,
+  THIRD-PARTY-LICENSES.md and in the source repository.
