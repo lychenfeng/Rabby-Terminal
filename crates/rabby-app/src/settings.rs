@@ -27,7 +27,7 @@ use rabby_settings::{AppSettings, SettingsManager};
 
 use crate::account_service::{self, AccountVault};
 use crate::choice::Choice;
-use crate::password_ime::PasswordImeBinding;
+use crate::password_ime::{PasswordImeBinding, PasswordImeSwitch};
 use crate::sync_service::{self, SyncAction, SyncCredentials};
 
 /// A sync request emitted by the settings view for the app to execute.
@@ -147,6 +147,8 @@ pub struct SettingsView {
     sync_warning: Option<String>,
     /// Sync form fields, one input per possible backend field.
     sync_inputs: Vec<Entity<InputState>>,
+    /// Whether each sync input currently holds a secret value (drives the IME lock).
+    sync_secret_switches: Vec<PasswordImeSwitch>,
     loading_sync_fields: bool,
     /// Select controls for the simple preference rows.
     theme_select: Entity<StringSelect>,
@@ -345,8 +347,10 @@ impl SettingsView {
         });
 
         let mut sync_inputs = Vec::new();
+        let mut sync_secret_switches = Vec::new();
         for _ in 0..8 {
             sync_inputs.push(cx.new(|cx| InputState::new(window, cx)));
+            sync_secret_switches.push(PasswordImeSwitch::new(false));
         }
 
         let vault_password_input = cx.new(|cx| {
@@ -440,6 +444,7 @@ impl SettingsView {
             sync_busy: false,
             sync_warning: None,
             sync_inputs,
+            sync_secret_switches,
             loading_sync_fields: false,
             theme_select,
             tab_position_select,
@@ -477,7 +482,16 @@ impl SettingsView {
 
         let vault_ime = PasswordImeBinding::bind(&view.vault_password_input, window, cx);
         let secret_ime = PasswordImeBinding::bind(&view.account_secret_input, window, cx);
-        view.password_ime = vec![vault_ime, secret_ime];
+        let mut password_ime = vec![vault_ime, secret_ime];
+        for (input, switch) in view.sync_inputs.iter().zip(&view.sync_secret_switches) {
+            password_ime.push(PasswordImeBinding::bind_with_switch(
+                input,
+                window,
+                cx,
+                switch.clone(),
+            ));
+        }
+        view.password_ime = password_ime;
 
         if let Some(password) = dev_master_password.clone() {
             if view.account_vault.file_exists() {
@@ -2246,6 +2260,9 @@ impl SettingsView {
         }
         self.loading_sync_fields = true;
         for (index, (value, placeholder, secret)) in data.into_iter().enumerate() {
+            if let Some(switch) = self.sync_secret_switches.get(index) {
+                switch.set(secret);
+            }
             let input = self.sync_inputs[index].clone();
             input.update(cx, |state, cx| {
                 state.set_placeholder(placeholder, window, cx);
@@ -2338,6 +2355,12 @@ impl SettingsView {
 
         let mut fields = v_flex().gap_3();
         for index in 0..field_count {
+            let input = Input::new(&self.sync_inputs[index]);
+            let input = if self.sync_field_is_secret(index) {
+                input.mask_toggle().content_type(InputContentType::Password)
+            } else {
+                input
+            };
             fields = fields.child(
                 v_flex()
                     .gap_1()
@@ -2347,7 +2370,7 @@ impl SettingsView {
                             .text_xs()
                             .text_color(cx.theme().muted_foreground),
                     )
-                    .child(Input::new(&self.sync_inputs[index])),
+                    .child(input),
             );
         }
 

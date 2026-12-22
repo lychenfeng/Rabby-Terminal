@@ -10,6 +10,29 @@
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, Entity, Subscription, Window};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// Shared switch deciding whether a bound input currently behaves as a
+/// password field. Dynamic fields, such as the sync credentials whose secrecy
+/// depends on the selected backend, flip it at runtime.
+#[derive(Clone)]
+pub(crate) struct PasswordImeSwitch(Rc<Cell<bool>>);
+
+impl PasswordImeSwitch {
+    pub(crate) fn new(active: bool) -> Self {
+        Self(Rc::new(Cell::new(active)))
+    }
+
+    pub(crate) fn set(&self, active: bool) {
+        self.0.set(active);
+    }
+
+    #[allow(dead_code)]
+    fn get(&self) -> bool {
+        self.0.get()
+    }
+}
 
 /// Keeps the IME unavailable while a password input has focus.
 pub(crate) struct PasswordImeBinding {
@@ -23,15 +46,25 @@ impl PasswordImeBinding {
     /// The returned binding must be kept alive for as long as the input can be
     /// focused (dropping it removes the focus listeners).
     pub(crate) fn bind(input: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Self {
+        Self::bind_with_switch(input, window, cx, PasswordImeSwitch::new(true))
+    }
+
+    /// Bind an input whose password status is controlled by `switch`.
+    pub(crate) fn bind_with_switch(
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut App,
+        switch: PasswordImeSwitch,
+    ) -> Self {
         #[cfg(target_os = "windows")]
         {
             Self {
-                subscriptions: imp::bind(input, window, cx),
+                subscriptions: imp::bind(input, window, cx, switch),
             }
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (input, window, cx);
+            let _ = (input, window, cx, switch);
             Self {
                 subscriptions: Vec::new(),
             }
@@ -50,10 +83,15 @@ mod imp {
         ImmAssociateContext, ImmAssociateContextEx, HIMC, IACE_DEFAULT,
     };
 
+    struct PasswordFocus {
+        handle: WeakFocusHandle,
+        switch: PasswordImeSwitch,
+    }
+
     thread_local! {
         /// Focus handles of all password inputs on the UI thread, used to tell
         /// whether focus moved from one password input directly to another.
-        static PASSWORD_FOCUSES: RefCell<Vec<WeakFocusHandle>> = const { RefCell::new(Vec::new()) };
+        static PASSWORD_FOCUSES: RefCell<Vec<PasswordFocus>> = const { RefCell::new(Vec::new()) };
         /// The IME context detached for a focused password input, together
         /// with the window it belonged to. Restoring the original handle keeps
         /// the user's input method and its Chinese/English mode intact.
@@ -64,18 +102,28 @@ mod imp {
         input: &Entity<InputState>,
         window: &mut Window,
         cx: &mut App,
+        switch: PasswordImeSwitch,
     ) -> Vec<Subscription> {
         let focus_handle = input.focus_handle(cx);
-        PASSWORD_FOCUSES.with(|focuses| focuses.borrow_mut().push(focus_handle.downgrade()));
+        PASSWORD_FOCUSES.with(|focuses| {
+            focuses.borrow_mut().push(PasswordFocus {
+                handle: focus_handle.downgrade(),
+                switch: switch.clone(),
+            });
+        });
 
         let reassert_handle = focus_handle.clone();
+        let focus_in_switch = switch.clone();
         let focus_in = window.on_focus_in(&focus_handle, cx, move |window, _cx| {
+            if !focus_in_switch.get() {
+                return;
+            }
             set_ime_enabled(window, false);
             // GPUI re-associates the IME context after a draw whenever the
             // window gains its first focused text input, which can undo the
             // detachment from the focus listener. Re-assert it over the next
             // frames so the platform's sync settles on the detached context.
-            reassert_frames(window, &reassert_handle, 2);
+            reassert_frames(window, &reassert_handle, 2, focus_in_switch.clone());
         });
 
         let focus_out = window.on_focus_out(&focus_handle, cx, move |_, window, _cx| {
@@ -87,28 +135,36 @@ mod imp {
         vec![focus_in, focus_out]
     }
 
-    fn reassert_frames(window: &mut Window, focus_handle: &FocusHandle, remaining: u8) {
+    fn reassert_frames(
+        window: &mut Window,
+        focus_handle: &FocusHandle,
+        remaining: u8,
+        switch: PasswordImeSwitch,
+    ) {
         if remaining == 0 {
             return;
         }
         let focus_handle = focus_handle.clone();
         window.on_next_frame(move |window, _cx| {
-            if !focus_handle.is_focused(window) {
+            if !switch.get() || !focus_handle.is_focused(window) {
                 return;
             }
             set_ime_enabled(window, false);
-            reassert_frames(window, &focus_handle, remaining - 1);
+            reassert_frames(window, &focus_handle, remaining - 1, switch.clone());
         });
     }
 
     fn password_input_focused(window: &Window) -> bool {
         PASSWORD_FOCUSES.with(|focuses| {
             let mut focuses = focuses.borrow_mut();
-            focuses.retain(|weak| weak.upgrade().is_some());
-            focuses
-                .iter()
-                .filter_map(WeakFocusHandle::upgrade)
-                .any(|handle| handle.is_focused(window))
+            focuses.retain(|focus| focus.handle.upgrade().is_some());
+            focuses.iter().any(|focus| {
+                focus.switch.get()
+                    && focus
+                        .handle
+                        .upgrade()
+                        .is_some_and(|handle| handle.is_focused(window))
+            })
         })
     }
 
@@ -119,20 +175,13 @@ mod imp {
         if enabled {
             let saved = DETACHED_IME.with(|state| state.borrow_mut().take());
             match saved {
-                Some((saved_hwnd, context)) if !context.is_invalid() => {
-                    unsafe {
-                        ImmAssociateContext(saved_hwnd, context);
-                    }
-                }
-                Some((saved_hwnd, _)) => {
-                    unsafe {
-                        let _ = ImmAssociateContextEx(
-                            saved_hwnd,
-                            HIMC(std::ptr::null_mut()),
-                            IACE_DEFAULT,
-                        );
-                    }
-                }
+                Some((saved_hwnd, context)) if !context.is_invalid() => unsafe {
+                    ImmAssociateContext(saved_hwnd, context);
+                },
+                Some((saved_hwnd, _)) => unsafe {
+                    let _ =
+                        ImmAssociateContextEx(saved_hwnd, HIMC(std::ptr::null_mut()), IACE_DEFAULT);
+                },
                 None => {}
             }
         } else {
