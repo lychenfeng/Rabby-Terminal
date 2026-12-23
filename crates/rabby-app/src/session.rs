@@ -467,7 +467,7 @@ impl SharedSshConnection {
         session.open_shell(cols, rows).await
     }
 
-    async fn start_local_forward(
+    async fn start_forward(
         &self,
         forward: rabby_ssh::PortForward,
     ) -> Result<rabby_ssh::ForwardSession> {
@@ -476,7 +476,7 @@ impl SharedSshConnection {
         let Some(session) = guard.as_ref() else {
             anyhow::bail!("{}", t!("session.error.reuse_unavailable"));
         };
-        session.start_local_forward(forward).await
+        session.start_forward(forward).await
     }
 
     /// Open an SFTP subsystem channel on the shared connection.
@@ -576,7 +576,7 @@ pub fn run_ssh_session(
         if !reuse_only {
             for spec in &config.local_forwards {
                 let result = match rabby_ssh::parse_forward_spec(spec) {
-                    Ok(forward) => shared.start_local_forward(forward).await,
+                    Ok(forward) => shared.start_forward(forward).await,
                     Err(error) => Err(error),
                 };
                 match result {

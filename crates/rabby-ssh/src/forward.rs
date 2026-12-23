@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use russh::client::Handle;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::client::SshHandler;
@@ -117,6 +118,47 @@ impl ForwardSession {
         Ok(Self { handles })
     }
 
+    /// Start a dynamic SOCKS5 forward: listen locally and tunnel each
+    /// CONNECT request through the SSH connection.
+    pub async fn start_dynamic(
+        handle: Arc<Handle<SshHandler>>,
+        forward: PortForward,
+    ) -> Result<Self> {
+        let listener = TcpListener::bind((forward.bind_host.as_str(), forward.bind_port))
+            .await
+            .with_context(|| {
+                format!(
+                    "Failed to bind local port {}:{}",
+                    forward.bind_host, forward.bind_port
+                )
+            })?;
+        let handle_clone = handle.clone();
+        let handles = vec![tokio::spawn(async move {
+            loop {
+                match listener.accept().await {
+                    Ok((stream, _addr)) => {
+                        let handle = handle_clone.clone();
+                        tokio::spawn(async move {
+                            if let Err(error) = socks5_connection(handle, stream).await {
+                                tracing::debug!("SOCKS5 forward error: {error:#}");
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        tracing::error!("SOCKS5 accept error: {error}");
+                        break;
+                    }
+                }
+            }
+        })];
+        tracing::info!(
+            "Dynamic SOCKS5 forward on {}:{}",
+            forward.bind_host,
+            forward.bind_port
+        );
+        Ok(Self { handles })
+    }
+
     /// Stop all forwarding tasks.
     pub fn stop(&mut self) {
         for handle in self.handles.drain(..) {
@@ -153,13 +195,105 @@ async fn forward_connection(
     Ok(())
 }
 
+async fn socks5_connection(handle: Arc<Handle<SshHandler>>, mut stream: TcpStream) -> Result<()> {
+    let mut greeting = [0u8; 2];
+    stream
+        .read_exact(&mut greeting)
+        .await
+        .context("SOCKS5: failed to read greeting")?;
+    if greeting[0] != 5 {
+        anyhow::bail!("SOCKS5: unsupported version {}", greeting[0]);
+    }
+    let mut methods = vec![0u8; greeting[1] as usize];
+    stream
+        .read_exact(&mut methods)
+        .await
+        .context("SOCKS5: failed to read methods")?;
+    if !methods.contains(&0x00) {
+        let _ = stream.write_all(&[5, 0xff]).await;
+        anyhow::bail!("SOCKS5: client does not offer no-auth method");
+    }
+    stream
+        .write_all(&[5, 0x00])
+        .await
+        .context("SOCKS5: failed to send method reply")?;
+
+    let mut request = [0u8; 4];
+    stream
+        .read_exact(&mut request)
+        .await
+        .context("SOCKS5: failed to read request")?;
+    if request[0] != 5 {
+        anyhow::bail!("SOCKS5: unsupported request version {}", request[0]);
+    }
+    if request[1] != 1 {
+        let _ = stream.write_all(&[5, 0x07, 0, 1, 0, 0, 0, 0, 0, 0]).await;
+        anyhow::bail!("SOCKS5: only CONNECT is supported");
+    }
+    let target_host = match request[3] {
+        1 => {
+            let mut addr = [0u8; 4];
+            stream.read_exact(&mut addr).await?;
+            std::net::Ipv4Addr::from(addr).to_string()
+        }
+        3 => {
+            let mut length = [0u8; 1];
+            stream.read_exact(&mut length).await?;
+            let mut domain = vec![0u8; length[0] as usize];
+            stream.read_exact(&mut domain).await?;
+            String::from_utf8(domain).context("SOCKS5: invalid domain name")?
+        }
+        4 => {
+            let mut addr = [0u8; 16];
+            stream.read_exact(&mut addr).await?;
+            std::net::Ipv6Addr::from(addr).to_string()
+        }
+        other => {
+            let _ = stream.write_all(&[5, 0x08, 0, 1, 0, 0, 0, 0, 0, 0]).await;
+            anyhow::bail!("SOCKS5: unsupported address type {other}");
+        }
+    };
+    let mut port = [0u8; 2];
+    stream.read_exact(&mut port).await?;
+    let target_port = u16::from_be_bytes(port);
+
+    let channel = match handle
+        .channel_open_direct_tcpip(target_host.clone(), target_port as u32, "127.0.0.1", 0)
+        .await
+    {
+        Ok(channel) => channel,
+        Err(error) => {
+            let _ = stream.write_all(&[5, 0x01, 0, 1, 0, 0, 0, 0, 0, 0]).await;
+            return Err(error).context("SOCKS5: failed to open direct-tcpip channel");
+        }
+    };
+    stream
+        .write_all(&[5, 0x00, 0, 1, 0, 0, 0, 0, 0, 0])
+        .await
+        .context("SOCKS5: failed to send connect reply")?;
+    let mut channel_stream = channel.into_stream();
+    tokio::io::copy_bidirectional(&mut stream, &mut channel_stream)
+        .await
+        .context("SOCKS5: forwarding failed")?;
+    Ok(())
+}
+
 /// Parse a forward specification string like "8080:localhost:80" or "L 8080:localhost:80".
 pub fn parse_forward_spec(spec: &str) -> Result<PortForward> {
     let spec = spec.trim();
 
-    // Only local forwards are implemented; reject explicit remote/dynamic specs.
-    if spec.starts_with("R ") || spec.starts_with("D ") {
-        anyhow::bail!("Only local port forwards are supported");
+    if let Some(rest) = spec.strip_prefix("D ").or_else(|| spec.strip_prefix("d ")) {
+        let port: u16 = rest
+            .trim()
+            .parse()
+            .with_context(|| format!("Invalid SOCKS port: {rest}"))?;
+        if port == 0 {
+            anyhow::bail!("SOCKS port must be non-zero");
+        }
+        return Ok(PortForward::dynamic(port));
+    }
+    if spec.starts_with("R ") || spec.starts_with("r ") {
+        anyhow::bail!("Remote port forwarding is not supported");
     }
     // Strip leading direction indicator if present.
     let spec = spec.strip_prefix("L ").unwrap_or(spec);
@@ -233,7 +367,10 @@ mod tests {
         assert!(parse_forward_spec("8080:localhost").is_err());
         assert!(parse_forward_spec("abc:localhost:80").is_err());
         assert!(parse_forward_spec("R 8080:localhost:80").is_err());
-        assert!(parse_forward_spec("D 1080").is_err());
+        let dynamic = parse_forward_spec("D 1080").unwrap();
+        assert_eq!(dynamic.direction, ForwardDirection::Dynamic);
+        assert_eq!(dynamic.bind_port, 1080);
+        assert!(parse_forward_spec("D 0").is_err());
     }
 
     #[test]

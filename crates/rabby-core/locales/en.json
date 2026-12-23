@@ -261,7 +261,7 @@
         "flow_control": "Flow control",
         "jump_host": "Jump host (optional)",
         "login_script": "Login script (optional)",
-        "local_forwards": "Local port forwards (optional)"
+        "local_forwards": "Port forwards (optional)"
       },
       "placeholder": {
         "name": "Same as host by default",
@@ -274,7 +274,7 @@
         "baud_rate": "115200",
         "jump_host": "user@bastion.example.com:22",
         "login_script": "Commands run after login (one per line)",
-        "local_forwards": "One per line: bind_port:target_host:target_port"
+        "local_forwards": "One per line: bind_port:target_host:target_port, or D local_port for SOCKS5"
       },
       "form_title_edit": "Edit SSH connection",
       "form_title_new": "New SSH connection",

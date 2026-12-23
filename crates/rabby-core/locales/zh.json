@@ -261,7 +261,7 @@
         "flow_control": "流控",
         "jump_host": "跳板机（可选）",
         "login_script": "登录脚本（可选）",
-        "local_forwards": "本地端口转发（可选）"
+        "local_forwards": "端口转发（可选）"
       },
       "placeholder": {
         "name": "默认与主机相同",
@@ -274,7 +274,7 @@
         "baud_rate": "115200",
         "jump_host": "user@bastion.example.com:22",
         "login_script": "登录后自动执行的命令（每行一条）",
-        "local_forwards": "每行一条：本地端口:目标主机:目标端口"
+        "local_forwards": "每行一条：本地端口:目标主机:目标端口，或 D 本地端口 开启 SOCKS5"
       },
       "form_title_edit": "编辑 SSH 连接",
       "form_title_new": "新建 SSH 连接",

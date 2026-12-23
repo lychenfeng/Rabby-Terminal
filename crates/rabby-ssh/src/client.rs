@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::algorithms::AlgorithmPrefs;
-use crate::forward::{ForwardSession, PortForward};
+use crate::forward::{ForwardDirection, ForwardSession, PortForward};
 use crate::known_hosts::KnownHosts;
 use crate::sftp::SftpClient;
 
@@ -973,6 +973,19 @@ impl SshSession {
     /// Start a local port forward over this session's connection.
     pub async fn start_local_forward(&self, forward: PortForward) -> Result<ForwardSession> {
         ForwardSession::start_local(self.handle.clone(), forward).await
+    }
+
+    /// Start a port forward (local or dynamic SOCKS5) over this session.
+    pub async fn start_forward(&self, forward: PortForward) -> Result<ForwardSession> {
+        match forward.direction {
+            ForwardDirection::Local => self.start_local_forward(forward).await,
+            ForwardDirection::Dynamic => {
+                ForwardSession::start_dynamic(self.handle.clone(), forward).await
+            }
+            ForwardDirection::Remote => {
+                anyhow::bail!("Remote port forwarding is not supported")
+            }
+        }
     }
 
     pub(crate) async fn authenticate(
