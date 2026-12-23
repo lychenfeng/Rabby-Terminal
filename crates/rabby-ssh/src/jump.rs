@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use std::sync::{Arc, Mutex};
 
-use crate::client::{SshCredentials, SshSession};
+use crate::client::{SshConnectOptions, SshCredentials, SshSession};
 use crate::known_hosts::KnownHosts;
 
 /// A jump host (bastion) configuration.
@@ -26,24 +26,50 @@ pub async fn connect_via_jumps(
     target_credentials: SshCredentials,
     known_hosts: Arc<Mutex<KnownHosts>>,
 ) -> Result<SshSession> {
+    connect_via_jumps_with_options(
+        jumps,
+        target_host,
+        target_port,
+        target_user,
+        target_credentials,
+        known_hosts,
+        &SshConnectOptions::default(),
+    )
+    .await
+}
+
+/// Like [`connect_via_jumps`], using explicit connection options for every
+/// hop (known_hosts path, compression).
+#[allow(clippy::too_many_arguments)]
+pub async fn connect_via_jumps_with_options(
+    jumps: &[JumpHost],
+    target_host: &str,
+    target_port: u16,
+    target_user: &str,
+    target_credentials: SshCredentials,
+    known_hosts: Arc<Mutex<KnownHosts>>,
+    options: &SshConnectOptions,
+) -> Result<SshSession> {
     let Some(first) = jumps.first() else {
-        return SshSession::connect(
+        return SshSession::connect_accepting_new_hosts_with_options(
             target_host,
             target_port,
             target_user,
             target_credentials,
             known_hosts,
+            options,
         )
         .await
         .map_err(|error| error.into_anyhow());
     };
 
-    let mut current = SshSession::connect_accepting_new_hosts(
+    let mut current = SshSession::connect_accepting_new_hosts_with_options(
         &first.host,
         first.port,
         &first.user,
         first.credentials.clone(),
         known_hosts.clone(),
+        options,
     )
     .await
     .map_err(|error| error.into_anyhow())
@@ -56,7 +82,7 @@ pub async fn connect_via_jumps(
 
     for next in &jumps[1..] {
         let channel = current.open_direct_tcpip(&next.host, next.port).await?;
-        let mut session = SshSession::connect_over_stream(
+        let mut session = SshSession::connect_over_stream_with_options(
             &next.host,
             next.port,
             &next.user,
@@ -64,6 +90,7 @@ pub async fn connect_via_jumps(
             known_hosts.clone(),
             channel.into_stream(),
             true,
+            options,
         )
         .await
         .with_context(|| format!("Failed to connect to jump host {}:{}", next.host, next.port))?;
@@ -72,7 +99,7 @@ pub async fn connect_via_jumps(
     }
 
     let channel = current.open_direct_tcpip(target_host, target_port).await?;
-    let mut target = SshSession::connect_over_stream(
+    let mut target = SshSession::connect_over_stream_with_options(
         target_host,
         target_port,
         target_user,
@@ -80,6 +107,7 @@ pub async fn connect_via_jumps(
         known_hosts,
         channel.into_stream(),
         true,
+        options,
     )
     .await
     .with_context(|| {
@@ -105,6 +133,29 @@ pub async fn connect_through_jump(
         target_user,
         target_credentials,
         known_hosts,
+    )
+    .await
+}
+
+/// Like [`connect_through_jump`], using explicit connection options.
+#[allow(clippy::too_many_arguments)]
+pub async fn connect_through_jump_with_options(
+    jump: &JumpHost,
+    target_host: &str,
+    target_port: u16,
+    target_user: &str,
+    target_credentials: SshCredentials,
+    known_hosts: Arc<Mutex<KnownHosts>>,
+    options: &SshConnectOptions,
+) -> Result<SshSession> {
+    connect_via_jumps_with_options(
+        std::slice::from_ref(jump),
+        target_host,
+        target_port,
+        target_user,
+        target_credentials,
+        known_hosts,
+        options,
     )
     .await
 }

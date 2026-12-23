@@ -11,6 +11,46 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use crate::known_hosts::KnownHosts;
 use crate::sftp::SftpClient;
 
+/// Optional connection settings shared by direct, jump-host, and SFTP
+/// sessions.
+#[derive(Debug, Clone, Default)]
+pub struct SshConnectOptions {
+    /// Path to the `known_hosts` file; defaults to `~/.ssh/known_hosts`.
+    pub known_hosts_path: Option<std::path::PathBuf>,
+    /// Request zlib compression when the server supports it.
+    pub compression: bool,
+}
+
+fn build_config(options: &SshConnectOptions) -> SshConfig {
+    let mut config = SshConfig {
+        keepalive_interval: Some(Duration::from_secs(30)),
+        inactivity_timeout: Some(Duration::from_secs(300)),
+        ..Default::default()
+    };
+    if options.compression {
+        config.preferred.compression = std::borrow::Cow::Owned(vec![
+            russh::compression::ZLIB,
+            russh::compression::ZLIB_LEGACY,
+        ]);
+    }
+    config
+}
+
+fn handler_with_options(
+    known_hosts: Arc<Mutex<KnownHosts>>,
+    host: &str,
+    port: u16,
+    accept_new_hosts: bool,
+    options: &SshConnectOptions,
+) -> SshHandler {
+    let mut handler = SshHandler::new(known_hosts, host.to_string(), port)
+        .with_accept_new_hosts(accept_new_hosts);
+    if let Some(path) = &options.known_hosts_path {
+        handler = handler.with_known_hosts_path(path.clone());
+    }
+    handler
+}
+
 /// How a host's public key is checked against `known_hosts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostKeyPolicy {
@@ -270,6 +310,16 @@ pub fn parse_openssh_public_key(line: &str) -> Result<PublicKey> {
 pub fn replace_known_host_key(host: &str, port: u16, new_key: &PublicKey) -> Result<usize> {
     let known_hosts_path = known_hosts_file_for(host);
     replace_known_host_key_in(&known_hosts_path, host, port, new_key)
+}
+
+/// Replace the recorded key(s) in an explicit `known_hosts` file.
+pub fn replace_known_host_key_at(
+    known_hosts_path: &std::path::Path,
+    host: &str,
+    port: u16,
+    new_key: &PublicKey,
+) -> Result<usize> {
+    replace_known_host_key_in(known_hosts_path, host, port, new_key)
 }
 
 /// [`replace_known_host_key`] against an explicit known_hosts path (testable).
@@ -539,7 +589,16 @@ impl SshSession {
         credentials: SshCredentials,
         known_hosts: Arc<Mutex<KnownHosts>>,
     ) -> std::result::Result<Self, SshConnectError> {
-        Self::connect_with_options(host, port, user, credentials, known_hosts, false).await
+        Self::connect_with_options(
+            host,
+            port,
+            user,
+            credentials,
+            known_hosts,
+            false,
+            &SshConnectOptions::default(),
+        )
+        .await
     }
 
     /// Connect to an SSH server, trusting and recording hosts that are not
@@ -552,7 +611,28 @@ impl SshSession {
         credentials: SshCredentials,
         known_hosts: Arc<Mutex<KnownHosts>>,
     ) -> std::result::Result<Self, SshConnectError> {
-        Self::connect_with_options(host, port, user, credentials, known_hosts, true).await
+        Self::connect_accepting_new_hosts_with_options(
+            host,
+            port,
+            user,
+            credentials,
+            known_hosts,
+            &SshConnectOptions::default(),
+        )
+        .await
+    }
+
+    /// Like [`Self::connect_accepting_new_hosts`], using an explicit
+    /// `known_hosts` path and optional compression.
+    pub async fn connect_accepting_new_hosts_with_options(
+        host: &str,
+        port: u16,
+        user: &str,
+        credentials: SshCredentials,
+        known_hosts: Arc<Mutex<KnownHosts>>,
+        options: &SshConnectOptions,
+    ) -> std::result::Result<Self, SshConnectError> {
+        Self::connect_with_options(host, port, user, credentials, known_hosts, true, options).await
     }
 
     async fn connect_with_options(
@@ -562,12 +642,9 @@ impl SshSession {
         credentials: SshCredentials,
         known_hosts: Arc<Mutex<KnownHosts>>,
         accept_new_hosts: bool,
+        options: &SshConnectOptions,
     ) -> std::result::Result<Self, SshConnectError> {
-        let config = SshConfig {
-            keepalive_interval: Some(Duration::from_secs(30)),
-            inactivity_timeout: Some(Duration::from_secs(300)),
-            ..Default::default()
-        };
+        let config = build_config(options);
 
         let addr = format!("{}:{}", host, port);
         let handle = Self::open_handle(
@@ -576,6 +653,7 @@ impl SshSession {
             port,
             known_hosts,
             accept_new_hosts,
+            options,
             addr.as_str(),
         )
         .await?;
@@ -596,16 +674,17 @@ impl SshSession {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn open_handle(
         config: Arc<SshConfig>,
         host: &str,
         port: u16,
         known_hosts: Arc<Mutex<KnownHosts>>,
         accept_new_hosts: bool,
+        options: &SshConnectOptions,
         addr: &str,
     ) -> std::result::Result<Handle<SshHandler>, SshConnectError> {
-        let handler = SshHandler::new(known_hosts, host.to_string(), port)
-            .with_accept_new_hosts(accept_new_hosts);
+        let handler = handler_with_options(known_hosts, host, port, accept_new_hosts, options);
         let mismatch = handler.host_key_error_handle();
         match client::connect(config, addr, handler).await {
             Ok(handle) => Ok(handle),
@@ -623,6 +702,7 @@ impl SshSession {
 
     /// Connect to an SSH server over an existing byte stream (for example a
     /// `direct-tcpip` channel opened on a jump host).
+    #[allow(clippy::too_many_arguments)]
     pub async fn connect_over_stream<R>(
         host: &str,
         port: u16,
@@ -635,14 +715,38 @@ impl SshSession {
     where
         R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let config = SshConfig {
-            keepalive_interval: Some(Duration::from_secs(30)),
-            inactivity_timeout: Some(Duration::from_secs(300)),
-            ..Default::default()
-        };
+        Self::connect_over_stream_with_options(
+            host,
+            port,
+            user,
+            credentials,
+            known_hosts,
+            stream,
+            accept_new_hosts,
+            &SshConnectOptions::default(),
+        )
+        .await
+    }
 
-        let handler = SshHandler::new(known_hosts, host.to_string(), port)
-            .with_accept_new_hosts(accept_new_hosts);
+    /// Like [`Self::connect_over_stream`], using an explicit `known_hosts`
+    /// path and optional compression.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn connect_over_stream_with_options<R>(
+        host: &str,
+        port: u16,
+        user: &str,
+        credentials: SshCredentials,
+        known_hosts: Arc<Mutex<KnownHosts>>,
+        stream: R,
+        accept_new_hosts: bool,
+        options: &SshConnectOptions,
+    ) -> Result<Self>
+    where
+        R: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let config = build_config(options);
+
+        let handler = handler_with_options(known_hosts, host, port, accept_new_hosts, options);
         let mismatch = handler.host_key_error_handle();
         let handle = match client::connect_stream(Arc::new(config), stream, handler).await {
             Ok(handle) => handle,

@@ -444,6 +444,12 @@ impl WorkspaceView {
         ColorScheme::from_preset(&name).unwrap_or_default()
     }
 
+    /// Build an SSH launch config applying the current SSH settings.
+    fn ssh_launch_config(&self, profile: &Profile, cx: &App) -> Option<SshLaunchConfig> {
+        let ssh = self.settings.read(cx).settings().ssh.clone();
+        SshLaunchConfig::from_profile_with_settings(profile, Some(&ssh))
+    }
+
     /// Apply terminal settings (and theme/layout changes) to all open tabs.
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let config = self.terminal_view_config(cx);
@@ -724,7 +730,7 @@ impl WorkspaceView {
         shared: Option<Arc<SharedSshConnection>>,
         cx: &mut Context<Self>,
     ) -> TabEntry {
-        let Some(launch) = SshLaunchConfig::from_profile(profile) else {
+        let Some(launch) = self.ssh_launch_config(profile, cx) else {
             return self.build_message_tab(
                 title,
                 t!("workspace.error.invalid_ssh_config").to_string(),
@@ -951,7 +957,7 @@ impl WorkspaceView {
     }
 
     fn build_sftp_tab(&mut self, profile: &Profile, cx: &mut Context<Self>) -> TabEntry {
-        let Some(launch) = SshLaunchConfig::from_profile(profile) else {
+        let Some(launch) = self.ssh_launch_config(profile, cx) else {
             return self.build_message_tab(
                 profile.name.clone(),
                 t!("workspace.error.sftp_needs_ssh").to_string(),

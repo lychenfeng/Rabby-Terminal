@@ -7,8 +7,11 @@ use rabby_core::t;
 use rabby_serial::{
     DataBitsConfig, FlowControlConfig, ParityConfig, SerialConfig, SerialSession, StopBitsConfig,
 };
+use rabby_settings::config::SshSettings;
 use rabby_ssh::sudo_password::{clear_paste_hint, paste_hint, SudoPasswordMiddleware};
-use rabby_ssh::{KnownHosts, ShellChannel, SshConnectError, SshCredentials, SshSession};
+use rabby_ssh::{
+    KnownHosts, ShellChannel, SshConnectError, SshConnectOptions, SshCredentials, SshSession,
+};
 use rabby_telnet::{TelnetConfig, TelnetSession};
 use russh::ChannelMsg;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -54,22 +57,56 @@ pub struct SshLaunchConfig {
     pub private_key_path: Option<String>,
     pub passphrase: Option<String>,
     pub jump_host: Option<String>,
+    /// Explicit `known_hosts` file from SSH settings (expanded `~`).
+    pub known_hosts_path: Option<PathBuf>,
+    /// Default private key from SSH settings, tried before auto-detection.
+    pub default_private_key_path: Option<String>,
+    /// Request zlib compression from SSH settings.
+    pub compression: bool,
 }
 
 impl SshLaunchConfig {
+    #[allow(dead_code)]
     pub fn from_profile(profile: &Profile) -> Option<Self> {
+        Self::from_profile_with_settings(profile, None)
+    }
+
+    /// Build the launch config from a profile, applying SSH settings for
+    /// values the profile leaves unset.
+    pub fn from_profile_with_settings(
+        profile: &Profile,
+        ssh_settings: Option<&SshSettings>,
+    ) -> Option<Self> {
         let ProfileOptions::Ssh(ssh) = &profile.options else {
             return None;
         };
+        let default_port = ssh_settings
+            .map(|settings| settings.default_port)
+            .filter(|port| *port > 0)
+            .unwrap_or(22);
+        let settings_user = ssh_settings.and_then(|settings| {
+            let user = settings.default_username.trim();
+            (!user.is_empty()).then(|| user.to_string())
+        });
         let user = ssh
             .user
             .clone()
             .filter(|user| !user.trim().is_empty())
+            .or(settings_user)
             .or_else(default_username)
             .unwrap_or_else(|| "root".to_string());
+        let known_hosts_path = ssh_settings
+            .map(|settings| settings.known_hosts_path.trim())
+            .filter(|path| !path.is_empty())
+            .map(expand_tilde)
+            .map(PathBuf::from);
+        let default_private_key_path = ssh_settings
+            .map(|settings| settings.private_key_path.trim())
+            .filter(|path| !path.is_empty())
+            .map(str::to_string);
         Some(Self {
             host: ssh.host.clone(),
-            port: ssh.port.unwrap_or(22),
+            port: ssh.port.unwrap_or(default_port),
             user,
             password: ssh.password.clone().filter(|password| !password.is_empty()),
             private_key_path: ssh
@@ -81,6 +118,9 @@ impl SshLaunchConfig {
                 .clone()
                 .filter(|passphrase| !passphrase.is_empty()),
             jump_host: ssh.jump_host.clone().filter(|jump| !jump.trim().is_empty()),
+            known_hosts_path,
+            default_private_key_path,
+            compression: ssh_settings.is_some_and(|settings| settings.compression),
         })
     }
 }
@@ -147,6 +187,10 @@ async fn connect_ssh_session_inner(
     let credentials = resolve_credentials(&config)
         .map_err(|error| SshConnectFailure::Other(error.to_string()))?;
     let known_hosts = Arc::new(Mutex::new(KnownHosts::new()));
+    let options = SshConnectOptions {
+        known_hosts_path: config.known_hosts_path.clone(),
+        compression: config.compression,
+    };
     match config.jump_host.as_deref() {
         Some(spec) => match rabby_ssh::parse_jump_spec(spec) {
             Some(fields) => {
@@ -160,25 +204,27 @@ async fn connect_ssh_session_inner(
                         .unwrap_or_else(|| config.user.clone()),
                     credentials: credentials.clone(),
                 };
-                rabby_ssh::connect_via_jumps(
+                rabby_ssh::connect_via_jumps_with_options(
                     &[jump],
                     &config.host,
                     config.port,
                     &config.user,
                     credentials,
                     known_hosts,
+                    &options,
                 )
                 .await
                 .map_err(|error| SshConnectFailure::Other(format!("{error:#}")))
             }
             None => Err(SshConnectFailure::InvalidJumpHost(spec.to_string())),
         },
-        None => match SshSession::connect_accepting_new_hosts(
+        None => match SshSession::connect_accepting_new_hosts_with_options(
             &config.host,
             config.port,
             &config.user,
             credentials,
             known_hosts,
+            &options,
         )
         .await
         {
@@ -526,7 +572,14 @@ async fn handle_auth_failure(
                         Some(SessionCommand::HostKeyDecision(accept)) => {
                             if accept {
                                 match parse_host_key(&mismatch.presented_key).and_then(|key| {
-                                    rabby_ssh::replace_known_host_key(&hk_host, hk_port, &key)
+                                    match &config.known_hosts_path {
+                                        Some(path) => rabby_ssh::replace_known_host_key_at(
+                                            path, &hk_host, hk_port, &key,
+                                        ),
+                                        None => rabby_ssh::replace_known_host_key(
+                                            &hk_host, hk_port, &key,
+                                        ),
+                                    }
                                 }) {
                                     Ok(_) => match connect_ssh_session(config).await {
                                         Ok(session) => return Some(session),
@@ -757,8 +810,14 @@ pub(crate) fn resolve_credentials(config: &SshLaunchConfig) -> Result<SshCredent
         return Ok(SshCredentials::Password(password.clone()));
     }
     if let Some(home) = home_dir() {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(default_key) = &config.default_private_key_path {
+            candidates.push(PathBuf::from(expand_tilde(default_key)));
+        }
         for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
-            let path = home.join(".ssh").join(name);
+            candidates.push(home.join(".ssh").join(name));
+        }
+        for path in candidates {
             if path.is_file() {
                 return Ok(SshCredentials::PublicKey {
                     key_path: path.to_string_lossy().into_owned(),
@@ -833,6 +892,50 @@ mod tests {
     fn launch_config_returns_none_for_local_profile() {
         let profile = Profile::new_local("Local".to_string());
         assert!(SshLaunchConfig::from_profile(&profile).is_none());
+    }
+
+    #[test]
+    fn launch_config_applies_ssh_settings() {
+        let profile = Profile::new_ssh("Server".to_string(), "example.com".to_string());
+        let settings = SshSettings {
+            default_port: 2200,
+            default_username: "bob".to_string(),
+            known_hosts_path: "~/.ssh/other_hosts".to_string(),
+            private_key_path: "~/.ssh/custom_key".to_string(),
+            compression: true,
+        };
+        let config =
+            SshLaunchConfig::from_profile_with_settings(&profile, Some(&settings)).unwrap();
+        assert_eq!(config.port, 2200);
+        assert_eq!(config.user, "bob");
+        assert!(config
+            .known_hosts_path
+            .as_ref()
+            .is_some_and(|path| path.ends_with("other_hosts")));
+        assert_eq!(
+            config.default_private_key_path.as_deref(),
+            Some("~/.ssh/custom_key")
+        );
+        assert!(config.compression);
+    }
+
+    #[test]
+    fn launch_config_profile_values_override_ssh_settings() {
+        let mut profile = Profile::new_ssh("Server".to_string(), "example.com".to_string());
+        if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
+            ssh.port = Some(2222);
+            ssh.user = Some("alice".to_string());
+        }
+        let settings = SshSettings {
+            default_port: 2200,
+            default_username: "bob".to_string(),
+            ..Default::default()
+        };
+        let config =
+            SshLaunchConfig::from_profile_with_settings(&profile, Some(&settings)).unwrap();
+        assert_eq!(config.port, 2222);
+        assert_eq!(config.user, "alice");
+        assert!(!config.compression);
     }
 
     #[test]
