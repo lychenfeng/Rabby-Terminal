@@ -157,11 +157,12 @@ async fn forward_connection(
 pub fn parse_forward_spec(spec: &str) -> Result<PortForward> {
     let spec = spec.trim();
 
+    // Only local forwards are implemented; reject explicit remote/dynamic specs.
+    if spec.starts_with("R ") || spec.starts_with("D ") {
+        anyhow::bail!("Only local port forwards are supported");
+    }
     // Strip leading direction indicator if present.
-    let spec = spec
-        .strip_prefix("L ")
-        .or_else(|| spec.strip_prefix("R "))
-        .unwrap_or(spec);
+    let spec = spec.strip_prefix("L ").unwrap_or(spec);
 
     // Parse bind_port:target_host:target_port
     let parts: Vec<&str> = spec.split(':').collect();
@@ -231,6 +232,8 @@ mod tests {
         assert!(parse_forward_spec("invalid").is_err());
         assert!(parse_forward_spec("8080:localhost").is_err());
         assert!(parse_forward_spec("abc:localhost:80").is_err());
+        assert!(parse_forward_spec("R 8080:localhost:80").is_err());
+        assert!(parse_forward_spec("D 1080").is_err());
     }
 
     #[test]

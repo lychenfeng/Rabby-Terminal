@@ -251,7 +251,8 @@
         "stop_bits": "停止位",
         "flow_control": "流控",
         "jump_host": "跳板机（可选）",
-        "login_script": "登录脚本（可选）"
+        "login_script": "登录脚本（可选）",
+        "local_forwards": "本地端口转发（可选）"
       },
       "placeholder": {
         "name": "默认与主机相同",
@@ -263,7 +264,8 @@
         "serial_port": "/dev/ttyUSB0 或 COM3",
         "baud_rate": "115200",
         "jump_host": "user@bastion.example.com:22",
-        "login_script": "登录后自动执行的命令（每行一条）"
+        "login_script": "登录后自动执行的命令（每行一条）",
+        "local_forwards": "每行一条：本地端口:目标主机:目标端口"
       },
       "form_title_edit": "编辑 SSH 连接",
       "form_title_new": "新建 SSH 连接",
@@ -319,7 +321,8 @@
       "serial_data_bits_invalid": "数据位必须为 5、6、7 或 8",
       "serial_stop_bits_invalid": "停止位必须为 1 或 2",
       "serial_parity_invalid": "校验位必须为 none、odd 或 even",
-      "serial_flow_invalid": "流控必须为 none、hardware 或 software"
+      "serial_flow_invalid": "流控必须为 none、hardware 或 software",
+      "local_forward_invalid": "端口转发「{spec}」格式无效，应为 本地端口:目标主机:目标端口"
     },
     "search": {
       "placeholder": "搜索连接...",
@@ -690,7 +693,8 @@
       "telnet_write": "写入 Telnet 服务器失败：{error}",
       "invalid_jump_host": "无效的跳板机：{spec}",
       "host_key_rejected": "已取消连接：未替换 {host}:{port} 的主机密钥",
-      "login_script": "登录脚本执行失败：{error}"
+      "login_script": "登录脚本执行失败：{error}",
+      "local_forward": "端口转发「{spec}」失败：{error}"
     },
     "status": {
       "ended": "[SSH 会话已结束]"

@@ -251,7 +251,8 @@
         "stop_bits": "Stop bits",
         "flow_control": "Flow control",
         "jump_host": "Jump host (optional)",
-        "login_script": "Login script (optional)"
+        "login_script": "Login script (optional)",
+        "local_forwards": "Local port forwards (optional)"
       },
       "placeholder": {
         "name": "Same as host by default",
@@ -263,7 +264,8 @@
         "serial_port": "/dev/ttyUSB0 or COM3",
         "baud_rate": "115200",
         "jump_host": "user@bastion.example.com:22",
-        "login_script": "Commands run after login (one per line)"
+        "login_script": "Commands run after login (one per line)",
+        "local_forwards": "One per line: bind_port:target_host:target_port"
       },
       "form_title_edit": "Edit SSH connection",
       "form_title_new": "New SSH connection",
@@ -319,7 +321,8 @@
       "serial_data_bits_invalid": "Data bits must be 5, 6, 7 or 8",
       "serial_stop_bits_invalid": "Stop bits must be 1 or 2",
       "serial_parity_invalid": "Parity must be none, odd or even",
-      "serial_flow_invalid": "Flow control must be none, hardware or software"
+      "serial_flow_invalid": "Flow control must be none, hardware or software",
+      "local_forward_invalid": "Invalid port forward \"{spec}\": expected bind_port:target_host:target_port"
     },
     "search": {
       "placeholder": "Search connections...",
@@ -690,7 +693,8 @@
       "telnet_write": "Failed to write to Telnet server: {error}",
       "invalid_jump_host": "Invalid jump host: {spec}",
       "host_key_rejected": "Connection refused: host key for {host}:{port} was not replaced",
-      "login_script": "Login script failed: {error}"
+      "login_script": "Login script failed: {error}",
+      "local_forward": "Port forward \"{spec}\" failed: {error}"
     },
     "status": {
       "ended": "[SSH session ended]"

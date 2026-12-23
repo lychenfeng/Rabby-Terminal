@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::forward::{ForwardSession, PortForward};
 use crate::known_hosts::KnownHosts;
 use crate::sftp::SftpClient;
 
@@ -566,7 +567,7 @@ impl SshPendingSession {
     pub fn into_session(self) -> SshSession {
         tracing::info!("SSH connection established to {}:{}", self.host, self.port);
         SshSession {
-            handle: self.handle,
+            handle: Arc::new(self.handle),
             keepalive: None,
         }
     }
@@ -574,7 +575,7 @@ impl SshPendingSession {
 
 /// An active SSH session wrapping a russh Handle.
 pub struct SshSession {
-    handle: Handle<SshHandler>,
+    handle: Arc<Handle<SshHandler>>,
     /// Upstream sessions that this session is tunneled through (jump hosts).
     /// Kept alive for the lifetime of this session.
     keepalive: Option<Box<SshSession>>,
@@ -816,6 +817,11 @@ impl SshSession {
             .channel_open_direct_tcpip(host.to_string(), port as u32, "127.0.0.1".to_string(), 0)
             .await
             .with_context(|| format!("Failed to open direct-tcpip channel to {host}:{port}"))
+    }
+
+    /// Start a local port forward over this session's connection.
+    pub async fn start_local_forward(&self, forward: PortForward) -> Result<ForwardSession> {
+        ForwardSession::start_local(self.handle.clone(), forward).await
     }
 
     pub(crate) async fn authenticate(

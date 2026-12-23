@@ -297,6 +297,7 @@ pub struct HomeView {
     form_password: Entity<InputState>,
     form_jump_host: Entity<InputState>,
     form_login_script: Entity<TextareaState>,
+    form_local_forwards: Entity<TextareaState>,
     form_serial_port: Entity<InputState>,
     form_baud_rate: Entity<InputState>,
     form_data_bits: Entity<InputState>,
@@ -394,6 +395,11 @@ impl HomeView {
             TextareaState::new(window, cx)
                 .rows(3)
                 .placeholder(t!("home.connection.placeholder.login_script"))
+        });
+        let form_local_forwards = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(2)
+                .placeholder(t!("home.connection.placeholder.local_forwards"))
         });
         let form_serial_port = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("home.connection.placeholder.serial_port"))
@@ -495,6 +501,7 @@ impl HomeView {
             form_password,
             form_jump_host,
             form_login_script,
+            form_local_forwards,
             form_serial_port,
             form_baud_rate,
             form_data_bits,
@@ -807,6 +814,8 @@ impl HomeView {
         self.set_form_text(&self.form_jump_host, "", window, cx);
         self.form_login_script
             .update(cx, |state, cx| state.set_value("", window, cx));
+        self.form_local_forwards
+            .update(cx, |state, cx| state.set_value("", window, cx));
         self.set_form_text(&self.form_serial_port, "", window, cx);
         self.set_form_text(&self.form_baud_rate, "115200", window, cx);
         self.set_form_text(&self.form_data_bits, "8", window, cx);
@@ -886,6 +895,9 @@ impl HomeView {
                 );
                 self.form_login_script.update(cx, |state, cx| {
                     state.set_value(ssh.login_script.join("\n"), window, cx)
+                });
+                self.form_local_forwards.update(cx, |state, cx| {
+                    state.set_value(ssh.local_forwards.join("\n"), window, cx)
                 });
                 self.form_account_id = ssh.account_id;
             }
@@ -968,6 +980,7 @@ impl HomeView {
         let password = self.form_password.clone();
         let jump_host = self.form_jump_host.clone();
         let login_script = self.form_login_script.clone();
+        let local_forwards = self.form_local_forwards.clone();
         let serial_port = self.form_serial_port.clone();
         let baud_rate = self.form_baud_rate.clone();
         let data_bits = self.form_data_bits.clone();
@@ -1054,6 +1067,11 @@ impl HomeView {
                             Field::new()
                                 .label(t!("home.connection.field.login_script"))
                                 .child(Textarea::new(&login_script).h(px(72.0))),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.local_forwards"))
+                                .child(Textarea::new(&local_forwards).h(px(56.0))),
                         )
                         .child(
                             Field::new()
@@ -1250,6 +1268,24 @@ impl HomeView {
                     .map(|line| line.trim().to_string())
                     .filter(|line| !line.is_empty())
                     .collect();
+                let local_forwards: Vec<String> = self
+                    .form_local_forwards
+                    .read(cx)
+                    .value()
+                    .lines()
+                    .map(|line| line.trim().to_string())
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                for spec in &local_forwards {
+                    if rabby_ssh::parse_forward_spec(spec).is_err() {
+                        self.form_error = Some(
+                            t!("home.error.local_forward_invalid", spec = spec.as_str())
+                                .to_string(),
+                        );
+                        cx.notify();
+                        return false;
+                    }
+                }
                 (
                     host.clone(),
                     ProfileOptions::Ssh(rabby_core::profile::SshOptions {
@@ -1272,6 +1308,7 @@ impl HomeView {
                             Some(jump_host_value)
                         },
                         login_script,
+                        local_forwards,
                         account_id,
                         private_key_passphrase: None,
                     }),

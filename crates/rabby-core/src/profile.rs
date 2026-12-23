@@ -28,6 +28,9 @@ pub struct SshOptions {
     /// Commands sent to the remote shell after login (one per line).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub login_script: Vec<String>,
+    /// Local port-forward specs (`bind_port:target_host:target_port`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_forwards: Vec<String>,
     /// Saved account used for authentication; resolved at connect time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<Uuid>,

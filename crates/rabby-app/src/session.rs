@@ -59,6 +59,8 @@ pub struct SshLaunchConfig {
     pub jump_host: Option<String>,
     /// Commands sent to the shell after login.
     pub login_script: Vec<String>,
+    /// Local port-forward specs (`bind_port:target_host:target_port`).
+    pub local_forwards: Vec<String>,
     /// Explicit `known_hosts` file from SSH settings (expanded `~`).
     pub known_hosts_path: Option<PathBuf>,
     /// Default private key from SSH settings, tried before auto-detection.
@@ -125,6 +127,12 @@ impl SshLaunchConfig {
                 .iter()
                 .map(|command| command.trim().to_string())
                 .filter(|command| !command.is_empty())
+                .collect(),
+            local_forwards: ssh
+                .local_forwards
+                .iter()
+                .map(|spec| spec.trim().to_string())
+                .filter(|spec| !spec.is_empty())
                 .collect(),
             known_hosts_path,
             default_private_key_path,
@@ -381,7 +389,7 @@ impl SharedSshConnection {
         self.state_tx.send_replace(SharedSshState::Failed(message));
     }
 
-    async fn open_shell(&self, cols: u32, rows: u32) -> Result<ShellChannel> {
+    async fn wait_ready(&self) -> Result<()> {
         let mut state_rx = self.state_tx.subscribe();
         loop {
             let state = state_rx.borrow_and_update().clone();
@@ -391,16 +399,32 @@ impl SharedSshConnection {
                         anyhow::bail!("{}", t!("session.error.reuse_unavailable"));
                     }
                 }
-                SharedSshState::Ready => break,
+                SharedSshState::Ready => return Ok(()),
                 SharedSshState::Failed(message) => anyhow::bail!("{message}"),
                 SharedSshState::Closed => anyhow::bail!(t!("session.error.reuse_unavailable")),
             }
         }
+    }
+
+    async fn open_shell(&self, cols: u32, rows: u32) -> Result<ShellChannel> {
+        self.wait_ready().await?;
         let mut guard = self.session.lock().await;
         let Some(session) = guard.as_mut() else {
             anyhow::bail!("{}", t!("session.error.reuse_unavailable"));
         };
         session.open_shell(cols, rows).await
+    }
+
+    async fn start_local_forward(
+        &self,
+        forward: rabby_ssh::PortForward,
+    ) -> Result<rabby_ssh::ForwardSession> {
+        self.wait_ready().await?;
+        let guard = self.session.lock().await;
+        let Some(session) = guard.as_ref() else {
+            anyhow::bail!("{}", t!("session.error.reuse_unavailable"));
+        };
+        session.start_local_forward(forward).await
     }
 }
 
@@ -485,6 +509,27 @@ pub fn run_ssh_session(
 
         // Remove the "connecting" status line printed before the handshake.
         let _ = output.send(SessionOutput::Data(b"\x1b[1A\r\x1b[2K".to_vec()));
+
+        let mut _active_forwards = Vec::new();
+        if !reuse_only {
+            for spec in &config.local_forwards {
+                let result = match rabby_ssh::parse_forward_spec(spec) {
+                    Ok(forward) => shared.start_local_forward(forward).await,
+                    Err(error) => Err(error),
+                };
+                match result {
+                    Ok(forward) => _active_forwards.push(forward),
+                    Err(error) => send_error(
+                        &output,
+                        &t!(
+                            "session.error.local_forward",
+                            spec = spec,
+                            error = format!("{error:#}")
+                        ),
+                    ),
+                }
+            }
+        }
 
         let mut login_commands = config.login_script.iter();
         let mut login_next_deadline = (!config.login_script.is_empty())
@@ -992,6 +1037,23 @@ mod tests {
         assert_eq!(config.port, 2222);
         assert_eq!(config.user, "alice");
         assert!(!config.compression);
+    }
+
+    #[test]
+    fn launch_config_carries_local_forwards() {
+        let mut profile = Profile::new_ssh("Server".to_string(), "example.com".to_string());
+        if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
+            ssh.local_forwards = vec![
+                "8080:localhost:80".to_string(),
+                "  ".to_string(),
+                "15432:db:5432".to_string(),
+            ];
+        }
+        let config = SshLaunchConfig::from_profile(&profile).unwrap();
+        assert_eq!(
+            config.local_forwards,
+            vec!["8080:localhost:80", "15432:db:5432"]
+        );
     }
 
     #[test]
