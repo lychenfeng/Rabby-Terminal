@@ -531,6 +531,9 @@ impl SftpClient {
                 transferred
             );
         }
+        if let Some(mode) = local_file_mode(&local_meta) {
+            let _ = self.set_permissions(remote_path, mode).await;
+        }
         if options.preserve_mtime {
             if let Some(modified) = modified.and_then(system_time_secs) {
                 let _ = self.set_mtime(remote_path, modified).await;
@@ -652,17 +655,30 @@ impl SftpClient {
                 transferred
             );
         }
-        if options.preserve_mtime {
-            if let Some(mtime) = meta.modified {
-                let time = UNIX_EPOCH + Duration::from_secs(mtime as u64);
-                let path = local_path.to_string();
-                let _ = tokio::task::spawn_blocking(move || {
+        let local_permissions = meta.permissions.map(|mode| mode & 0o7777);
+        let mtime = if options.preserve_mtime {
+            meta.modified
+        } else {
+            None
+        };
+        if local_permissions.is_some() || mtime.is_some() {
+            let path = local_path.to_string();
+            let _ = tokio::task::spawn_blocking(move || {
+                #[cfg(unix)]
+                if let Some(mode) = local_permissions {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+                }
+                if let Some(mtime) = mtime {
+                    let time = UNIX_EPOCH + Duration::from_secs(mtime as u64);
                     if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&path) {
                         let _ = file.set_modified(time);
                     }
-                })
-                .await;
-            }
+                }
+                #[cfg(not(unix))]
+                let _ = &path;
+            })
+            .await;
         }
         Ok(TransferOutcome::Completed)
     }
@@ -711,6 +727,19 @@ async fn throttle(rate_limit_bps: Option<u64>, started: Instant, transferred: u6
     let elapsed = started.elapsed();
     if expected > elapsed {
         tokio::time::sleep(expected - elapsed).await;
+    }
+}
+
+fn local_file_mode(meta: &std::fs::Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(meta.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
     }
 }
 
