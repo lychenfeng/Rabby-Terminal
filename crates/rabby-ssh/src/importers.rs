@@ -134,10 +134,53 @@ pub fn openssh_hosts_to_profiles(hosts: &[OpenSSHHost]) -> Vec<Profile> {
                 if let Some(ref key) = h.identity_file {
                     ssh_opts.private_key_path = Some(key.clone());
                 }
+                if let Some(ref jump) = h.proxy_jump {
+                    let resolved = resolve_proxy_jump(hosts, jump);
+                    if !resolved.is_empty() {
+                        ssh_opts.jump_host = Some(resolved);
+                    }
+                }
             }
             profile
         })
         .collect()
+}
+
+/// Resolve a `ProxyJump` value into the `[user@]host[:port][,...]` form used
+/// by profiles. Bare Host aliases are looked up in the parsed config; literal
+/// `user@host:port` entries and comma-separated chains are preserved.
+fn resolve_proxy_jump(hosts: &[OpenSSHHost], value: &str) -> String {
+    value
+        .split(',')
+        .filter_map(|part| {
+            let part = part.trim();
+            if part.is_empty() || part.eq_ignore_ascii_case("none") {
+                return None;
+            }
+            if part.contains('@') || part.contains(':') {
+                return Some(part.to_string());
+            }
+            let alias = hosts
+                .iter()
+                .find(|host| host.pattern.split_whitespace().any(|name| name == part));
+            match alias {
+                Some(host) => {
+                    let mut spec = String::new();
+                    if let Some(user) = &host.user {
+                        spec.push_str(user);
+                        spec.push('@');
+                    }
+                    spec.push_str(host.hostname.as_deref().unwrap_or(&host.pattern));
+                    if let Some(port) = host.port {
+                        spec.push_str(&format!(":{port}"));
+                    }
+                    Some(spec)
+                }
+                None => Some(part.to_string()),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 #[cfg(test)]
@@ -250,5 +293,58 @@ Host internal
         let hosts = parse_openssh_config_str(config);
         let internal = hosts.iter().find(|h| h.pattern == "internal").unwrap();
         assert_eq!(internal.proxy_jump.as_deref(), Some("bastion"));
+    }
+
+    #[test]
+    fn test_proxy_jump_alias_is_resolved_to_profile_jump_host() {
+        let config = r#"
+Host bastion
+    HostName bastion.example.com
+    User ops
+    Port 2222
+
+Host internal
+    HostName 10.0.0.5
+    ProxyJump bastion
+"#;
+        let hosts = parse_openssh_config_str(config);
+        let profiles = openssh_hosts_to_profiles(&hosts);
+        let internal = profiles
+            .iter()
+            .find(|p| p.name == "10.0.0.5")
+            .expect("internal profile");
+        let ProfileOptions::Ssh(ssh) = &internal.options else {
+            panic!("expected SSH profile");
+        };
+        assert_eq!(
+            ssh.jump_host.as_deref(),
+            Some("ops@bastion.example.com:2222")
+        );
+    }
+
+    #[test]
+    fn test_proxy_jump_literal_and_chain_are_preserved() {
+        let config = r#"
+Host a
+    HostName a.example.com
+    User alice
+
+Host chain
+    HostName target.example.com
+    ProxyJump a, bob@b.example.com:2200
+"#;
+        let hosts = parse_openssh_config_str(config);
+        let profiles = openssh_hosts_to_profiles(&hosts);
+        let chain = profiles
+            .iter()
+            .find(|p| p.name == "target.example.com")
+            .expect("chain profile");
+        let ProfileOptions::Ssh(ssh) = &chain.options else {
+            panic!("expected SSH profile");
+        };
+        assert_eq!(
+            ssh.jump_host.as_deref(),
+            Some("alice@a.example.com,bob@b.example.com:2200")
+        );
     }
 }

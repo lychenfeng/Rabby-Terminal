@@ -126,6 +126,7 @@ impl SshLaunchConfig {
 }
 
 /// Why establishing an SSH session failed.
+#[derive(Debug)]
 pub(crate) enum SshConnectFailure {
     InvalidJumpHost(String),
     /// The transport is up but the password was rejected. The open connection
@@ -192,32 +193,20 @@ async fn connect_ssh_session_inner(
         compression: config.compression,
     };
     match config.jump_host.as_deref() {
-        Some(spec) => match rabby_ssh::parse_jump_spec(spec) {
-            Some(fields) => {
-                let jump = rabby_ssh::JumpHost {
-                    host: fields.host,
-                    port: fields.port.unwrap_or(22),
-                    user: fields
-                        .user
-                        .clone()
-                        .or_else(default_username)
-                        .unwrap_or_else(|| config.user.clone()),
-                    credentials: credentials.clone(),
-                };
-                rabby_ssh::connect_via_jumps_with_options(
-                    &[jump],
-                    &config.host,
-                    config.port,
-                    &config.user,
-                    credentials,
-                    known_hosts,
-                    &options,
-                )
-                .await
-                .map_err(|error| SshConnectFailure::Other(format!("{error:#}")))
-            }
-            None => Err(SshConnectFailure::InvalidJumpHost(spec.to_string())),
-        },
+        Some(spec) => {
+            let jumps = parse_jump_chain(spec, &config, &credentials)?;
+            rabby_ssh::connect_via_jumps_with_options(
+                &jumps,
+                &config.host,
+                config.port,
+                &config.user,
+                credentials,
+                known_hosts,
+                &options,
+            )
+            .await
+            .map_err(|error| SshConnectFailure::Other(format!("{error:#}")))
+        }
         None => match SshSession::connect_accepting_new_hosts_with_options(
             &config.host,
             config.port,
@@ -242,6 +231,37 @@ async fn connect_ssh_session_inner(
             Err(error) => Err(map_connect_error(&config.host, config.port, error)),
         },
     }
+}
+
+/// Parse a `[user@]host[:port][,...]` jump chain into [`rabby_ssh::JumpHost`]s.
+fn parse_jump_chain(
+    spec: &str,
+    config: &SshLaunchConfig,
+    credentials: &SshCredentials,
+) -> std::result::Result<Vec<rabby_ssh::JumpHost>, SshConnectFailure> {
+    let mut jumps = Vec::new();
+    for part in spec.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some(fields) = rabby_ssh::parse_jump_spec(part) else {
+            return Err(SshConnectFailure::InvalidJumpHost(part.to_string()));
+        };
+        jumps.push(rabby_ssh::JumpHost {
+            host: fields.host,
+            port: fields.port.unwrap_or(22),
+            user: fields
+                .user
+                .or_else(default_username)
+                .unwrap_or_else(|| config.user.clone()),
+            credentials: credentials.clone(),
+        });
+    }
+    if jumps.is_empty() {
+        return Err(SshConnectFailure::InvalidJumpHost(spec.to_string()));
+    }
+    Ok(jumps)
 }
 
 impl SshConnectFailure {
@@ -936,6 +956,37 @@ mod tests {
         assert_eq!(config.port, 2222);
         assert_eq!(config.user, "alice");
         assert!(!config.compression);
+    }
+
+    #[test]
+    fn jump_chain_parses_multiple_hops() {
+        let mut profile = Profile::new_ssh("Server".to_string(), "target".to_string());
+        if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
+            ssh.user = Some("targetuser".to_string());
+        }
+        let config = SshLaunchConfig::from_profile(&profile).unwrap();
+        let credentials = SshCredentials::Password("pw".to_string());
+        let jumps = parse_jump_chain("alice@a.example:2200,bob@b.example", &config, &credentials)
+            .expect("valid chain");
+        assert_eq!(jumps.len(), 2);
+        assert_eq!(jumps[0].host, "a.example");
+        assert_eq!(jumps[0].port, 2200);
+        assert_eq!(jumps[0].user, "alice");
+        assert_eq!(jumps[1].host, "b.example");
+        assert_eq!(jumps[1].port, 22);
+        assert_eq!(jumps[1].user, "bob");
+    }
+
+    #[test]
+    fn jump_chain_rejects_empty_chain() {
+        let profile = Profile::new_ssh("Server".to_string(), "target".to_string());
+        let config = SshLaunchConfig::from_profile(&profile).unwrap();
+        let credentials = SshCredentials::Password("pw".to_string());
+        let result = parse_jump_chain(" , ", &config, &credentials);
+        assert!(matches!(
+            result,
+            Err(SshConnectFailure::InvalidJumpHost(spec)) if spec == " , "
+        ));
     }
 
     #[test]

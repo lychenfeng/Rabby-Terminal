@@ -163,6 +163,7 @@ pub async fn connect_through_jump_with_options(
 /// Parse a jump host specification of the form `[user@]host[:port]`.
 pub fn parse_jump_spec(spec: &str) -> Option<JumpHostFields> {
     let spec = spec.trim();
+    let spec = spec.strip_prefix("ssh://").unwrap_or(spec);
     if spec.is_empty() {
         return None;
     }
