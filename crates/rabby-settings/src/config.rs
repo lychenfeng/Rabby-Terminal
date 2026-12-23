@@ -180,6 +180,9 @@ pub struct SshSettings {
     /// Preferred host key algorithms.
     #[serde(default)]
     pub host_key_algorithms: Vec<String>,
+    /// Forward the local SSH agent to remote shells.
+    #[serde(default)]
+    pub agent_forward: bool,
 }
 
 fn default_keepalive_interval_secs() -> u64 {
@@ -204,6 +207,7 @@ impl Default for SshSettings {
             cipher_algorithms: Vec::new(),
             mac_algorithms: Vec::new(),
             host_key_algorithms: Vec::new(),
+            agent_forward: false,
         }
     }
 }

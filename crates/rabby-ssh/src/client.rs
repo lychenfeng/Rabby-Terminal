@@ -27,6 +27,8 @@ pub struct SshConnectOptions {
     pub inactivity_timeout_secs: Option<u64>,
     /// Preferred SSH algorithms; `None` keeps russh defaults.
     pub algorithms: Option<AlgorithmPrefs>,
+    /// Allow the remote host to use the local SSH agent (agent forwarding).
+    pub agent_forward: bool,
 }
 
 fn seconds_to_duration(seconds: u64) -> Option<Duration> {
@@ -71,6 +73,9 @@ fn handler_with_options(
     if let Some(path) = &options.known_hosts_path {
         handler = handler.with_known_hosts_path(path.clone());
     }
+    if options.agent_forward {
+        handler = handler.with_agent_forward(true);
+    }
     handler
 }
 
@@ -108,6 +113,8 @@ pub struct SshHandler {
     host_key_error: Arc<Mutex<Option<HostKeyMismatch>>>,
     /// known_hosts file consulted for this connection.
     known_hosts_path: std::path::PathBuf,
+    /// Bridge server agent-forwarding channels to the local SSH agent.
+    agent_forward: bool,
 }
 
 /// The user's known_hosts file (`~/.ssh/known_hosts`, falling back to
@@ -126,7 +133,14 @@ impl SshHandler {
             policy: HostKeyPolicy::Strict,
             host_key_error: Arc::new(Mutex::new(None)),
             known_hosts_path: known_hosts_file_for(&host),
+            agent_forward: false,
         }
+    }
+
+    /// Enable or disable bridging agent-forwarding channels to the local agent.
+    pub fn with_agent_forward(mut self, agent_forward: bool) -> Self {
+        self.agent_forward = agent_forward;
+        self
     }
 
     /// Use an explicit known_hosts file instead of `~/.ssh/known_hosts`.
@@ -257,7 +271,60 @@ impl Handler for SshHandler {
             }
         }
     }
+
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<russh::client::Msg>,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        if self.agent_forward {
+            tokio::spawn(forward_agent_channel(channel));
+        }
+        Ok(())
+    }
 }
+
+#[cfg(unix)]
+async fn forward_agent_channel(channel: russh::Channel<russh::client::Msg>) {
+    let path = match std::env::var("SSH_AUTH_SOCK") {
+        Ok(path) if !path.is_empty() => path,
+        _ => {
+            tracing::warn!("agent forwarding requested but SSH_AUTH_SOCK is not set");
+            return;
+        }
+    };
+    let mut agent = match tokio::net::UnixStream::connect(&path).await {
+        Ok(agent) => agent,
+        Err(error) => {
+            tracing::warn!("failed to connect to SSH agent at {path}: {error}");
+            return;
+        }
+    };
+    let mut channel = channel.into_stream();
+    if let Err(error) = tokio::io::copy_bidirectional(&mut channel, &mut agent).await {
+        tracing::debug!("agent forwarding channel ended: {error}");
+    }
+}
+
+#[cfg(windows)]
+async fn forward_agent_channel(channel: russh::Channel<russh::client::Msg>) {
+    let mut pipe = match tokio::net::windows::named_pipe::ClientOptions::new()
+        .open(r"\\.\pipe\openssh-ssh-agent")
+    {
+        Ok(pipe) => pipe,
+        Err(error) => {
+            tracing::warn!("failed to connect to OpenSSH agent pipe: {error}");
+            return;
+        }
+    };
+    let mut channel = channel.into_stream();
+    if let Err(error) = tokio::io::copy_bidirectional(&mut channel, &mut pipe).await {
+        tracing::debug!("agent forwarding channel ended: {error}");
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+async fn forward_agent_channel(_channel: russh::Channel<russh::client::Msg>) {}
 
 /// Collect the `known_hosts` lines recorded for `host:port`, formatted as
 /// `<key_type> <base64>` for display in the replacement prompt.
@@ -502,6 +569,7 @@ pub struct SshPendingSession {
     host: String,
     port: u16,
     user: String,
+    agent_forward: bool,
 }
 
 impl SshPendingSession {
@@ -647,6 +715,7 @@ impl SshPendingSession {
         SshSession {
             handle: Arc::new(self.handle),
             keepalive: None,
+            agent_forward: self.agent_forward,
         }
     }
 }
@@ -657,6 +726,8 @@ pub struct SshSession {
     /// Upstream sessions that this session is tunneled through (jump hosts).
     /// Kept alive for the lifetime of this session.
     keepalive: Option<Box<SshSession>>,
+    /// Request agent forwarding on shell channels.
+    agent_forward: bool,
 }
 
 impl SshSession {
@@ -742,6 +813,7 @@ impl SshSession {
             host: host.to_string(),
             port,
             user: user.to_string(),
+            agent_forward: options.agent_forward,
         };
         match Self::authenticate(pending, credentials).await {
             Ok(pending) => Ok(pending.into_session()),
@@ -850,6 +922,7 @@ impl SshSession {
             host: host.to_string(),
             port,
             user: user.to_string(),
+            agent_forward: options.agent_forward,
         };
         Self::authenticate(pending, credentials)
             .await
@@ -963,6 +1036,13 @@ impl SshSession {
             .channel_open_session()
             .await
             .context("Failed to open session channel")?;
+
+        if self.agent_forward {
+            channel
+                .agent_forward(true)
+                .await
+                .context("Failed to request agent forwarding")?;
+        }
 
         channel
             .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])

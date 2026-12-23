@@ -1131,6 +1131,7 @@ impl SettingsView {
         let known_hosts = self.manager.settings().ssh.known_hosts_path.clone();
         let private_key = self.manager.settings().ssh.private_key_path.clone();
         let compression = self.manager.settings().ssh.compression;
+        let agent_forward = self.manager.settings().ssh.agent_forward;
 
         GroupBox::new().title("SSH").child(
             v_flex()
@@ -1204,6 +1205,16 @@ impl SettingsView {
                     compression,
                     cx.listener(|this, checked, _, cx| {
                         this.manager.settings_mut().ssh.compression = *checked;
+                        this.persist(cx);
+                    }),
+                    cx,
+                ))
+                .child(self.toggle_row(
+                    "toggle-ssh-agent-forward",
+                    t!("settings.ssh.agent_forward"),
+                    agent_forward,
+                    cx.listener(|this, checked, _, cx| {
+                        this.manager.settings_mut().ssh.agent_forward = *checked;
                         this.persist(cx);
                     }),
                     cx,

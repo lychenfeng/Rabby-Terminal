@@ -74,6 +74,8 @@ pub struct SshLaunchConfig {
     pub inactivity_timeout_secs: Option<u64>,
     /// Algorithm preferences from SSH settings.
     pub algorithms: Option<AlgorithmPrefs>,
+    /// Forward the local SSH agent from SSH settings.
+    pub agent_forward: bool,
 }
 
 impl SshLaunchConfig {
@@ -146,6 +148,7 @@ impl SshLaunchConfig {
             compression: ssh_settings.is_some_and(|settings| settings.compression),
             keepalive_interval_secs: ssh_settings.map(|settings| settings.keepalive_interval_secs),
             inactivity_timeout_secs: ssh_settings.map(|settings| settings.inactivity_timeout_secs),
+            agent_forward: ssh_settings.is_some_and(|settings| settings.agent_forward),
             algorithms: ssh_settings.and_then(|settings| {
                 let prefs = AlgorithmPrefs {
                     kex: settings.kex_algorithms.clone(),
@@ -236,6 +239,7 @@ async fn connect_ssh_session_inner(
         keepalive_interval_secs: config.keepalive_interval_secs,
         inactivity_timeout_secs: config.inactivity_timeout_secs,
         algorithms: config.algorithms.clone(),
+        agent_forward: config.agent_forward,
     };
     match config.jump_host.as_deref() {
         Some(spec) => {
@@ -1084,6 +1088,7 @@ mod tests {
             cipher_algorithms: vec!["aes256-gcm@openssh.com".to_string()],
             mac_algorithms: Vec::new(),
             host_key_algorithms: vec!["ssh-ed25519".to_string()],
+            agent_forward: true,
         };
         let config =
             SshLaunchConfig::from_profile_with_settings(&profile, Some(&settings)).unwrap();
@@ -1104,6 +1109,7 @@ mod tests {
         assert_eq!(algorithms.kex, vec!["curve25519-sha256"]);
         assert_eq!(algorithms.cipher, vec!["aes256-gcm@openssh.com"]);
         assert_eq!(algorithms.host_key, vec!["ssh-ed25519"]);
+        assert!(config.agent_forward);
     }
 
     #[test]

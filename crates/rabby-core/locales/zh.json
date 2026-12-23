@@ -57,7 +57,8 @@
       "cipher": "加密算法",
       "mac": "MAC 算法",
       "host_key": "主机密钥算法",
-      "algorithms_hint": "逗号分隔；留空则使用内置顺序"
+      "algorithms_hint": "逗号分隔；留空则使用内置顺序",
+      "agent_forward": "Agent 转发"
     },
     "general": {
       "title": "通用",
