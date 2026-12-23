@@ -317,6 +317,10 @@ pub struct HomeView {
     /// Group dialog input and state.
     group_name_input: Entity<InputState>,
     group_dialog: Option<GroupDialog>,
+    /// Groups whose connections are hidden in the home list.
+    collapsed_groups: HashSet<uuid::Uuid>,
+    /// Whether the ungrouped section is collapsed.
+    ungrouped_collapsed: bool,
     /// Callback invoked when a connection is activated (one-click connect).
     on_connect: Option<ProfileCallback>,
     /// Sync status for the status bar (FR-F17).
@@ -502,6 +506,8 @@ impl HomeView {
             editing_profile_id: None,
             group_name_input,
             group_dialog: None,
+            collapsed_groups: HashSet::new(),
+            ungrouped_collapsed: false,
             on_connect: None,
             sync_status: None,
             mcp_enabled: false,
@@ -1557,6 +1563,18 @@ impl HomeView {
         true
     }
 
+    fn toggle_group_collapsed(&mut self, group_id: uuid::Uuid, cx: &mut Context<Self>) {
+        if !self.collapsed_groups.insert(group_id) {
+            self.collapsed_groups.remove(&group_id);
+        }
+        cx.notify();
+    }
+
+    fn toggle_ungrouped_collapsed(&mut self, cx: &mut Context<Self>) {
+        self.ungrouped_collapsed = !self.ungrouped_collapsed;
+        cx.notify();
+    }
+
     fn delete_group(&mut self, group_id: uuid::Uuid, cx: &mut Context<Self>) {
         let name = self
             .state
@@ -1566,9 +1584,46 @@ impl HomeView {
             .map(|group| group.name.clone())
             .unwrap_or_default();
         self.state.remove_group(group_id);
+        self.collapsed_groups.remove(&group_id);
         self.status_message = Some(t!("home.status.group_deleted", name = name));
         cx.emit(HomeEvent::ProfilesChanged);
         cx.notify();
+    }
+
+    /// Ask for confirmation before deleting a group and ungrouping its
+    /// connections.
+    fn confirm_delete_group(
+        &mut self,
+        group_id: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(name) = self
+            .state
+            .groups
+            .iter()
+            .find(|group| group.id == group_id)
+            .map(|group| group.name.clone())
+        else {
+            return;
+        };
+        let view = cx.entity();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let confirm_view = view.clone();
+            alert
+                .title(t!("home.group.delete_confirm_title").to_string())
+                .description(t!("home.group.delete_confirm_message", name = name))
+                .confirm()
+                .ok_text(t!("home.context.delete").to_string())
+                .cancel_text(t!("home.common.cancel").to_string())
+                .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
+                .on_ok(move |_, _, cx| {
+                    confirm_view.update(cx, |this, cx| {
+                        this.delete_group(group_id, cx);
+                    });
+                    true
+                })
+        });
     }
 
     fn open_group_picker(
@@ -1982,9 +2037,14 @@ impl HomeView {
         has_groups: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let is_searching = self.state.is_searching();
         v_flex()
             .gap_4()
             .children(sections.iter().map(|(group, items)| {
+                let collapsed = match group {
+                    Some(group) => !is_searching && self.collapsed_groups.contains(&group.id),
+                    None => !is_searching && has_groups && self.ungrouped_collapsed,
+                };
                 let header: AnyElement = match group {
                     Some(group) => {
                         let group_id = group.id;
@@ -1998,17 +2058,38 @@ impl HomeView {
                                 this.assign_profile_to_group(dragged.id, Some(group_id), cx);
                             }))
                             .child(
-                                div()
-                                    .text_color(cx.theme().primary)
-                                    .text_base()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .child(format!("▾ {name}")),
-                            )
-                            .child(
-                                Label::new(t!("home.count.connections", count = count))
-                                    .id(SharedString::new(format!("group-count-{group_id}")))
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground),
+                                h_flex()
+                                    .id(SharedString::new(format!("group-toggle-{group_id}")))
+                                    .gap_2()
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.toggle_group_collapsed(group_id, cx);
+                                    }))
+                                    .child(
+                                        gpui_kit::component::Icon::new(if collapsed {
+                                            IconName::ChevronRight
+                                        } else {
+                                            IconName::ChevronDown
+                                        })
+                                        .xsmall()
+                                        .text_color(cx.theme().primary),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(cx.theme().primary)
+                                            .text_base()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .child(name),
+                                    )
+                                    .child(
+                                        Label::new(t!("home.count.connections", count = count))
+                                            .id(SharedString::new(format!(
+                                                "group-count-{group_id}"
+                                            )))
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground),
+                                    ),
                             )
                             .child(div().flex_1())
                             .child(
@@ -2025,8 +2106,8 @@ impl HomeView {
                                     .ghost()
                                     .xsmall()
                                     .label(t!("home.context.delete"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.delete_group(group_id, cx);
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.confirm_delete_group(group_id, window, cx);
                                     })),
                             )
                             .into_any_element()
@@ -2041,16 +2122,38 @@ impl HomeView {
                                     this.assign_profile_to_group(dragged.id, None, cx);
                                 }))
                                 .child(
-                                    div()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .text_base()
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .child(t!("home.group.ungrouped")),
-                                )
-                                .child(
-                                    Label::new(t!("home.count.connections", count = items.len()))
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground),
+                                    h_flex()
+                                        .id("ungrouped-toggle")
+                                        .gap_2()
+                                        .items_center()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_ungrouped_collapsed(cx);
+                                        }))
+                                        .child(
+                                            gpui_kit::component::Icon::new(if collapsed {
+                                                IconName::ChevronRight
+                                            } else {
+                                                IconName::ChevronDown
+                                            })
+                                            .xsmall()
+                                            .text_color(cx.theme().muted_foreground),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .text_base()
+                                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                                .child(t!("home.group.ungrouped")),
+                                        )
+                                        .child(
+                                            Label::new(t!(
+                                                "home.count.connections",
+                                                count = items.len()
+                                            ))
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground),
+                                        ),
                                 )
                                 .into_any_element()
                         } else {
@@ -2059,19 +2162,25 @@ impl HomeView {
                     }
                 };
 
-                let body: AnyElement = if items.is_empty() {
-                    Label::new(t!("home.group.empty_hint"))
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .into_any_element()
+                let body: Option<AnyElement> = if collapsed {
+                    None
+                } else if items.is_empty() {
+                    Some(
+                        Label::new(t!("home.group.empty_hint"))
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .into_any_element(),
+                    )
                 } else {
-                    match view_mode {
+                    Some(match view_mode {
                         HomeViewMode::Grid => self.render_grid(items, cx).into_any_element(),
                         HomeViewMode::List => self.render_list(items, cx).into_any_element(),
-                    }
+                    })
                 };
 
-                v_flex().child(header).child(body)
+                v_flex()
+                    .child(header)
+                    .when_some(body, |el, body| el.child(body))
             }))
     }
 

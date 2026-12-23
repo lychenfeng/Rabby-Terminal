@@ -287,7 +287,9 @@
       "new_title": "New group",
       "name_placeholder": "Enter group name",
       "dialog_hint": "Enter Save · Esc Cancel",
-      "delete": "Delete"
+      "delete": "Delete",
+      "delete_confirm_title": "Delete group",
+      "delete_confirm_message": "Delete group \"{name}\"? Its connections will be moved to Ungrouped."
     },
     "status": {
       "only_ssh_editable": "Only SSH connections can be edited",

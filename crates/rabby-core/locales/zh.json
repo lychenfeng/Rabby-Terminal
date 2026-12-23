@@ -287,7 +287,9 @@
       "new_title": "新建分组",
       "name_placeholder": "输入分组名称",
       "dialog_hint": "Enter 保存 · Esc 取消",
-      "delete": "删除"
+      "delete": "删除",
+      "delete_confirm_title": "删除分组",
+      "delete_confirm_message": "确定要删除分组「{name}」吗？组内的连接将移至「未分组」。"
     },
     "status": {
       "only_ssh_editable": "目前仅支持编辑 SSH 连接",
