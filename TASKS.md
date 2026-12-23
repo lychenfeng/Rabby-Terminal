@@ -46,7 +46,7 @@
   - [x] 传输队列：最多 3 并发、整体/文件进度、速度/ETA、暂停/继续/取消/重试/全部取消/清除已完成、保留 mtime、限速、单文件失败自动重试、完成大小校验、目录预扫描、冲突处理（覆盖/跳过/保留两者/取消 + 应用全部）
   - [x] 文本预览/远程编辑（2 MB 上限、二进制检测、下载并打开）、八进制权限修改、快速位置与持久化收藏夹/上次远程路径、连接状态与手动重连、远程剩余空间
   - [x] 本地↔远程拖拽（多选）与 OS 拖入上传；本地/远程「在终端中打开」与文件管理器显示
-  - [ ] 终端与 SFTP 连接共享（续传不校验内容哈希；不支持远程拖出到 Finder、服务端复制/移动、压缩解压等）
+  - [x] 从 SSH 终端标签页打开 SFTP 时共享连接；SFTP 支持跳板机、密码重试与主机密钥变更弹窗、目录权限/mtime 保留、原子编辑与远端变更检测、自动聚焦（续传仍不校验内容哈希；不支持远程拖出到 Finder、服务端复制/移动、压缩解压等）
 - [x] T-B05 快速连接、会话保活（FR-SSH13/16）— **parse_ssh_url + keepalive**
 
 ## M-C 配置与设置
@@ -65,7 +65,7 @@
 - [x] T-D01 串口连接（FR-C01/C02）— **rabby-serial crate + 应用内交互式标签页 + Home 串口表单（端口/波特率/数据位/校验/停止位/流控）**；FR-C03..C06（readline/hex/换行转换/自动重连）待补
 - [x] T-D02 Telnet 连接（FR-N01）— **rabby-telnet crate（RFC 854 IAC）+ 应用内交互式标签页 + Home Telnet 表单**；NAWS 等选项协商待补
 - [~] T-D03 Zmodem 传输（FR-SSH12）— **zmodem.rs 检测已接入 SSH/串口/Telnet 输出流并提示+桌面通知（P2）；完整 rz/sz 传输待补**
-- [x] T-D04 X11 转发、登录脚本、算法自定义、导入器（FR-SSH09/10/14/15）— **x11.rs/login_script.rs/algorithms.rs/importers.rs**；跳板机 direct-tcpip 隧道已实现（jump.rs `connect_via_jumps` / `connect_through_jump`，Home 表单含跳板机字段）
+- [~] T-D04 X11 转发、登录脚本、算法自定义、导入器（FR-SSH09/10/14/15）— **已接入**：登录脚本（Profile 表单 + 连接后执行）、本地端口转发、OpenSSH `ProxyJump` 映射、多跳跳板机、SSH 设置项生效、Agent 认证；**未接入**：X11 转发（`x11.rs`）、算法自定义（`algorithms.rs`）
 
 ## M-E 平台与打磨
 
