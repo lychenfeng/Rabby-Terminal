@@ -57,6 +57,8 @@ pub struct SshLaunchConfig {
     pub private_key_path: Option<String>,
     pub passphrase: Option<String>,
     pub jump_host: Option<String>,
+    /// Commands sent to the shell after login.
+    pub login_script: Vec<String>,
     /// Explicit `known_hosts` file from SSH settings (expanded `~`).
     pub known_hosts_path: Option<PathBuf>,
     /// Default private key from SSH settings, tried before auto-detection.
@@ -118,6 +120,12 @@ impl SshLaunchConfig {
                 .clone()
                 .filter(|passphrase| !passphrase.is_empty()),
             jump_host: ssh.jump_host.clone().filter(|jump| !jump.trim().is_empty()),
+            login_script: ssh
+                .login_script
+                .iter()
+                .map(|command| command.trim().to_string())
+                .filter(|command| !command.is_empty())
+                .collect(),
             known_hosts_path,
             default_private_key_path,
             compression: ssh_settings.is_some_and(|settings| settings.compression),
@@ -478,23 +486,51 @@ pub fn run_ssh_session(
         // Remove the "connecting" status line printed before the handshake.
         let _ = output.send(SessionOutput::Data(b"\x1b[1A\r\x1b[2K".to_vec()));
 
+        let mut login_commands = config.login_script.iter();
+        let mut login_next_deadline = (!config.login_script.is_empty())
+            .then(|| tokio::time::Instant::now() + std::time::Duration::from_millis(300));
+
         let mut sudo_password = SudoPasswordMiddleware::new(config.user.clone(), password.clone());
 
         enum Event {
             Remote(Option<ChannelMsg>),
             Command(Option<SessionCommand>),
+            Login,
         }
 
         loop {
             let event = tokio::select! {
                 message = shell.next_message() => Event::Remote(message),
                 command = commands.recv() => Event::Command(command),
+                _ = async {
+                    match login_next_deadline {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending().await,
+                    }
+                }, if login_next_deadline.is_some() => Event::Login,
             };
 
             match event {
                 Event::Remote(Some(ChannelMsg::Data { data })) => {
                     if !forward_remote_output(data.as_ref(), &mut sudo_password, &output) {
                         break;
+                    }
+                }
+                Event::Login => {
+                    if let Some(command) = login_commands.next() {
+                        let mut bytes = command.as_bytes().to_vec();
+                        bytes.push(b'\n');
+                        if let Err(error) = shell.send_input(bytes).await {
+                            send_error(
+                                &output,
+                                &t!("session.error.login_script", error = format!("{error:#}")),
+                            );
+                        }
+                        login_next_deadline = Some(
+                            tokio::time::Instant::now() + std::time::Duration::from_millis(300),
+                        );
+                    } else {
+                        login_next_deadline = None;
                     }
                 }
                 Event::Remote(Some(ChannelMsg::ExtendedData { data, ext })) => {
@@ -956,6 +992,20 @@ mod tests {
         assert_eq!(config.port, 2222);
         assert_eq!(config.user, "alice");
         assert!(!config.compression);
+    }
+
+    #[test]
+    fn launch_config_carries_login_script() {
+        let mut profile = Profile::new_ssh("Server".to_string(), "example.com".to_string());
+        if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
+            ssh.login_script = vec![
+                "cd /srv/app".to_string(),
+                "   ".to_string(),
+                "ls -la".to_string(),
+            ];
+        }
+        let config = SshLaunchConfig::from_profile(&profile).unwrap();
+        assert_eq!(config.login_script, vec!["cd /srv/app", "ls -la"]);
     }
 
     #[test]

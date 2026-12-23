@@ -6,7 +6,7 @@ use gpui_kit::component::{
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
     form::{Field, Form},
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     label::Label,
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     scroll::ScrollableElement,
@@ -296,6 +296,7 @@ pub struct HomeView {
     form_key_path: Entity<InputState>,
     form_password: Entity<InputState>,
     form_jump_host: Entity<InputState>,
+    form_login_script: Entity<TextareaState>,
     form_serial_port: Entity<InputState>,
     form_baud_rate: Entity<InputState>,
     form_data_bits: Entity<InputState>,
@@ -388,6 +389,11 @@ impl HomeView {
         });
         let form_jump_host = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("home.connection.placeholder.jump_host"))
+        });
+        let form_login_script = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(3)
+                .placeholder(t!("home.connection.placeholder.login_script"))
         });
         let form_serial_port = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("home.connection.placeholder.serial_port"))
@@ -488,6 +494,7 @@ impl HomeView {
             form_key_path,
             form_password,
             form_jump_host,
+            form_login_script,
             form_serial_port,
             form_baud_rate,
             form_data_bits,
@@ -798,6 +805,8 @@ impl HomeView {
         self.set_form_text(&self.form_key_path, "", window, cx);
         self.set_form_text(&self.form_password, "", window, cx);
         self.set_form_text(&self.form_jump_host, "", window, cx);
+        self.form_login_script
+            .update(cx, |state, cx| state.set_value("", window, cx));
         self.set_form_text(&self.form_serial_port, "", window, cx);
         self.set_form_text(&self.form_baud_rate, "115200", window, cx);
         self.set_form_text(&self.form_data_bits, "8", window, cx);
@@ -875,6 +884,9 @@ impl HomeView {
                     window,
                     cx,
                 );
+                self.form_login_script.update(cx, |state, cx| {
+                    state.set_value(ssh.login_script.join("\n"), window, cx)
+                });
                 self.form_account_id = ssh.account_id;
             }
             ProfileOptions::Serial(serial) => {
@@ -955,6 +967,7 @@ impl HomeView {
         let key_path = self.form_key_path.clone();
         let password = self.form_password.clone();
         let jump_host = self.form_jump_host.clone();
+        let login_script = self.form_login_script.clone();
         let serial_port = self.form_serial_port.clone();
         let baud_rate = self.form_baud_rate.clone();
         let data_bits = self.form_data_bits.clone();
@@ -1036,6 +1049,11 @@ impl HomeView {
                             Field::new()
                                 .label(t!("home.connection.field.jump_host"))
                                 .child(Input::new(&jump_host)),
+                        )
+                        .child(
+                            Field::new()
+                                .label(t!("home.connection.field.login_script"))
+                                .child(Textarea::new(&login_script).h(px(72.0))),
                         )
                         .child(
                             Field::new()
@@ -1224,6 +1242,14 @@ impl HomeView {
                 };
                 let account_id = selected_account.as_ref().map(|account| account.id);
                 let jump_host_value = self.form_jump_host.read(cx).value().trim().to_string();
+                let login_script: Vec<String> = self
+                    .form_login_script
+                    .read(cx)
+                    .value()
+                    .lines()
+                    .map(|line| line.trim().to_string())
+                    .filter(|line| !line.is_empty())
+                    .collect();
                 (
                     host.clone(),
                     ProfileOptions::Ssh(rabby_core::profile::SshOptions {
@@ -1245,6 +1271,7 @@ impl HomeView {
                         } else {
                             Some(jump_host_value)
                         },
+                        login_script,
                         account_id,
                         private_key_passphrase: None,
                     }),

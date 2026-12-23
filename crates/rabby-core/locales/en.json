@@ -250,7 +250,8 @@
         "parity": "Parity",
         "stop_bits": "Stop bits",
         "flow_control": "Flow control",
-        "jump_host": "Jump host (optional)"
+        "jump_host": "Jump host (optional)",
+        "login_script": "Login script (optional)"
       },
       "placeholder": {
         "name": "Same as host by default",
@@ -261,7 +262,8 @@
         "icon": "Default (by connection type)",
         "serial_port": "/dev/ttyUSB0 or COM3",
         "baud_rate": "115200",
-        "jump_host": "user@bastion.example.com:22"
+        "jump_host": "user@bastion.example.com:22",
+        "login_script": "Commands run after login (one per line)"
       },
       "form_title_edit": "Edit SSH connection",
       "form_title_new": "New SSH connection",
@@ -687,7 +689,8 @@
       "telnet_connect": "Failed to connect to Telnet server: {error}",
       "telnet_write": "Failed to write to Telnet server: {error}",
       "invalid_jump_host": "Invalid jump host: {spec}",
-      "host_key_rejected": "Connection refused: host key for {host}:{port} was not replaced"
+      "host_key_rejected": "Connection refused: host key for {host}:{port} was not replaced",
+      "login_script": "Login script failed: {error}"
     },
     "status": {
       "ended": "[SSH session ended]"

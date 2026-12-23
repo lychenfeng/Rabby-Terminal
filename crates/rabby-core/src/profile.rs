@@ -25,6 +25,9 @@ pub struct SshOptions {
     pub password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jump_host: Option<String>,
+    /// Commands sent to the remote shell after login (one per line).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub login_script: Vec<String>,
     /// Saved account used for authentication; resolved at connect time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<Uuid>,

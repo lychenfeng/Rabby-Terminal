@@ -250,7 +250,8 @@
         "parity": "校验位",
         "stop_bits": "停止位",
         "flow_control": "流控",
-        "jump_host": "跳板机（可选）"
+        "jump_host": "跳板机（可选）",
+        "login_script": "登录脚本（可选）"
       },
       "placeholder": {
         "name": "默认与主机相同",
@@ -261,7 +262,8 @@
         "icon": "默认（按连接类型）",
         "serial_port": "/dev/ttyUSB0 或 COM3",
         "baud_rate": "115200",
-        "jump_host": "user@bastion.example.com:22"
+        "jump_host": "user@bastion.example.com:22",
+        "login_script": "登录后自动执行的命令（每行一条）"
       },
       "form_title_edit": "编辑 SSH 连接",
       "form_title_new": "新建 SSH 连接",
@@ -687,7 +689,8 @@
       "telnet_connect": "连接 Telnet 服务器失败：{error}",
       "telnet_write": "写入 Telnet 服务器失败：{error}",
       "invalid_jump_host": "无效的跳板机：{spec}",
-      "host_key_rejected": "已取消连接：未替换 {host}:{port} 的主机密钥"
+      "host_key_rejected": "已取消连接：未替换 {host}:{port} 的主机密钥",
+      "login_script": "登录脚本执行失败：{error}"
     },
     "status": {
       "ended": "[SSH 会话已结束]"
