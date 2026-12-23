@@ -145,6 +145,7 @@ struct PreviewState {
     path: String,
     name: String,
     content: Option<String>,
+    hex: Option<String>,
     size: u64,
     modified: Option<u32>,
     truncated: bool,
@@ -861,6 +862,7 @@ impl SftpView {
                 request_id,
                 path,
                 content,
+                hex,
                 size,
                 modified,
                 truncated,
@@ -871,6 +873,7 @@ impl SftpView {
                     if preview.request_id == request_id && preview.path == path {
                         preview.loading = false;
                         preview.content = content;
+                        preview.hex = hex;
                         preview.size = size;
                         preview.modified = modified;
                         preview.truncated = truncated;
@@ -1424,6 +1427,7 @@ impl SftpView {
             path: remote_path.clone(),
             name,
             content: None,
+            hex: None,
             size: 0,
             modified: None,
             truncated: false,
@@ -4249,6 +4253,7 @@ impl SftpView {
         let truncated = preview.truncated;
         let size = preview.size;
         let error = preview.error.clone();
+        let hex = preview.hex.clone();
         let can_edit = !loading && error.is_none() && !binary && !truncated && content.is_some();
 
         let body: AnyElement = if loading {
@@ -4270,17 +4275,33 @@ impl SftpView {
                 .child(Alert::error("sftp-preview-error", error))
                 .into_any_element()
         } else if binary {
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Label::new(t!("sftp.preview.binary", size = format_size(size)))
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .into_any_element()
+            if let Some(hex) = hex {
+                div()
+                    .id("sftp-preview-hex")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scrollbar()
+                    .p_3()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_family("monospace")
+                            .child(Label::new(hex).text_xs()),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Label::new(t!("sftp.preview.binary", size = format_size(size)))
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .into_any_element()
+            }
         } else {
             let text = content.unwrap_or_default();
             div()

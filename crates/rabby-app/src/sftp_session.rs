@@ -205,6 +205,7 @@ pub enum SftpResponse {
         request_id: u64,
         path: String,
         content: Option<String>,
+        hex: Option<String>,
         size: u64,
         modified: Option<u32>,
         truncated: bool,
@@ -659,10 +660,12 @@ async fn run_command_loop(
                             } else {
                                 Some(String::from_utf8_lossy(&bytes).into_owned())
                             };
+                            let hex = binary.then(|| format_hex_dump(&bytes));
                             SftpResponse::FileContent {
                                 request_id,
                                 path,
                                 content,
+                                hex,
                                 size,
                                 modified,
                                 truncated,
@@ -674,6 +677,7 @@ async fn run_command_loop(
                             request_id,
                             path,
                             content: None,
+                            hex: None,
                             size: 0,
                             modified: None,
                             truncated: false,
@@ -1521,6 +1525,36 @@ fn send_progress(
     });
 }
 
+const HEX_PREVIEW_BYTES: usize = 8 * 1024;
+
+fn format_hex_dump(bytes: &[u8]) -> String {
+    let shown = bytes.len().min(HEX_PREVIEW_BYTES);
+    let mut out = String::new();
+    for (index, chunk) in bytes[..shown].chunks(16).enumerate() {
+        out.push_str(&format!("{:08x}  ", index * 16));
+        for index in 0..16 {
+            match chunk.get(index) {
+                Some(byte) => out.push_str(&format!("{byte:02x} ")),
+                None => out.push_str("   "),
+            }
+        }
+        out.push_str(" |");
+        for byte in chunk {
+            let ch = if byte.is_ascii_graphic() || *byte == b' ' {
+                *byte as char
+            } else {
+                '.'
+            };
+            out.push(ch);
+        }
+        out.push_str("|\n");
+    }
+    if bytes.len() > shown {
+        out.push_str(&format!("... ({} of {} bytes shown)\n", shown, bytes.len()));
+    }
+    out
+}
+
 fn root_display_name(local: &str, remote: &str) -> String {
     if let Some(name) = Path::new(local).file_name() {
         if !name.is_empty() {
@@ -1598,5 +1632,17 @@ mod tests {
         sort_dirs_deepest_first(&mut dirs);
         let rels: Vec<&str> = dirs.iter().map(|dir| dir.rel.as_str()).collect();
         assert_eq!(rels, vec!["a/b/c", "a/b", "a"]);
+    }
+}
+
+#[cfg(test)]
+mod hex_tests {
+    use super::format_hex_dump;
+
+    #[test]
+    fn hex_dump_formats_ascii_and_offsets() {
+        let dump = format_hex_dump(b"hi\x00");
+        assert!(dump.starts_with("00000000  68 69 00"));
+        assert!(dump.contains("|hi.|"));
     }
 }
