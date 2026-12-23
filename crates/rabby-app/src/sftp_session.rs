@@ -6,13 +6,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use rabby_core::t;
 use rabby_ssh::{
-    KnownHosts, SftpClient, SftpEntry, SshSession, TransferControl, TransferOptions,
-    TransferOutcome,
+    SftpClient, SftpEntry, SshSession, TransferControl, TransferOptions, TransferOutcome,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, Semaphore};
 
-use crate::session::{resolve_credentials, SshLaunchConfig};
+use crate::session::{connect_ssh_session, SshLaunchConfig};
 
 /// Maximum number of files that transfer at the same time.
 const MAX_CONCURRENT_TRANSFERS: usize = 3;
@@ -303,21 +302,9 @@ pub fn run_sftp_session(
 async fn connect_session(
     config: &SshLaunchConfig,
 ) -> std::result::Result<(SshSession, SftpClient, String), String> {
-    let credentials = resolve_credentials(config)
-        .map_err(|error| format!("{}: {:#}", t!("sftp.session.error.connect"), error))?;
-    let known_hosts = Arc::new(Mutex::new(KnownHosts::new()));
-    let mut session = SshSession::connect_accepting_new_hosts(
-        &config.host,
-        config.port,
-        &config.user,
-        credentials,
-        known_hosts,
-    )
-    .await
-    .map_err(|error| match error {
-        rabby_ssh::SshConnectError::Auth { .. } => "Password authentication rejected".to_string(),
-        other => format!("{:#}", other.into_anyhow()),
-    })?;
+    let mut session = connect_ssh_session(config)
+        .await
+        .map_err(|failure| failure.message())?;
 
     let sftp = match session.open_sftp().await {
         Ok(sftp) => sftp,
