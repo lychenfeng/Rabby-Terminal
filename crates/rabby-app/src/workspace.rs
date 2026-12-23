@@ -584,27 +584,34 @@ impl WorkspaceView {
             self.tab_scroll_horizontal
                 .scroll_to_item(self.tabs.len().saturating_sub(1));
         }
-        self.focus_tab_terminal(id, cx);
+        self.focus_tab_content(id, cx);
         cx.notify();
         id
     }
 
-    /// Focus the terminal of `tab_id` when it is the active tab, so keyboard
-    /// input reaches the session without an extra click.
-    fn focus_tab_terminal(&self, tab_id: Uuid, cx: &mut Context<Self>) {
+    /// Focus the content view of `tab_id` when it is the active tab, so
+    /// keyboard input reaches the session without an extra click.
+    fn focus_tab_content(&self, tab_id: Uuid, cx: &mut Context<Self>) {
         if self.active != ActiveTab::Tab(tab_id) {
             return;
         }
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else {
             return;
         };
-        let TabContent::Terminal(terminal) = &tab.content else {
-            return;
-        };
-        let terminal = terminal.clone();
-        cx.with_window(cx.entity_id(), move |window, cx| {
-            terminal.update(cx, |view, cx| view.focus(window, cx));
-        });
+        match &tab.content {
+            TabContent::Terminal(terminal) => {
+                let terminal = terminal.clone();
+                cx.with_window(cx.entity_id(), move |window, cx| {
+                    terminal.update(cx, |view, cx| view.focus(window, cx));
+                });
+            }
+            TabContent::Sftp(sftp) => {
+                let sftp = sftp.clone();
+                cx.with_window(cx.entity_id(), move |window, cx| {
+                    sftp.update(cx, |view, cx| view.focus(window, cx));
+                });
+            }
+        }
     }
 
     fn build_local_tab(
@@ -1154,7 +1161,7 @@ impl WorkspaceView {
                 };
                 if !focused_on_connect {
                     focused_on_connect = true;
-                    let _ = this.update(cx, |this, cx| this.focus_tab_terminal(tab_id, cx));
+                    let _ = this.update(cx, |this, cx| this.focus_tab_content(tab_id, cx));
                 }
                 if !zmodem_notified {
                     let events = zmodem.feed(&bytes);
@@ -1461,7 +1468,7 @@ impl WorkspaceView {
             if tab_position == "top" || tab_position == "bottom" {
                 self.tab_scroll_horizontal.scroll_to_item(index);
             }
-            self.focus_tab_terminal(id, cx);
+            self.focus_tab_content(id, cx);
             cx.notify();
         }
     }
@@ -1482,7 +1489,7 @@ impl WorkspaceView {
             if tab_position == "top" || tab_position == "bottom" {
                 self.tab_scroll_horizontal.scroll_to_item(index);
             }
-            self.focus_tab_terminal(id, cx);
+            self.focus_tab_content(id, cx);
             cx.notify();
             Ok(())
         } else {

@@ -408,6 +408,11 @@ impl SftpView {
         self.refresh_local(cx);
     }
 
+    /// Grab keyboard focus so shortcuts and selection work immediately.
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_handle.focus(window, cx);
+    }
+
     // ---------------------------------------------------------------------
     // Responses from the background session
     // ---------------------------------------------------------------------
