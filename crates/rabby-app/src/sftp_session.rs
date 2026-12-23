@@ -11,7 +11,7 @@ use rabby_ssh::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, Semaphore};
 
-use crate::session::{connect_ssh_session, SshLaunchConfig};
+use crate::session::{connect_ssh_session, SharedSshConnection, SshLaunchConfig};
 
 /// Maximum number of files that transfer at the same time.
 const MAX_CONCURRENT_TRANSFERS: usize = 3;
@@ -229,6 +229,7 @@ impl SessionShared {
 /// Run an SFTP session on a dedicated thread with its own tokio runtime.
 pub fn run_sftp_session(
     config: SshLaunchConfig,
+    shared_connection: Option<Arc<SharedSshConnection>>,
     mut commands: UnboundedReceiver<SftpCommand>,
     output: UnboundedSender<SftpResponse>,
 ) {
@@ -254,8 +255,8 @@ pub fn run_sftp_session(
                 state: ConnectionState::Connecting,
                 message: None,
             });
-            match connect_session(&config).await {
-                Ok((mut session, sftp, home)) => {
+            match connect_session(&config, shared_connection.as_ref()).await {
+                Ok((owned_session, sftp, home)) => {
                     let sftp = Arc::new(sftp);
                     let _ = output.send(SftpResponse::Connection {
                         state: ConnectionState::Connected,
@@ -267,7 +268,9 @@ pub fn run_sftp_session(
                     let reconnect = run_command_loop(&shared, &mut commands).await;
                     shared.cancel_all();
                     let _ = sftp.close().await;
-                    let _ = session.disconnect().await;
+                    if let Some(mut session) = owned_session {
+                        let _ = session.disconnect().await;
+                    }
                     if !reconnect {
                         return;
                     }
@@ -299,9 +302,26 @@ pub fn run_sftp_session(
     });
 }
 
+/// Open an SFTP subsystem channel, preferring the SSH connection shared with
+/// a terminal tab and falling back to a dedicated connection. Returns `None`
+/// as the session when it is borrowed from the shared connection (the caller
+/// must not disconnect it).
 async fn connect_session(
     config: &SshLaunchConfig,
-) -> std::result::Result<(SshSession, SftpClient, String), String> {
+    shared_connection: Option<&Arc<SharedSshConnection>>,
+) -> std::result::Result<(Option<SshSession>, SftpClient, String), String> {
+    if let Some(shared_connection) = shared_connection {
+        if let Ok(sftp) = shared_connection.open_sftp().await {
+            return match sftp.canonicalize(".").await {
+                Ok(home) => Ok((None, sftp, home)),
+                Err(error) => {
+                    let _ = sftp.close().await;
+                    Err(format!("{}: {:#}", t!("sftp.session.error.home"), error))
+                }
+            };
+        }
+    }
+
     let mut session = connect_ssh_session(config)
         .await
         .map_err(|failure| failure.message())?;
@@ -321,7 +341,7 @@ async fn connect_session(
             return Err(format!("{}: {:#}", t!("sftp.session.error.home"), error));
         }
     };
-    Ok((session, sftp, home))
+    Ok((Some(session), sftp, home))
 }
 
 /// Returns `true` when the user asked to reconnect.

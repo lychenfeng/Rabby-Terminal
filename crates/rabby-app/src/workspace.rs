@@ -489,9 +489,24 @@ impl WorkspaceView {
 
     /// Open a new SFTP browser tab for the given SSH profile.
     pub fn open_sftp_profile(&mut self, profile: &Profile, cx: &mut Context<Self>) {
-        let mut tab = self.build_sftp_tab(profile, cx);
+        let mut tab = self.build_sftp_tab(profile, None, cx);
         tab.profile = Some(profile.clone());
         self.push_tab(tab, cx);
+    }
+
+    /// Open an SFTP tab from an existing SSH terminal tab, sharing its
+    /// authenticated connection when available.
+    pub(crate) fn open_sftp_from_tab(&mut self, tab_id: Uuid, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        let Some(profile) = tab.ssh_profile.clone() else {
+            return;
+        };
+        let shared = tab.session.ssh_shared().cloned();
+        let mut sftp_tab = self.build_sftp_tab(&profile, shared, cx);
+        sftp_tab.profile = Some(profile);
+        self.push_tab(sftp_tab, cx);
     }
 
     /// Open a new local shell tab. Returns the id of the newly opened tab.
@@ -549,7 +564,7 @@ impl WorkspaceView {
             (Some(profile), Some(shared), false) => {
                 self.build_ssh_tab_reusing(&profile, title, shared, cx)
             }
-            (Some(profile), _, true) => self.build_sftp_tab(&profile, cx),
+            (Some(profile), _, true) => self.build_sftp_tab(&profile, None, cx),
             (Some(profile), _, false) => {
                 let name = profile.name.clone();
                 match &profile.options {
@@ -963,7 +978,12 @@ impl WorkspaceView {
         }
     }
 
-    fn build_sftp_tab(&mut self, profile: &Profile, cx: &mut Context<Self>) -> TabEntry {
+    fn build_sftp_tab(
+        &mut self,
+        profile: &Profile,
+        shared_connection: Option<Arc<SharedSshConnection>>,
+        cx: &mut Context<Self>,
+    ) -> TabEntry {
         let Some(launch) = self.ssh_launch_config(profile, cx) else {
             return self.build_message_tab(
                 profile.name.clone(),
@@ -992,7 +1012,9 @@ impl WorkspaceView {
         let worker_output = output_tx.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("tabby-sftp".into())
-            .spawn(move || sftp_session::run_sftp_session(launch, command_rx, output_tx))
+            .spawn(move || {
+                sftp_session::run_sftp_session(launch, shared_connection, command_rx, output_tx)
+            })
         {
             let _ = worker_output.send(SftpResponse::Error {
                 context: t!("workspace.error.sftp_thread_failed").to_string(),
@@ -1771,13 +1793,12 @@ impl WorkspaceView {
                                         },
                                     ),
                                 );
-                                if let Some(profile) = ssh_profile.clone() {
+                                if ssh_profile.is_some() {
                                     let view_menu = view_menu.clone();
                                     menu = menu.item(PopupMenuItem::new("SFTP").on_click(
                                         move |_, _, cx| {
-                                            let profile = profile.clone();
                                             view_menu.update(cx, |this, cx| {
-                                                this.open_sftp_profile(&profile, cx);
+                                                this.open_sftp_from_tab(id, cx);
                                             });
                                         },
                                     ));
@@ -1981,13 +2002,12 @@ impl WorkspaceView {
                                     });
                                 },
                             ));
-                        if let Some(profile) = ssh_profile.clone() {
+                        if ssh_profile.is_some() {
                             let view_menu = view_menu.clone();
                             menu =
                                 menu.item(PopupMenuItem::new("SFTP").on_click(move |_, _, cx| {
-                                    let profile = profile.clone();
                                     view_menu.update(cx, |this, cx| {
-                                        this.open_sftp_profile(&profile, cx);
+                                        this.open_sftp_from_tab(id, cx);
                                     });
                                 }));
                         }

@@ -426,6 +426,16 @@ impl SharedSshConnection {
         };
         session.start_local_forward(forward).await
     }
+
+    /// Open an SFTP subsystem channel on the shared connection.
+    pub(crate) async fn open_sftp(&self) -> Result<rabby_ssh::SftpClient> {
+        self.wait_ready().await?;
+        let mut guard = self.session.lock().await;
+        let Some(session) = guard.as_mut() else {
+            anyhow::bail!("{}", t!("session.error.reuse_unavailable"));
+        };
+        session.open_sftp().await
+    }
 }
 
 impl Default for SharedSshConnection {
