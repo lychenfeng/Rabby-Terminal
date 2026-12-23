@@ -578,8 +578,27 @@ impl WorkspaceView {
             self.tab_scroll_horizontal
                 .scroll_to_item(self.tabs.len().saturating_sub(1));
         }
+        self.focus_tab_terminal(id, cx);
         cx.notify();
         id
+    }
+
+    /// Focus the terminal of `tab_id` when it is the active tab, so keyboard
+    /// input reaches the session without an extra click.
+    fn focus_tab_terminal(&self, tab_id: Uuid, cx: &mut Context<Self>) {
+        if self.active != ActiveTab::Tab(tab_id) {
+            return;
+        }
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == tab_id) else {
+            return;
+        };
+        let TabContent::Terminal(terminal) = &tab.content else {
+            return;
+        };
+        let terminal = terminal.clone();
+        cx.with_window(cx.entity_id(), move |window, cx| {
+            terminal.update(cx, |view, cx| view.focus(window, cx));
+        });
     }
 
     fn build_local_tab(
@@ -1092,6 +1111,7 @@ impl WorkspaceView {
         cx.spawn(async move |this, cx| {
             let mut zmodem = ZmodemMonitor::new();
             let mut zmodem_notified = false;
+            let mut focused_on_connect = false;
             while let Some(output) = output_rx.recv().await {
                 let bytes = match output {
                     SessionOutput::Data(bytes) => bytes,
@@ -1126,6 +1146,10 @@ impl WorkspaceView {
                         continue;
                     }
                 };
+                if !focused_on_connect {
+                    focused_on_connect = true;
+                    let _ = this.update(cx, |this, cx| this.focus_tab_terminal(tab_id, cx));
+                }
                 if !zmodem_notified {
                     let events = zmodem.feed(&bytes);
                     let message = if events.contains(&ZmodemEvent::ReceiveDetected) {
@@ -1431,6 +1455,7 @@ impl WorkspaceView {
             if tab_position == "top" || tab_position == "bottom" {
                 self.tab_scroll_horizontal.scroll_to_item(index);
             }
+            self.focus_tab_terminal(id, cx);
             cx.notify();
         }
     }
@@ -1451,6 +1476,7 @@ impl WorkspaceView {
             if tab_position == "top" || tab_position == "bottom" {
                 self.tab_scroll_horizontal.scroll_to_item(index);
             }
+            self.focus_tab_terminal(id, cx);
             cx.notify();
             Ok(())
         } else {

@@ -269,6 +269,11 @@ impl TerminalView {
         &mut self.core
     }
 
+    /// Grab keyboard focus so input is routed to this terminal.
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_handle.focus(window, cx);
+    }
+
     /// Feed raw bytes from the session into the terminal and repaint.
     pub fn feed_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         self.core.input(bytes);
