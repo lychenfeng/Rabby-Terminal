@@ -213,6 +213,25 @@ type IconSelect = SelectState<Vec<Choice<Option<String>>>>;
 type TypeSelect = SelectState<Vec<Choice<ProfileType>>>;
 
 /// Render the profile's selected icon, falling back to the connection type glyph.
+/// Build an unsaved SSH profile from a quick-connect string.
+fn profile_from_quick_connect(spec: &str) -> anyhow::Result<Profile> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        anyhow::bail!("empty connection string");
+    }
+    let (host, port, user) = rabby_ssh::parse_ssh_url(spec)?;
+    let name = match &user {
+        Some(user) => format!("{user}@{host}:{port}"),
+        None => format!("{host}:{port}"),
+    };
+    let mut profile = Profile::new_ssh(name, host);
+    if let ProfileOptions::Ssh(ref mut ssh) = profile.options {
+        ssh.port = Some(port);
+        ssh.user = user;
+    }
+    Ok(profile)
+}
+
 fn connection_icon_element(
     conn: &ConnectionItem,
     size: f32,
@@ -795,6 +814,93 @@ impl HomeView {
         self.form_icon_select.update(cx, |state, cx| {
             state.set_items(icon_options, window, cx);
             state.set_selected_index(Some(IndexPath::default().row(selected_icon)), window, cx);
+        });
+    }
+
+    /// Open the quick-connect dialog (`user@host:port` / `ssh://user@host:port`).
+    fn open_quick_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("home.quick_connect.placeholder"))
+        });
+        let initial_focus = std::cell::Cell::new(true);
+        let error: std::rc::Rc<std::cell::RefCell<Option<String>>> = Default::default();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if initial_focus.replace(false) {
+                input.focus_handle(cx).focus(window, cx);
+            }
+            let message = error.borrow().clone();
+            let input_for_click = input.clone();
+            let input_for_ok = input.clone();
+            let error_for_click = error.clone();
+            let error_for_ok = error.clone();
+            let view_for_click = view.clone();
+            let view_for_ok = view.clone();
+            dialog
+                .title(t!("home.quick_connect.title").to_string())
+                .w(px(420.0))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(Label::new(t!("home.quick_connect.hint")))
+                        .child(Input::new(&input))
+                        .when_some(message, |el, message| {
+                            el.child(Alert::error("quick-connect-error", message))
+                        }),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            DialogClose::new()
+                                .trigger(|button| button.label(t!("home.common.cancel")).outline()),
+                        )
+                        .child(
+                            Button::new("quick-connect-submit")
+                                .label(t!("home.quick_connect.submit"))
+                                .primary()
+                                .on_click(move |_, window, cx| {
+                                    let spec = input_for_click.read(cx).value().to_string();
+                                    match profile_from_quick_connect(&spec) {
+                                        Ok(profile) => {
+                                            window.close_dialog(cx);
+                                            view_for_click.update(cx, |this, cx| {
+                                                this.connect(&profile, cx);
+                                            });
+                                        }
+                                        Err(error) => {
+                                            *error_for_click.borrow_mut() = Some(
+                                                t!(
+                                                    "home.quick_connect.invalid",
+                                                    error = format!("{error:#}")
+                                                )
+                                                .to_string(),
+                                            );
+                                            window.refresh();
+                                        }
+                                    }
+                                }),
+                        ),
+                )
+                .on_ok(move |_, window, cx| {
+                    let spec = input_for_ok.read(cx).value().to_string();
+                    match profile_from_quick_connect(&spec) {
+                        Ok(profile) => {
+                            window.close_dialog(cx);
+                            view_for_ok.update(cx, |this, cx| {
+                                this.connect(&profile, cx);
+                            });
+                            true
+                        }
+                        Err(error) => {
+                            *error_for_ok.borrow_mut() = Some(
+                                t!("home.quick_connect.invalid", error = format!("{error:#}"))
+                                    .to_string(),
+                            );
+                            window.refresh();
+                            false
+                        }
+                    }
+                })
         });
     }
 
@@ -1896,6 +2002,15 @@ impl HomeView {
                     })),
             )
             .child(
+                Button::new("home-quick-connect")
+                    .outline()
+                    .small()
+                    .label(t!("home.action.quick_connect"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_quick_connect(window, cx);
+                    })),
+            )
+            .child(
                 Button::new("home-import-ssh")
                     .outline()
                     .small()
@@ -2647,6 +2762,20 @@ impl Render for HomeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_profile_from_quick_connect() {
+        let profile = profile_from_quick_connect("ssh://alice@example.com:2222").unwrap();
+        assert_eq!(profile.name, "alice@example.com:2222");
+        let ProfileOptions::Ssh(ssh) = &profile.options else {
+            panic!("expected SSH profile");
+        };
+        assert_eq!(ssh.host, "example.com");
+        assert_eq!(ssh.port, Some(2222));
+        assert_eq!(ssh.user.as_deref(), Some("alice"));
+        assert!(profile_from_quick_connect("   ").is_err());
+        assert!(profile_from_quick_connect("host:notaport").is_err());
+    }
 
     #[test]
     fn test_home_state_new() {

@@ -784,5 +784,12 @@
   },
   "auth": {},
   "cancelled": "Authentication cancelled",
-  "host_key_rejected": "Host key rejected"
+  "host_key_rejected": "Host key rejected",
+  "action": {},
+  "quick_connect": "⚡ Quick connect",
+  "title": "Quick connect",
+  "hint": "Enter user@host:port or ssh://user@host:port. The connection is not saved.",
+  "placeholder": "user@host:port",
+  "submit": "Connect",
+  "invalid": "Invalid connection string: {error}"
 }

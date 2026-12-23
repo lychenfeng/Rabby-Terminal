@@ -784,5 +784,12 @@
   },
   "auth": {},
   "cancelled": "已取消认证",
-  "host_key_rejected": "已拒绝主机密钥"
+  "host_key_rejected": "已拒绝主机密钥",
+  "action": {},
+  "quick_connect": "⚡ 快速连接",
+  "title": "快速连接",
+  "hint": "输入 user@host:port 或 ssh://user@host:port，不会保存为连接。",
+  "placeholder": "user@host:port",
+  "submit": "连接",
+  "invalid": "连接字符串无效：{error}"
 }
