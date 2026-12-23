@@ -162,6 +162,9 @@ pub struct SettingsView {
     font_size_input: Entity<InputState>,
     line_height_input: Entity<InputState>,
     scrollback_input: Entity<InputState>,
+    /// SSH keepalive numeric fields.
+    ssh_keepalive_input: Entity<InputState>,
+    ssh_inactivity_input: Entity<InputState>,
     /// Encrypted vault holding saved accounts and their passwords.
     account_vault: AccountVault,
     /// Master password input while the account vault is locked.
@@ -345,6 +348,18 @@ impl SettingsView {
             InputState::new(window, cx)
                 .default_value(format!("{}", manager.settings().terminal.scrollback_lines))
         });
+        let ssh_keepalive_input = cx.new(|cx| {
+            InputState::new(window, cx).default_value(format!(
+                "{}",
+                manager.settings().ssh.keepalive_interval_secs
+            ))
+        });
+        let ssh_inactivity_input = cx.new(|cx| {
+            InputState::new(window, cx).default_value(format!(
+                "{}",
+                manager.settings().ssh.inactivity_timeout_secs
+            ))
+        });
 
         let mut sync_inputs = Vec::new();
         let mut sync_secret_switches = Vec::new();
@@ -456,6 +471,8 @@ impl SettingsView {
             font_size_input,
             line_height_input,
             scrollback_input,
+            ssh_keepalive_input,
+            ssh_inactivity_input,
             account_vault: AccountVault::new(account_service::default_vault_path()),
             vault_password_input,
             account_status: None,
@@ -623,6 +640,36 @@ impl SettingsView {
                         let value = value.clamp(100, 200_000);
                         if this.manager.settings().terminal.scrollback_lines != value {
                             this.manager.settings_mut().terminal.scrollback_lines = value;
+                            this.persist(cx);
+                        }
+                    }
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &view.ssh_keepalive_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) && !this.loading_controls {
+                    if let Ok(value) = input.read(cx).value().trim().parse::<u64>() {
+                        let value = value.min(86_400);
+                        if this.manager.settings().ssh.keepalive_interval_secs != value {
+                            this.manager.settings_mut().ssh.keepalive_interval_secs = value;
+                            this.persist(cx);
+                        }
+                    }
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &view.ssh_inactivity_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) && !this.loading_controls {
+                    if let Ok(value) = input.read(cx).value().trim().parse::<u64>() {
+                        let value = value.min(604_800);
+                        if this.manager.settings().ssh.inactivity_timeout_secs != value {
+                            this.manager.settings_mut().ssh.inactivity_timeout_secs = value;
                             this.persist(cx);
                         }
                     }
@@ -1027,6 +1074,21 @@ impl SettingsView {
                         .text_sm(),
                         cx,
                     ),
+                )
+                .child(self.setting_row(
+                    t!("settings.ssh.keepalive"),
+                    Input::new(&self.ssh_keepalive_input).w(px(120.0)),
+                    cx,
+                ))
+                .child(self.setting_row(
+                    t!("settings.ssh.inactivity_timeout"),
+                    Input::new(&self.ssh_inactivity_input).w(px(120.0)),
+                    cx,
+                ))
+                .child(
+                    Label::new(t!("settings.ssh.keepalive_hint"))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground),
                 )
                 .child(self.setting_row("known_hosts", Label::new(known_hosts).text_sm(), cx))
                 .child(self.setting_row(
@@ -1797,6 +1859,20 @@ impl SettingsView {
         self.scrollback_input.update(cx, |state, cx| {
             state.set_value(
                 format!("{}", settings.terminal.scrollback_lines),
+                window,
+                cx,
+            );
+        });
+        self.ssh_keepalive_input.update(cx, |state, cx| {
+            state.set_value(
+                format!("{}", settings.ssh.keepalive_interval_secs),
+                window,
+                cx,
+            );
+        });
+        self.ssh_inactivity_input.update(cx, |state, cx| {
+            state.set_value(
+                format!("{}", settings.ssh.inactivity_timeout_secs),
                 window,
                 cx,
             );
@@ -2583,5 +2659,16 @@ mod tests {
         assert_eq!(index_check_history("10"), Ok(10));
         assert!(index_check_history("0").is_err());
         assert!(index_check_history("abc").is_err());
+    }
+}
+
+#[cfg(test)]
+mod ssh_settings_tests {
+    #[test]
+    fn ssh_keepalive_defaults_are_not_derived_from_field_defaults() {
+        let settings = crate::settings::SettingsManager::new();
+        let ssh = &settings.settings().ssh;
+        assert_eq!(ssh.keepalive_interval_secs, 30);
+        assert_eq!(ssh.inactivity_timeout_secs, 300);
     }
 }

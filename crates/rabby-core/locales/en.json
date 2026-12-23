@@ -49,7 +49,10 @@
       "default_username": "Default username",
       "default_username_unset": "(not set)",
       "private_key_path": "Private key path",
-      "compression": "Compression"
+      "compression": "Compression",
+      "keepalive": "Keepalive interval (seconds)",
+      "keepalive_hint": "0 disables the keepalive / inactivity timeout",
+      "inactivity_timeout": "Inactivity timeout (seconds)"
     },
     "general": {
       "title": "General",

@@ -67,6 +67,10 @@ pub struct SshLaunchConfig {
     pub default_private_key_path: Option<String>,
     /// Request zlib compression from SSH settings.
     pub compression: bool,
+    /// Keepalive interval from SSH settings (0 disables).
+    pub keepalive_interval_secs: Option<u64>,
+    /// Inactivity timeout from SSH settings (0 disables).
+    pub inactivity_timeout_secs: Option<u64>,
 }
 
 impl SshLaunchConfig {
@@ -137,6 +141,8 @@ impl SshLaunchConfig {
             known_hosts_path,
             default_private_key_path,
             compression: ssh_settings.is_some_and(|settings| settings.compression),
+            keepalive_interval_secs: ssh_settings.map(|settings| settings.keepalive_interval_secs),
+            inactivity_timeout_secs: ssh_settings.map(|settings| settings.inactivity_timeout_secs),
         })
     }
 }
@@ -207,6 +213,8 @@ async fn connect_ssh_session_inner(
     let options = SshConnectOptions {
         known_hosts_path: config.known_hosts_path.clone(),
         compression: config.compression,
+        keepalive_interval_secs: config.keepalive_interval_secs,
+        inactivity_timeout_secs: config.inactivity_timeout_secs,
     };
     match config.jump_host.as_deref() {
         Some(spec) => {
@@ -1049,6 +1057,8 @@ mod tests {
             known_hosts_path: "~/.ssh/other_hosts".to_string(),
             private_key_path: "~/.ssh/custom_key".to_string(),
             compression: true,
+            keepalive_interval_secs: 45,
+            inactivity_timeout_secs: 600,
         };
         let config =
             SshLaunchConfig::from_profile_with_settings(&profile, Some(&settings)).unwrap();
@@ -1063,6 +1073,8 @@ mod tests {
             Some("~/.ssh/custom_key")
         );
         assert!(config.compression);
+        assert_eq!(config.keepalive_interval_secs, Some(45));
+        assert_eq!(config.inactivity_timeout_secs, Some(600));
     }
 
     #[test]

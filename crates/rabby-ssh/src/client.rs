@@ -20,12 +20,28 @@ pub struct SshConnectOptions {
     pub known_hosts_path: Option<std::path::PathBuf>,
     /// Request zlib compression when the server supports it.
     pub compression: bool,
+    /// Keepalive interval in seconds; `Some(0)` disables keepalives.
+    pub keepalive_interval_secs: Option<u64>,
+    /// Inactivity timeout in seconds; `Some(0)` disables the timeout.
+    pub inactivity_timeout_secs: Option<u64>,
+}
+
+fn seconds_to_duration(seconds: u64) -> Option<Duration> {
+    (seconds > 0).then(|| Duration::from_secs(seconds))
 }
 
 fn build_config(options: &SshConnectOptions) -> SshConfig {
+    let keepalive_interval = match options.keepalive_interval_secs {
+        Some(seconds) => seconds_to_duration(seconds),
+        None => Some(Duration::from_secs(30)),
+    };
+    let inactivity_timeout = match options.inactivity_timeout_secs {
+        Some(seconds) => seconds_to_duration(seconds),
+        None => Some(Duration::from_secs(300)),
+    };
     let mut config = SshConfig {
-        keepalive_interval: Some(Duration::from_secs(30)),
-        inactivity_timeout: Some(Duration::from_secs(300)),
+        keepalive_interval,
+        inactivity_timeout,
         ..Default::default()
     };
     if options.compression {
@@ -1178,6 +1194,27 @@ pub fn parse_ssh_url(url: &str) -> Result<(String, u16, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connect_options_configure_keepalive_and_compression() {
+        let options = SshConnectOptions {
+            keepalive_interval_secs: Some(0),
+            inactivity_timeout_secs: Some(120),
+            compression: true,
+            ..Default::default()
+        };
+        let config = build_config(&options);
+        assert!(config.keepalive_interval.is_none());
+        assert_eq!(config.inactivity_timeout, Some(Duration::from_secs(120)));
+        assert!(config
+            .preferred
+            .compression
+            .iter()
+            .any(|name| name.as_ref() == "zlib"));
+        let defaults = build_config(&SshConnectOptions::default());
+        assert_eq!(defaults.keepalive_interval, Some(Duration::from_secs(30)));
+        assert_eq!(defaults.inactivity_timeout, Some(Duration::from_secs(300)));
+    }
 
     #[test]
     fn test_parse_ssh_url_simple() {

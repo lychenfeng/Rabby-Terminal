@@ -162,6 +162,20 @@ pub struct SshSettings {
     pub known_hosts_path: String,
     pub private_key_path: String,
     pub compression: bool,
+    /// Keepalive interval in seconds; 0 disables keepalives.
+    #[serde(default = "default_keepalive_interval_secs")]
+    pub keepalive_interval_secs: u64,
+    /// Inactivity timeout in seconds; 0 disables the timeout.
+    #[serde(default = "default_inactivity_timeout_secs")]
+    pub inactivity_timeout_secs: u64,
+}
+
+fn default_keepalive_interval_secs() -> u64 {
+    30
+}
+
+fn default_inactivity_timeout_secs() -> u64 {
+    300
 }
 
 impl Default for SshSettings {
@@ -172,6 +186,8 @@ impl Default for SshSettings {
             known_hosts_path: "~/.ssh/known_hosts".to_string(),
             private_key_path: "~/.ssh/id_rsa".to_string(),
             compression: false,
+            keepalive_interval_secs: default_keepalive_interval_secs(),
+            inactivity_timeout_secs: default_inactivity_timeout_secs(),
         }
     }
 }

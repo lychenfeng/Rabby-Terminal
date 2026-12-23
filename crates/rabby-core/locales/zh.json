@@ -49,7 +49,10 @@
       "default_username": "默认用户名",
       "default_username_unset": "（未设置）",
       "private_key_path": "私钥路径",
-      "compression": "压缩"
+      "compression": "压缩",
+      "keepalive": "保活间隔（秒）",
+      "keepalive_hint": "设为 0 可关闭保活 / 空闲超时",
+      "inactivity_timeout": "空闲超时（秒）"
     },
     "general": {
       "title": "通用",
