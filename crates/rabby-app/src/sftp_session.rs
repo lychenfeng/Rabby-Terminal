@@ -585,6 +585,14 @@ struct TransferFile {
     name: String,
 }
 
+/// Metadata for a transferred subdirectory, applied after its contents.
+#[derive(Debug, Clone)]
+struct DirMeta {
+    rel: String,
+    mode: Option<u32>,
+    mtime: Option<u32>,
+}
+
 enum ConflictResolutionOutcome {
     Proceed(String),
     Skip,
@@ -711,6 +719,15 @@ async fn run_upload_transfer(
             Vec::new(),
         )
     };
+    let root_meta = if request.is_dir {
+        std::fs::metadata(&request.local).ok().map(|meta| DirMeta {
+            rel: String::new(),
+            mode: local_file_mode(&meta),
+            mtime: meta.modified().ok().and_then(system_time_secs),
+        })
+    } else {
+        None
+    };
     let total_bytes: u64 = files.iter().map(|file| file.size).sum();
     let total_files = files.len() as u64;
     let root_name = root_display_name(&request.local, &request.remote);
@@ -725,7 +742,7 @@ async fn run_upload_transfer(
         for dir in &remote_dirs {
             let _ = shared
                 .sftp
-                .create_dir(&join_remote(&request.remote, dir))
+                .create_dir(&join_remote(&request.remote, &dir.rel))
                 .await;
         }
     }
@@ -812,6 +829,16 @@ async fn run_upload_transfer(
         completed_bytes += file.size;
         files_done += 1;
     }
+    if request.is_dir {
+        apply_remote_dir_metadata(
+            shared,
+            &request.remote,
+            root_meta.as_ref(),
+            &remote_dirs,
+            request.options.preserve_mtime,
+        )
+        .await;
+    }
     Ok(TransferFinishedOutcome::Completed)
 }
 
@@ -860,9 +887,9 @@ async fn run_download_transfer(
             .await
             .with_context(|| format!("Failed to create local directory {}", request.local))?;
         for dir in &local_dirs {
-            tokio::fs::create_dir_all(Path::new(&request.local).join(dir))
+            tokio::fs::create_dir_all(Path::new(&request.local).join(&dir.rel))
                 .await
-                .with_context(|| format!("Failed to create local directory {}", dir))?;
+                .with_context(|| format!("Failed to create local directory {}", dir.rel))?;
         }
     } else if let Some(parent) = Path::new(&request.local).parent() {
         if !parent.as_os_str().is_empty() {
@@ -871,6 +898,20 @@ async fn run_download_transfer(
                 .with_context(|| format!("Failed to create {}", parent.display()))?;
         }
     }
+    let root_meta = if request.is_dir {
+        shared
+            .sftp
+            .metadata(&request.remote)
+            .await
+            .ok()
+            .map(|meta| DirMeta {
+                rel: String::new(),
+                mode: meta.permissions.map(|mode| mode & 0o7777),
+                mtime: meta.modified,
+            })
+    } else {
+        None
+    };
 
     let mut completed_bytes = 0u64;
     let mut files_done = 0u64;
@@ -954,6 +995,15 @@ async fn run_download_transfer(
         completed_bytes += file.size;
         files_done += 1;
     }
+    if request.is_dir {
+        apply_local_dir_metadata(
+            &request.local,
+            root_meta,
+            local_dirs,
+            request.options.preserve_mtime,
+        )
+        .await;
+    }
     Ok(TransferFinishedOutcome::Completed)
 }
 
@@ -961,7 +1011,7 @@ fn scan_local_directory(
     local_root: &str,
     remote_root: &str,
     control: &TransferControl,
-) -> Result<(Vec<TransferFile>, Vec<String>)> {
+) -> Result<(Vec<TransferFile>, Vec<DirMeta>)> {
     let mut files = Vec::new();
     let mut remote_dirs = Vec::new();
     let mut stack = vec![(PathBuf::from(local_root), String::new())];
@@ -982,7 +1032,15 @@ fn scan_local_directory(
             let name = entry.file_name().to_string_lossy().into_owned();
             let child_rel = join_relative(&rel, &name);
             if file_type.is_dir() {
-                remote_dirs.push(child_rel.clone());
+                let meta = entry.metadata().ok();
+                remote_dirs.push(DirMeta {
+                    rel: child_rel.clone(),
+                    mode: meta.as_ref().and_then(local_file_mode),
+                    mtime: meta
+                        .as_ref()
+                        .and_then(|meta| meta.modified().ok())
+                        .and_then(system_time_secs),
+                });
                 stack.push((entry.path(), child_rel));
             } else if file_type.is_file() {
                 let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
@@ -998,12 +1056,25 @@ fn scan_local_directory(
     Ok((files, remote_dirs))
 }
 
+fn local_file_mode(meta: &std::fs::Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(meta.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
 async fn scan_remote_directory(
     shared: &Arc<SessionShared>,
     remote_root: &str,
     local_root: &str,
     control: &TransferControl,
-) -> Result<(Vec<TransferFile>, Vec<String>)> {
+) -> Result<(Vec<TransferFile>, Vec<DirMeta>)> {
     let mut files = Vec::new();
     let mut local_dirs = Vec::new();
     let mut stack = vec![(remote_root.to_string(), String::new())];
@@ -1019,7 +1090,11 @@ async fn scan_remote_directory(
             let child_rel = join_relative(&rel, &entry.name);
             let remote_child = join_remote(&dir, &entry.name);
             if entry.is_dir {
-                local_dirs.push(child_rel.clone());
+                local_dirs.push(DirMeta {
+                    rel: child_rel.clone(),
+                    mode: entry.permissions.map(|mode| mode & 0o7777),
+                    mtime: entry.modified,
+                });
                 stack.push((remote_child, child_rel));
             } else {
                 files.push(TransferFile {
@@ -1035,6 +1110,72 @@ async fn scan_remote_directory(
         }
     }
     Ok((files, local_dirs))
+}
+
+async fn apply_remote_dir_metadata(
+    shared: &Arc<SessionShared>,
+    remote_root: &str,
+    root_meta: Option<&DirMeta>,
+    dirs: &[DirMeta],
+    preserve_mtime: bool,
+) {
+    let mut ordered = dirs.to_vec();
+    sort_dirs_deepest_first(&mut ordered);
+    for dir in ordered.iter().chain(root_meta) {
+        let path = if dir.rel.is_empty() {
+            remote_root.to_string()
+        } else {
+            join_remote(remote_root, &dir.rel)
+        };
+        if preserve_mtime {
+            if let Some(mtime) = dir.mtime {
+                let _ = shared.sftp.set_mtime(&path, mtime).await;
+            }
+        }
+        if let Some(mode) = dir.mode {
+            let _ = shared.sftp.set_permissions(&path, mode).await;
+        }
+    }
+}
+
+async fn apply_local_dir_metadata(
+    local_root: &str,
+    root_meta: Option<DirMeta>,
+    dirs: Vec<DirMeta>,
+    preserve_mtime: bool,
+) {
+    let root = PathBuf::from(local_root);
+    let _ = tokio::task::spawn_blocking(move || {
+        let mut dirs = dirs;
+        sort_dirs_deepest_first(&mut dirs);
+        for dir in dirs.iter().chain(root_meta.as_ref()) {
+            let path = if dir.rel.is_empty() {
+                root.clone()
+            } else {
+                root.join(&dir.rel)
+            };
+            if preserve_mtime {
+                if let Some(mtime) = dir.mtime {
+                    let time = UNIX_EPOCH + Duration::from_secs(mtime as u64);
+                    if let Ok(file) = std::fs::File::open(&path) {
+                        let _ = file.set_modified(time);
+                    }
+                }
+            }
+            #[cfg(unix)]
+            if let Some(mode) = dir.mode {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
+            }
+            #[cfg(not(unix))]
+            let _ = &path;
+        }
+    })
+    .await;
+}
+
+fn sort_dirs_deepest_first(dirs: &mut [DirMeta]) {
+    dirs.sort_by_key(|dir| std::cmp::Reverse(dir.rel.matches('/').count()));
 }
 
 async fn resolve_upload_conflict(
@@ -1265,4 +1406,33 @@ fn send_error(
         message: message.to_string(),
         refresh,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directory_metadata_is_applied_deepest_first() {
+        let mut dirs = vec![
+            DirMeta {
+                rel: "a".to_string(),
+                mode: None,
+                mtime: None,
+            },
+            DirMeta {
+                rel: "a/b".to_string(),
+                mode: None,
+                mtime: None,
+            },
+            DirMeta {
+                rel: "a/b/c".to_string(),
+                mode: None,
+                mtime: None,
+            },
+        ];
+        sort_dirs_deepest_first(&mut dirs);
+        let rels: Vec<&str> = dirs.iter().map(|dir| dir.rel.as_str()).collect();
+        assert_eq!(rels, vec!["a/b/c", "a/b", "a"]);
+    }
 }
