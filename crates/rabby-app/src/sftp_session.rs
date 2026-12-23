@@ -11,7 +11,10 @@ use rabby_ssh::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, Semaphore};
 
-use crate::session::{connect_ssh_session, SharedSshConnection, SshLaunchConfig};
+use crate::session::{
+    accept_changed_host_key, connect_ssh_session, retry_ssh_password, SharedSshConnection,
+    SshConnectFailure, SshLaunchConfig,
+};
 
 /// Maximum number of files that transfer at the same time.
 const MAX_CONCURRENT_TRANSFERS: usize = 3;
@@ -127,6 +130,12 @@ pub enum SftpCommand {
         content: Vec<u8>,
         request_id: u64,
     },
+    /// Retry SSH authentication after a password prompt.
+    Password(String),
+    /// Accept or reject a changed host key during connect.
+    HostKeyDecision(bool),
+    /// Dismiss the authentication dialog and abort this connect attempt.
+    CancelAuth,
     Reconnect,
     Shutdown,
 }
@@ -141,6 +150,17 @@ pub enum SftpResponse {
     Connection {
         state: ConnectionState,
         message: Option<String>,
+    },
+    PasswordRequest {
+        user: String,
+        host: String,
+        port: u16,
+        tried_password: Option<String>,
+    },
+    HostKeyChanged {
+        host: String,
+        port: u16,
+        mismatch: rabby_ssh::HostKeyMismatch,
     },
     OperationDone {
         message: String,
@@ -255,7 +275,8 @@ pub fn run_sftp_session(
                 state: ConnectionState::Connecting,
                 message: None,
             });
-            match connect_session(&config, shared_connection.as_ref()).await {
+            match connect_session(&config, shared_connection.as_ref(), &mut commands, &output).await
+            {
                 Ok((owned_session, sftp, home)) => {
                     let sftp = Arc::new(sftp);
                     let _ = output.send(SftpResponse::Connection {
@@ -275,7 +296,8 @@ pub fn run_sftp_session(
                         return;
                     }
                 }
-                Err(message) => {
+                Err(SftpConnectError::Aborted) => return,
+                Err(SftpConnectError::Message(message)) => {
                     let _ = output.send(SftpResponse::Connection {
                         state: ConnectionState::Disconnected,
                         message: Some(message),
@@ -302,6 +324,18 @@ pub fn run_sftp_session(
     });
 }
 
+enum SftpConnectError {
+    Message(String),
+    Aborted,
+}
+
+enum AuthCommand {
+    Password(String),
+    HostKeyDecision(bool),
+    Cancel,
+    Aborted,
+}
+
 /// Open an SFTP subsystem channel, preferring the SSH connection shared with
 /// a terminal tab and falling back to a dedicated connection. Returns `None`
 /// as the session when it is borrowed from the shared connection (the caller
@@ -309,39 +343,151 @@ pub fn run_sftp_session(
 async fn connect_session(
     config: &SshLaunchConfig,
     shared_connection: Option<&Arc<SharedSshConnection>>,
-) -> std::result::Result<(Option<SshSession>, SftpClient, String), String> {
+    commands: &mut UnboundedReceiver<SftpCommand>,
+    output: &UnboundedSender<SftpResponse>,
+) -> std::result::Result<(Option<SshSession>, SftpClient, String), SftpConnectError> {
     if let Some(shared_connection) = shared_connection {
         if let Ok(sftp) = shared_connection.open_sftp().await {
             return match sftp.canonicalize(".").await {
                 Ok(home) => Ok((None, sftp, home)),
                 Err(error) => {
                     let _ = sftp.close().await;
-                    Err(format!("{}: {:#}", t!("sftp.session.error.home"), error))
+                    Err(SftpConnectError::Message(format!(
+                        "{}: {:#}",
+                        t!("sftp.session.error.home"),
+                        error
+                    )))
                 }
             };
         }
     }
 
-    let mut session = connect_ssh_session(config)
-        .await
-        .map_err(|failure| failure.message())?;
+    let mut failure = match connect_ssh_session(config).await {
+        Ok(session) => return open_sftp_on_session(session).await,
+        Err(failure) => failure,
+    };
 
+    loop {
+        failure = match failure {
+            SshConnectFailure::PasswordRequired {
+                error,
+                tried_password,
+            } => {
+                let _ = output.send(SftpResponse::PasswordRequest {
+                    user: config.user.clone(),
+                    host: config.host.clone(),
+                    port: config.port,
+                    tried_password,
+                });
+                loop {
+                    match wait_auth_command(commands, output).await {
+                        AuthCommand::Password(password) => {
+                            match retry_ssh_password(error, &password).await {
+                                Ok(session) => return open_sftp_on_session(session).await,
+                                Err(next) => break next,
+                            }
+                        }
+                        AuthCommand::Cancel => {
+                            return Err(SftpConnectError::Message(
+                                t!("sftp.auth.cancelled").to_string(),
+                            ))
+                        }
+                        AuthCommand::Aborted => return Err(SftpConnectError::Aborted),
+                        AuthCommand::HostKeyDecision(_) => {}
+                    }
+                }
+            }
+            SshConnectFailure::HostKeyChanged {
+                host,
+                port,
+                mismatch,
+            } => {
+                let _ = output.send(SftpResponse::HostKeyChanged {
+                    host: host.clone(),
+                    port,
+                    mismatch: mismatch.clone(),
+                });
+                loop {
+                    match wait_auth_command(commands, output).await {
+                        AuthCommand::HostKeyDecision(true) => {
+                            if let Err(error) = accept_changed_host_key(
+                                config,
+                                &host,
+                                port,
+                                &mismatch.presented_key,
+                            ) {
+                                return Err(SftpConnectError::Message(format!("{error:#}")));
+                            }
+                            match connect_ssh_session(config).await {
+                                Ok(session) => return open_sftp_on_session(session).await,
+                                Err(next) => break next,
+                            }
+                        }
+                        AuthCommand::HostKeyDecision(false) | AuthCommand::Cancel => {
+                            return Err(SftpConnectError::Message(
+                                t!("sftp.auth.host_key_rejected").to_string(),
+                            ))
+                        }
+                        AuthCommand::Aborted => return Err(SftpConnectError::Aborted),
+                        AuthCommand::Password(_) => {}
+                    }
+                }
+            }
+            other => return Err(SftpConnectError::Message(other.message())),
+        };
+    }
+}
+
+async fn wait_auth_command(
+    commands: &mut UnboundedReceiver<SftpCommand>,
+    output: &UnboundedSender<SftpResponse>,
+) -> AuthCommand {
+    loop {
+        match commands.recv().await {
+            Some(SftpCommand::Password(password)) => return AuthCommand::Password(password),
+            Some(SftpCommand::HostKeyDecision(accept)) => {
+                return AuthCommand::HostKeyDecision(accept)
+            }
+            Some(SftpCommand::CancelAuth) => return AuthCommand::Cancel,
+            Some(SftpCommand::Shutdown) | None => return AuthCommand::Aborted,
+            Some(SftpCommand::List(path)) => {
+                let _ = output.send(SftpResponse::Listed {
+                    path,
+                    entries: Vec::new(),
+                    free_space: None,
+                });
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+async fn open_sftp_on_session(
+    mut session: SshSession,
+) -> std::result::Result<(Option<SshSession>, SftpClient, String), SftpConnectError> {
     let sftp = match session.open_sftp().await {
         Ok(sftp) => sftp,
         Err(error) => {
             let _ = session.disconnect().await;
-            return Err(format!("{}: {:#}", t!("sftp.session.error.open"), error));
+            return Err(SftpConnectError::Message(format!(
+                "{}: {:#}",
+                t!("sftp.session.error.open"),
+                error
+            )));
         }
     };
-    let home = match sftp.canonicalize(".").await {
-        Ok(home) => home,
+    match sftp.canonicalize(".").await {
+        Ok(home) => Ok((Some(session), sftp, home)),
         Err(error) => {
             let _ = sftp.close().await;
             let _ = session.disconnect().await;
-            return Err(format!("{}: {:#}", t!("sftp.session.error.home"), error));
+            Err(SftpConnectError::Message(format!(
+                "{}: {:#}",
+                t!("sftp.session.error.home"),
+                error
+            )))
         }
-    };
-    Ok((Some(session), sftp, home))
+    }
 }
 
 /// Returns `true` when the user asked to reconnect.
@@ -544,6 +690,9 @@ async fn run_command_loop(
                     });
                 });
             }
+            SftpCommand::Password(_)
+            | SftpCommand::HostKeyDecision(_)
+            | SftpCommand::CancelAuth => {}
             SftpCommand::Reconnect => return true,
             SftpCommand::Shutdown => return false,
         }

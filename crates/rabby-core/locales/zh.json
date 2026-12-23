@@ -773,5 +773,8 @@
     "restore_summary": "已还原：新增 {profiles} 个配置、更新 {profiles_updated} 个配置，新增 {groups} 个分组、更新 {groups_updated} 个分组，新增 {accounts} 个账号、更新 {accounts_updated} 个账号，新增 {secrets} 个凭据、更新 {secrets_updated} 个凭据",
     "no_remote_snapshot": "远端没有可还原的快照",
     "unexpected_result": "意外的同步结果"
-  }
+  },
+  "auth": {},
+  "cancelled": "已取消认证",
+  "host_key_rejected": "已拒绝主机密钥"
 }

@@ -352,6 +352,25 @@ fn parse_host_key(openssh: &str) -> Result<russh::keys::PublicKey> {
     rabby_ssh::parse_openssh_public_key(openssh)
 }
 
+/// Replace the recorded host key after the user confirmed the change.
+pub(crate) fn accept_changed_host_key(
+    config: &SshLaunchConfig,
+    host: &str,
+    port: u16,
+    presented_key: &str,
+) -> Result<()> {
+    let key = parse_host_key(presented_key)?;
+    match &config.known_hosts_path {
+        Some(path) => {
+            rabby_ssh::replace_known_host_key_at(path, host, port, &key)?;
+        }
+        None => {
+            rabby_ssh::replace_known_host_key(host, port, &key)?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 enum SharedSshState {
     Pending,
@@ -682,16 +701,12 @@ async fn handle_auth_failure(
                     match commands.recv().await {
                         Some(SessionCommand::HostKeyDecision(accept)) => {
                             if accept {
-                                match parse_host_key(&mismatch.presented_key).and_then(|key| {
-                                    match &config.known_hosts_path {
-                                        Some(path) => rabby_ssh::replace_known_host_key_at(
-                                            path, &hk_host, hk_port, &key,
-                                        ),
-                                        None => rabby_ssh::replace_known_host_key(
-                                            &hk_host, hk_port, &key,
-                                        ),
-                                    }
-                                }) {
+                                match accept_changed_host_key(
+                                    config,
+                                    &hk_host,
+                                    hk_port,
+                                    &mismatch.presented_key,
+                                ) {
                                     Ok(_) => match connect_ssh_session(config).await {
                                         Ok(session) => return Some(session),
                                         Err(next_failure) => {

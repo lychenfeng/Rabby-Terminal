@@ -9,7 +9,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     dialog::{DialogAction, DialogClose, DialogFooter},
     h_flex, h_resizable,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputContentType, InputEvent, InputState, Textarea, TextareaState},
     label::Label,
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     progress::Progress,
@@ -417,8 +417,252 @@ impl SftpView {
     // Responses from the background session
     // ---------------------------------------------------------------------
 
+    fn ask_ssh_password(
+        &mut self,
+        user: String,
+        host: String,
+        port: u16,
+        tried_password: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let commands = self.commands.clone();
+        let prompt = t!(
+            "workspace.ssh.password_prompt",
+            user = user,
+            host = host,
+            port = port
+        )
+        .to_string();
+        let hint = t!("workspace.ssh.password_hint").to_string();
+        let required = t!("workspace.ssh.password_required").to_string();
+        let title = t!("workspace.ssh.password_title").to_string();
+        let placeholder = t!("workspace.ssh.password_placeholder").to_string();
+        let submit_label = t!("workspace.ssh.password_submit").to_string();
+        let entity_id = cx.entity_id();
+        let opened = cx.with_window(entity_id, move |window, cx| {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder.clone())
+                    .masked(true)
+            });
+            if let Some(password) = tried_password {
+                input.update(cx, |state, cx| state.set_value(password, window, cx));
+            }
+            let ime_binding = crate::password_ime::PasswordImeBinding::bind(&input, window, cx);
+            let initial_focus = Cell::new(true);
+            let error: std::rc::Rc<std::cell::RefCell<Option<String>>> = Default::default();
+            let error_for_click = error.clone();
+            let error_for_ok = error.clone();
+            let input_for_click = input.clone();
+            let input_for_ok = input.clone();
+            let commands_for_click = commands.clone();
+            let commands_for_ok = commands.clone();
+            let commands_for_cancel = commands.clone();
+            let commands_for_close = commands.clone();
+            let required_for_click = required.clone();
+            let required_for_ok = required.clone();
+            window.open_dialog(cx, move |dialog, window, cx| {
+                let _ime_binding = &ime_binding;
+                if initial_focus.replace(false) {
+                    input.focus_handle(cx).focus(window, cx);
+                }
+                let message = error.borrow().clone();
+                let commands_for_cancel = commands_for_cancel.clone();
+                let commands_for_close = commands_for_close.clone();
+                dialog
+                    .title(title.clone())
+                    .w(px(360.0))
+                    .child(
+                        v_flex()
+                            .gap_3()
+                            .child(Label::new(prompt.clone()))
+                            .child(
+                                Input::new(&input)
+                                    .mask_toggle()
+                                    .content_type(InputContentType::Password),
+                            )
+                            .child(
+                                Label::new(hint.clone())
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .when_some(message, |el, error| {
+                                el.child(Alert::error("sftp-password-error", error))
+                            }),
+                    )
+                    .footer(
+                        DialogFooter::new()
+                            .child(
+                                Button::new("sftp-password-cancel")
+                                    .label(t!("home.common.cancel"))
+                                    .outline()
+                                    .on_click(move |_, window, cx| {
+                                        let _ = commands_for_cancel.send(SftpCommand::CancelAuth);
+                                        window.close_dialog(cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("sftp-password-submit")
+                                    .label(submit_label.clone())
+                                    .primary()
+                                    .on_click({
+                                        let input = input_for_click.clone();
+                                        let commands = commands_for_click.clone();
+                                        let error = error_for_click.clone();
+                                        let required = required_for_click.clone();
+                                        move |_, window, cx| {
+                                            let password = input.read(cx).value().to_string();
+                                            if password.is_empty() {
+                                                *error.borrow_mut() = Some(required.clone());
+                                                window.refresh();
+                                                return;
+                                            }
+                                            let _ = commands.send(SftpCommand::Password(password));
+                                            window.close_dialog(cx);
+                                        }
+                                    }),
+                            ),
+                    )
+                    .on_ok({
+                        let input = input_for_ok.clone();
+                        let commands = commands_for_ok.clone();
+                        let error = error_for_ok.clone();
+                        let required = required_for_ok.clone();
+                        move |_, window, cx| {
+                            let password = input.read(cx).value().to_string();
+                            if password.is_empty() {
+                                *error.borrow_mut() = Some(required.clone());
+                                window.refresh();
+                                return false;
+                            }
+                            let _ = commands.send(SftpCommand::Password(password));
+                            window.close_dialog(cx);
+                            true
+                        }
+                    })
+                    .on_close(move |_, _, _| {
+                        let _ = commands_for_close.send(SftpCommand::CancelAuth);
+                    })
+            });
+        });
+        if opened.is_none() {
+            let _ = self.commands.send(SftpCommand::CancelAuth);
+        }
+    }
+
+    fn ask_replace_host_key(
+        &mut self,
+        host: String,
+        port: u16,
+        mismatch: rabby_ssh::HostKeyMismatch,
+        cx: &mut Context<Self>,
+    ) {
+        let commands_accept = self.commands.clone();
+        let commands_reject = self.commands.clone();
+        let commands_close = self.commands.clone();
+        let title = t!("workspace.ssh.host_key_title").to_string();
+        let prompt = t!("workspace.ssh.host_key_prompt", host = host, port = port).to_string();
+        let recorded_label = t!("workspace.ssh.host_key_recorded").to_string();
+        let presented_label = t!("workspace.ssh.host_key_presented").to_string();
+        let recorded = if mismatch.recorded_keys.is_empty() {
+            t!("workspace.ssh.host_key_recorded_unknown").to_string()
+        } else {
+            mismatch.recorded_keys.join("\n")
+        };
+        let presented = format!(
+            "{}\n{}",
+            mismatch.presented_fingerprint, mismatch.presented_key
+        );
+        let warning = t!("workspace.ssh.host_key_warning").to_string();
+        let accept_label = t!("workspace.ssh.host_key_replace").to_string();
+        let cancel_label = t!("home.common.cancel").to_string();
+        let entity_id = cx.entity_id();
+        let opened = cx.with_window(entity_id, move |window, cx| {
+            window.open_dialog(cx, move |dialog, _window, cx| {
+                let commands_reject = commands_reject.clone();
+                let commands_accept = commands_accept.clone();
+                let commands_close = commands_close.clone();
+                dialog
+                    .title(title.clone())
+                    .w(px(460.0))
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(Label::new(prompt.clone()))
+                            .child(
+                                Label::new(recorded_label.clone())
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family("monospace")
+                                    .child(recorded.clone()),
+                            )
+                            .child(
+                                Label::new(presented_label.clone())
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family("monospace")
+                                    .child(presented.clone()),
+                            )
+                            .child(Alert::warning("sftp-host-key-warning", warning.clone())),
+                    )
+                    .footer(
+                        DialogFooter::new()
+                            .child(
+                                Button::new("sftp-host-key-cancel")
+                                    .label(cancel_label.clone())
+                                    .outline()
+                                    .on_click(move |_, window, cx| {
+                                        let _ = commands_reject
+                                            .send(SftpCommand::HostKeyDecision(false));
+                                        window.close_dialog(cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("sftp-host-key-replace")
+                                    .label(accept_label.clone())
+                                    .primary()
+                                    .on_click(move |_, window, cx| {
+                                        let _ = commands_accept
+                                            .send(SftpCommand::HostKeyDecision(true));
+                                        window.close_dialog(cx);
+                                    }),
+                            ),
+                    )
+                    .on_close(move |_, _, _| {
+                        let _ = commands_close.send(SftpCommand::HostKeyDecision(false));
+                    })
+            });
+        });
+        if opened.is_none() {
+            let _ = self.commands.send(SftpCommand::HostKeyDecision(false));
+        }
+    }
+
     pub fn handle_response(&mut self, response: SftpResponse, cx: &mut Context<Self>) {
         match response {
+            SftpResponse::PasswordRequest {
+                user,
+                host,
+                port,
+                tried_password,
+            } => {
+                self.ask_ssh_password(user, host, port, tried_password, cx);
+            }
+            SftpResponse::HostKeyChanged {
+                host,
+                port,
+                mismatch,
+            } => {
+                self.ask_replace_host_key(host, port, mismatch, cx);
+            }
             SftpResponse::Connection { state, message } => match state {
                 ConnectionState::Connecting => {
                     self.connection = ConnectionState::Connecting;

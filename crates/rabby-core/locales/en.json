@@ -773,5 +773,8 @@
     "restore_summary": "Restored: added {profiles} profiles, updated {profiles_updated} profiles, added {groups} groups, updated {groups_updated} groups, added {accounts} accounts, updated {accounts_updated} accounts, added {secrets} secrets, updated {secrets_updated} secrets",
     "no_remote_snapshot": "No snapshot available to restore on the remote",
     "unexpected_result": "Unexpected sync result"
-  }
+  },
+  "auth": {},
+  "cancelled": "Authentication cancelled",
+  "host_key_rejected": "Host key rejected"
 }
