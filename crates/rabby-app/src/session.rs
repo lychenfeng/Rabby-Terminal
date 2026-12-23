@@ -910,15 +910,21 @@ pub(crate) fn resolve_credentials(config: &SshLaunchConfig) -> Result<SshCredent
     if let Some(password) = &config.password {
         return Ok(SshCredentials::Password(password.clone()));
     }
+    if let Some(default_key) = &config.default_private_key_path {
+        let path = PathBuf::from(expand_tilde(default_key));
+        if path.is_file() {
+            return Ok(SshCredentials::PublicKey {
+                key_path: path.to_string_lossy().into_owned(),
+                passphrase: None,
+            });
+        }
+    }
+    if agent_available() {
+        return Ok(SshCredentials::Agent);
+    }
     if let Some(home) = home_dir() {
-        let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Some(default_key) = &config.default_private_key_path {
-            candidates.push(PathBuf::from(expand_tilde(default_key)));
-        }
         for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
-            candidates.push(home.join(".ssh").join(name));
-        }
-        for path in candidates {
+            let path = home.join(".ssh").join(name);
             if path.is_file() {
                 return Ok(SshCredentials::PublicKey {
                     key_path: path.to_string_lossy().into_owned(),
@@ -927,7 +933,21 @@ pub(crate) fn resolve_credentials(config: &SshLaunchConfig) -> Result<SshCredent
             }
         }
     }
+    if cfg!(windows) {
+        return Ok(SshCredentials::Agent);
+    }
     anyhow::bail!(t!("session.error.no_credentials"))
+}
+
+fn agent_available() -> bool {
+    #[cfg(unix)]
+    {
+        std::env::var_os("SSH_AUTH_SOCK").is_some_and(|value| !value.is_empty())
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
 }
 
 pub(crate) fn expand_tilde(path: &str) -> String {

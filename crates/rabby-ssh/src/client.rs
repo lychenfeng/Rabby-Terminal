@@ -394,6 +394,8 @@ pub enum SshCredentials {
         passphrase: Option<String>,
     },
     KeyboardInteractive,
+    /// Authenticate with identities offered by the local SSH agent.
+    Agent,
 }
 
 /// The outcome of an auth failure that happens after the transport is up.
@@ -498,6 +500,60 @@ impl SshPendingSession {
     /// Try public key auth.
     pub async fn try_public_key(&mut self, key: Arc<PrivateKey>) -> Result<bool> {
         Ok(self.handle.authenticate_publickey(&self.user, key).await?)
+    }
+
+    /// Try public-key auth against every identity offered by the local SSH
+    /// agent.
+    #[cfg(unix)]
+    pub async fn try_agent(&mut self) -> Result<bool> {
+        let agent = russh::keys::agent::client::AgentClient::connect_env()
+            .await
+            .context("Failed to connect to ssh-agent")?;
+        self.try_agent_client(agent).await
+    }
+
+    /// Try public-key auth against the Windows OpenSSH agent pipe and Pageant.
+    #[cfg(windows)]
+    pub async fn try_agent(&mut self) -> Result<bool> {
+        const OPENSSH_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+        if let Ok(agent) =
+            russh::keys::agent::client::AgentClient::connect_named_pipe(OPENSSH_AGENT_PIPE).await
+        {
+            if self.try_agent_client(agent).await? {
+                return Ok(true);
+            }
+        }
+        let agent = russh::keys::agent::client::AgentClient::connect_pageant().await;
+        self.try_agent_client(agent).await
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub async fn try_agent(&mut self) -> Result<bool> {
+        Ok(false)
+    }
+
+    async fn try_agent_client<S>(
+        &mut self,
+        mut agent: russh::keys::agent::client::AgentClient<S>,
+    ) -> Result<bool>
+    where
+        S: russh::keys::agent::client::AgentStream + Send + Unpin + 'static,
+    {
+        let identities = agent
+            .request_identities()
+            .await
+            .context("Failed to list ssh-agent identities")?;
+        for key in identities {
+            let accepted = self
+                .handle
+                .authenticate_publickey_with(&self.user, key, &mut agent)
+                .await
+                .map_err(|error| anyhow::anyhow!("SSH agent authentication failed: {error}"))?;
+            if accepted {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Run keyboard-interactive auth, answering each prompt with `respond`.
@@ -863,6 +919,14 @@ impl SshSession {
                 if !success {
                     return Err(AuthFailure::Other(anyhow::anyhow!(
                         "Keyboard interactive authentication rejected"
+                    )));
+                }
+            }
+            SshCredentials::Agent => {
+                let success = pending.try_agent().await.map_err(AuthFailure::Other)?;
+                if !success {
+                    return Err(AuthFailure::Other(anyhow::anyhow!(
+                        "SSH agent authentication rejected (no usable identity)"
                     )));
                 }
             }
