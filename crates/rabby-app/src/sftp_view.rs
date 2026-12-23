@@ -1648,6 +1648,47 @@ impl SftpView {
         }
     }
 
+    /// Copy files/folders dropped from the OS file manager into the local pane.
+    fn copy_external_paths_to_local(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        let sources: Vec<PathBuf> = paths.paths().iter().map(PathBuf::from).collect();
+        if sources.is_empty() {
+            return;
+        }
+        let dest_root = self.local_path.clone();
+        self.status = Some((t!("sftp.status.copying_local").to_string(), false));
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            let mut copied = 0usize;
+            let mut errors = Vec::new();
+            for source in sources {
+                match copy_local_path(&source, &dest_root) {
+                    Ok(()) => copied += 1,
+                    Err(error) => errors.push(format!("{}: {error}", source.display())),
+                }
+            }
+            (copied, errors)
+        });
+        cx.spawn(async move |this, cx| {
+            let (copied, errors) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if errors.is_empty() {
+                    this.status = Some((
+                        t!("sftp.status.copied_local", count = copied).to_string(),
+                        false,
+                    ));
+                } else {
+                    this.status = Some((
+                        format!("{}: {}", t!("sftp.error.copy_local"), errors.join("; ")),
+                        true,
+                    ));
+                }
+                this.refresh_local(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn retry_transfer(&mut self, id: TransferId, cx: &mut Context<Self>) {
         if self
             .transfers
@@ -3726,8 +3767,7 @@ impl SftpView {
                     if pane == ActivePane::Remote {
                         this.upload_external_paths(paths, cx);
                     } else {
-                        this.status = Some((t!("sftp.error.drop_local").to_string(), true));
-                        cx.notify();
+                        this.copy_external_paths_to_local(paths, cx);
                     }
                 }))
                 .context_menu(move |menu, _, _| {
@@ -5154,6 +5194,51 @@ fn file_icon(entry: &SftpEntry) -> IconName {
     }
 }
 
+fn copy_local_path(source: &Path, dest_root: &Path) -> std::io::Result<()> {
+    let metadata = std::fs::metadata(source)?;
+    let name = source.file_name().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "cannot copy a path without a file name",
+        )
+    })?;
+    let dest = dest_root.join(name);
+    if metadata.is_dir() {
+        let canonical_source = source.canonicalize()?;
+        let canonical_root = dest_root
+            .canonicalize()
+            .unwrap_or_else(|_| dest_root.to_path_buf());
+        if canonical_root == canonical_source || canonical_root.starts_with(&canonical_source) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "cannot copy a directory into itself",
+            ));
+        }
+        copy_local_dir_recursive(source, &dest)?;
+    } else if metadata.is_file() {
+        std::fs::copy(source, &dest)?;
+    }
+    Ok(())
+}
+
+fn copy_local_dir_recursive(source: &Path, dest: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dest)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let target = dest.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_local_dir_recursive(&entry.path(), &target)?;
+        } else if file_type.is_file() {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 fn join_remote_path(base: &str, name: &str) -> String {
     if base == "/" {
         format!("/{name}")
@@ -5332,5 +5417,37 @@ mod tests {
         sort_and_filter(&mut filtered, SortState::default(), "txt", false);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].name, "b.txt");
+    }
+}
+
+#[cfg(test)]
+mod local_copy_tests {
+    use super::*;
+
+    #[test]
+    fn copies_directory_contents_and_skips_self_copy() {
+        let root =
+            std::env::temp_dir().join(format!("rabby-sftp-copy-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let source = root.join("src");
+        let dest = root.join("dest");
+        std::fs::create_dir_all(source.join("nested")).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(source.join("a.txt"), b"hello").unwrap();
+        std::fs::write(source.join("nested").join("b.txt"), b"world").unwrap();
+
+        copy_local_path(&source, &dest).unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("src").join("a.txt")).unwrap(),
+            b"hello"
+        );
+        assert_eq!(
+            std::fs::read(dest.join("src").join("nested").join("b.txt")).unwrap(),
+            b"world"
+        );
+
+        // Copying a directory into itself must fail instead of recursing.
+        assert!(copy_local_path(&root, &root.join("src")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

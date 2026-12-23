@@ -424,7 +424,9 @@
       "progress_unknown": "正在传输 {name} · {transferred}",
       "saving": "正在保存文件...",
       "chmodding": "正在修改权限...",
-      "copied_paths": "已复制路径"
+      "copied_paths": "已复制路径",
+      "copying_local": "正在复制文件到本地目录...",
+      "copied_local": "已复制 {count} 项到本地目录"
     },
     "error": {
       "select_upload": "请先在左侧选择要上传的文件或文件夹",
@@ -437,7 +439,8 @@
       "name_separator": "名称不能包含路径分隔符",
       "select_local": "请先在左侧选择本地文件或文件夹",
       "drop_local": "本地面板不接受外部拖入，请拖到右侧远程面板上传",
-      "preview_directory": "文件夹无法预览"
+      "preview_directory": "文件夹无法预览",
+      "copy_local": "复制到本地目录失败"
     },
     "local": {
       "title": "本地计算机",

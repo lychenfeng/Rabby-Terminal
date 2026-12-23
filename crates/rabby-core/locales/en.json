@@ -424,7 +424,9 @@
       "progress_unknown": "Transferring {name} · {transferred}",
       "saving": "Saving file...",
       "chmodding": "Changing permissions...",
-      "copied_paths": "Path copied to clipboard"
+      "copied_paths": "Path copied to clipboard",
+      "copying_local": "Copying files into local directory...",
+      "copied_local": "Copied {count} item(s) into local directory"
     },
     "error": {
       "select_upload": "Select a local file or folder on the left first",
@@ -437,7 +439,8 @@
       "name_separator": "Name cannot contain path separators",
       "select_local": "Select a local file or folder on the left first",
       "drop_local": "Drop files on the remote pane to upload them",
-      "preview_directory": "Folders cannot be previewed"
+      "preview_directory": "Folders cannot be previewed",
+      "copy_local": "Failed to copy into local directory"
     },
     "local": {
       "title": "Local computer",
