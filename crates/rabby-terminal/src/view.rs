@@ -439,10 +439,32 @@ impl TerminalView {
         let keystroke = &event.keystroke;
         let modifiers = &keystroke.modifiers;
 
-        // Ctrl+Shift+C: copy
-        if modifiers.control && modifiers.shift && keystroke.key == "c" {
-            self.copy_selection(cx);
-            return;
+        // Platform copy shortcut: Cmd+C on macOS, Ctrl+C on Windows/Linux
+        // (Ctrl+Shift+C is kept as an alternative copy shortcut everywhere).
+        if keystroke.key == "c" {
+            let mac_copy = cfg!(target_os = "macos") && modifiers.platform;
+            let alternate_copy = modifiers.control && modifiers.shift;
+            if mac_copy || alternate_copy {
+                self.copy_selection(cx);
+                return;
+            }
+            // Ctrl+C with a selection copies and clears; without one it falls
+            // through and is sent as SIGINT.
+            if cfg!(not(target_os = "macos"))
+                && modifiers.control
+                && !modifiers.alt
+                && self
+                    .core
+                    .selected_text()
+                    .is_some_and(|text| !text.is_empty())
+            {
+                self.copy_selection(cx);
+                self.selection_start = None;
+                self.selection_end = None;
+                self.core.clear_selection();
+                cx.notify();
+                return;
+            }
         }
         // Ctrl+Shift+V or Cmd+V: paste
         if ((modifiers.control && modifiers.shift) || modifiers.platform) && keystroke.key == "v" {
