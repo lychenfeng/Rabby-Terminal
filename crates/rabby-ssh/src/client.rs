@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::algorithms::AlgorithmPrefs;
 use crate::forward::{ForwardSession, PortForward};
 use crate::known_hosts::KnownHosts;
 use crate::sftp::SftpClient;
@@ -24,6 +25,8 @@ pub struct SshConnectOptions {
     pub keepalive_interval_secs: Option<u64>,
     /// Inactivity timeout in seconds; `Some(0)` disables the timeout.
     pub inactivity_timeout_secs: Option<u64>,
+    /// Preferred SSH algorithms; `None` keeps russh defaults.
+    pub algorithms: Option<AlgorithmPrefs>,
 }
 
 fn seconds_to_duration(seconds: u64) -> Option<Duration> {
@@ -44,6 +47,9 @@ fn build_config(options: &SshConnectOptions) -> SshConfig {
         inactivity_timeout,
         ..Default::default()
     };
+    if let Some(algorithms) = &options.algorithms {
+        config.preferred = algorithms.to_preferred();
+    }
     if options.compression {
         config.preferred.compression = std::borrow::Cow::Owned(vec![
             russh::compression::ZLIB,

@@ -52,7 +52,12 @@
       "compression": "压缩",
       "keepalive": "保活间隔（秒）",
       "keepalive_hint": "设为 0 可关闭保活 / 空闲超时",
-      "inactivity_timeout": "空闲超时（秒）"
+      "inactivity_timeout": "空闲超时（秒）",
+      "kex": "密钥交换算法",
+      "cipher": "加密算法",
+      "mac": "MAC 算法",
+      "host_key": "主机密钥算法",
+      "algorithms_hint": "逗号分隔；留空则使用内置顺序"
     },
     "general": {
       "title": "通用",

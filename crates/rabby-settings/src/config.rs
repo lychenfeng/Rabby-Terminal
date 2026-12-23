@@ -168,6 +168,18 @@ pub struct SshSettings {
     /// Inactivity timeout in seconds; 0 disables the timeout.
     #[serde(default = "default_inactivity_timeout_secs")]
     pub inactivity_timeout_secs: u64,
+    /// Preferred KEX algorithms (empty = russh defaults).
+    #[serde(default)]
+    pub kex_algorithms: Vec<String>,
+    /// Preferred cipher algorithms.
+    #[serde(default)]
+    pub cipher_algorithms: Vec<String>,
+    /// Preferred MAC algorithms.
+    #[serde(default)]
+    pub mac_algorithms: Vec<String>,
+    /// Preferred host key algorithms.
+    #[serde(default)]
+    pub host_key_algorithms: Vec<String>,
 }
 
 fn default_keepalive_interval_secs() -> u64 {
@@ -188,6 +200,10 @@ impl Default for SshSettings {
             compression: false,
             keepalive_interval_secs: default_keepalive_interval_secs(),
             inactivity_timeout_secs: default_inactivity_timeout_secs(),
+            kex_algorithms: Vec::new(),
+            cipher_algorithms: Vec::new(),
+            mac_algorithms: Vec::new(),
+            host_key_algorithms: Vec::new(),
         }
     }
 }

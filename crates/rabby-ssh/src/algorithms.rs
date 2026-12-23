@@ -82,8 +82,45 @@ impl AlgorithmPrefs {
                 preferred.mac = Cow::Owned(names);
             }
         }
+        if !self.host_key.is_empty() {
+            let algorithms: Vec<russh::keys::ssh_key::Algorithm> = self
+                .host_key
+                .iter()
+                .filter_map(|s| parse_host_key_algorithm(s))
+                .collect();
+            if !algorithms.is_empty() {
+                preferred.key = Cow::Owned(algorithms);
+            }
+        }
 
         preferred
+    }
+}
+
+fn parse_host_key_algorithm(name: &str) -> Option<russh::keys::ssh_key::Algorithm> {
+    use russh::keys::ssh_key::{Algorithm, EcdsaCurve, HashAlg};
+    match name.trim().to_ascii_lowercase().as_str() {
+        "ssh-ed25519" | "ed25519" => Some(Algorithm::Ed25519),
+        "ssh-rsa" => Some(Algorithm::Rsa { hash: None }),
+        "rsa-sha2-512" => Some(Algorithm::Rsa {
+            hash: Some(HashAlg::Sha512),
+        }),
+        "rsa-sha2-256" => Some(Algorithm::Rsa {
+            hash: Some(HashAlg::Sha256),
+        }),
+        "ecdsa-sha2-nistp256" => Some(Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP256,
+        }),
+        "ecdsa-sha2-nistp384" => Some(Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP384,
+        }),
+        "ecdsa-sha2-nistp521" => Some(Algorithm::Ecdsa {
+            curve: EcdsaCurve::NistP521,
+        }),
+        "ssh-dss" => Some(Algorithm::Dsa),
+        "sk-ssh-ed25519@openssh.com" => Some(Algorithm::SkEd25519),
+        "sk-ecdsa-sha2-nistp256@openssh.com" => Some(Algorithm::SkEcdsaSha2NistP256),
+        _ => None,
     }
 }
 
@@ -159,13 +196,23 @@ mod tests {
     fn test_algorithm_prefs_to_preferred() {
         let prefs = AlgorithmPrefs::new()
             .with_kex(kex::CURVE25519_SHA256)
-            .with_cipher(cipher::AES256_GCM);
+            .with_cipher(cipher::AES256_GCM)
+            .with_host_key(host_key::SSH_ED25519)
+            .with_host_key(host_key::RSA_SHA2_512);
 
         let preferred = prefs.to_preferred();
         assert_eq!(preferred.kex.len(), 1);
         assert_eq!(preferred.kex[0].as_ref(), kex::CURVE25519_SHA256);
         assert_eq!(preferred.cipher.len(), 1);
         assert_eq!(preferred.cipher[0].as_ref(), cipher::AES256_GCM);
+        assert_eq!(preferred.key.len(), 2);
+        assert_eq!(preferred.key[0], russh::keys::ssh_key::Algorithm::Ed25519);
+        assert_eq!(
+            preferred.key[1],
+            russh::keys::ssh_key::Algorithm::Rsa {
+                hash: Some(russh::keys::ssh_key::HashAlg::Sha512)
+            }
+        );
     }
 
     #[test]

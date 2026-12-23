@@ -10,7 +10,8 @@ use rabby_serial::{
 use rabby_settings::config::SshSettings;
 use rabby_ssh::sudo_password::{clear_paste_hint, paste_hint, SudoPasswordMiddleware};
 use rabby_ssh::{
-    KnownHosts, ShellChannel, SshConnectError, SshConnectOptions, SshCredentials, SshSession,
+    AlgorithmPrefs, KnownHosts, ShellChannel, SshConnectError, SshConnectOptions, SshCredentials,
+    SshSession,
 };
 use rabby_telnet::{TelnetConfig, TelnetSession};
 use russh::ChannelMsg;
@@ -71,6 +72,8 @@ pub struct SshLaunchConfig {
     pub keepalive_interval_secs: Option<u64>,
     /// Inactivity timeout from SSH settings (0 disables).
     pub inactivity_timeout_secs: Option<u64>,
+    /// Algorithm preferences from SSH settings.
+    pub algorithms: Option<AlgorithmPrefs>,
 }
 
 impl SshLaunchConfig {
@@ -143,6 +146,23 @@ impl SshLaunchConfig {
             compression: ssh_settings.is_some_and(|settings| settings.compression),
             keepalive_interval_secs: ssh_settings.map(|settings| settings.keepalive_interval_secs),
             inactivity_timeout_secs: ssh_settings.map(|settings| settings.inactivity_timeout_secs),
+            algorithms: ssh_settings.and_then(|settings| {
+                let prefs = AlgorithmPrefs {
+                    kex: settings.kex_algorithms.clone(),
+                    cipher: settings.cipher_algorithms.clone(),
+                    mac: settings.mac_algorithms.clone(),
+                    host_key: settings.host_key_algorithms.clone(),
+                };
+                if prefs.kex.is_empty()
+                    && prefs.cipher.is_empty()
+                    && prefs.mac.is_empty()
+                    && prefs.host_key.is_empty()
+                {
+                    None
+                } else {
+                    Some(prefs)
+                }
+            }),
         })
     }
 }
@@ -215,6 +235,7 @@ async fn connect_ssh_session_inner(
         compression: config.compression,
         keepalive_interval_secs: config.keepalive_interval_secs,
         inactivity_timeout_secs: config.inactivity_timeout_secs,
+        algorithms: config.algorithms.clone(),
     };
     match config.jump_host.as_deref() {
         Some(spec) => {
@@ -1059,6 +1080,10 @@ mod tests {
             compression: true,
             keepalive_interval_secs: 45,
             inactivity_timeout_secs: 600,
+            kex_algorithms: vec!["curve25519-sha256".to_string()],
+            cipher_algorithms: vec!["aes256-gcm@openssh.com".to_string()],
+            mac_algorithms: Vec::new(),
+            host_key_algorithms: vec!["ssh-ed25519".to_string()],
         };
         let config =
             SshLaunchConfig::from_profile_with_settings(&profile, Some(&settings)).unwrap();
@@ -1075,6 +1100,10 @@ mod tests {
         assert!(config.compression);
         assert_eq!(config.keepalive_interval_secs, Some(45));
         assert_eq!(config.inactivity_timeout_secs, Some(600));
+        let algorithms = config.algorithms.expect("algorithm preferences");
+        assert_eq!(algorithms.kex, vec!["curve25519-sha256"]);
+        assert_eq!(algorithms.cipher, vec!["aes256-gcm@openssh.com"]);
+        assert_eq!(algorithms.host_key, vec!["ssh-ed25519"]);
     }
 
     #[test]

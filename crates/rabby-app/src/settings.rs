@@ -165,6 +165,11 @@ pub struct SettingsView {
     /// SSH keepalive numeric fields.
     ssh_keepalive_input: Entity<InputState>,
     ssh_inactivity_input: Entity<InputState>,
+    /// SSH algorithm preference fields (comma-separated).
+    ssh_kex_input: Entity<InputState>,
+    ssh_cipher_input: Entity<InputState>,
+    ssh_mac_input: Entity<InputState>,
+    ssh_host_key_input: Entity<InputState>,
     /// Encrypted vault holding saved accounts and their passwords.
     account_vault: AccountVault,
     /// Master password input while the account vault is locked.
@@ -360,6 +365,22 @@ impl SettingsView {
                 manager.settings().ssh.inactivity_timeout_secs
             ))
         });
+        let ssh_kex_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(manager.settings().ssh.kex_algorithms.join(", "))
+        });
+        let ssh_cipher_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(manager.settings().ssh.cipher_algorithms.join(", "))
+        });
+        let ssh_mac_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(manager.settings().ssh.mac_algorithms.join(", "))
+        });
+        let ssh_host_key_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(manager.settings().ssh.host_key_algorithms.join(", "))
+        });
 
         let mut sync_inputs = Vec::new();
         let mut sync_secret_switches = Vec::new();
@@ -473,6 +494,10 @@ impl SettingsView {
             scrollback_input,
             ssh_keepalive_input,
             ssh_inactivity_input,
+            ssh_kex_input,
+            ssh_cipher_input,
+            ssh_mac_input,
+            ssh_host_key_input,
             account_vault: AccountVault::new(account_service::default_vault_path()),
             vault_password_input,
             account_status: None,
@@ -672,6 +697,58 @@ impl SettingsView {
                             this.manager.settings_mut().ssh.inactivity_timeout_secs = value;
                             this.persist(cx);
                         }
+                    }
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &view.ssh_kex_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) && !this.loading_controls {
+                    let values = parse_algorithm_list(&input.read(cx).value());
+                    if this.manager.settings().ssh.kex_algorithms != values {
+                        this.manager.settings_mut().ssh.kex_algorithms = values;
+                        this.persist(cx);
+                    }
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &view.ssh_cipher_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) && !this.loading_controls {
+                    let values = parse_algorithm_list(&input.read(cx).value());
+                    if this.manager.settings().ssh.cipher_algorithms != values {
+                        this.manager.settings_mut().ssh.cipher_algorithms = values;
+                        this.persist(cx);
+                    }
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &view.ssh_mac_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) && !this.loading_controls {
+                    let values = parse_algorithm_list(&input.read(cx).value());
+                    if this.manager.settings().ssh.mac_algorithms != values {
+                        this.manager.settings_mut().ssh.mac_algorithms = values;
+                        this.persist(cx);
+                    }
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &view.ssh_host_key_input,
+            window,
+            |this, input, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) && !this.loading_controls {
+                    let values = parse_algorithm_list(&input.read(cx).value());
+                    if this.manager.settings().ssh.host_key_algorithms != values {
+                        this.manager.settings_mut().ssh.host_key_algorithms = values;
+                        this.persist(cx);
                     }
                 }
             },
@@ -1087,6 +1164,31 @@ impl SettingsView {
                 ))
                 .child(
                     Label::new(t!("settings.ssh.keepalive_hint"))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .child(self.setting_row(
+                    t!("settings.ssh.kex"),
+                    Input::new(&self.ssh_kex_input),
+                    cx,
+                ))
+                .child(self.setting_row(
+                    t!("settings.ssh.cipher"),
+                    Input::new(&self.ssh_cipher_input),
+                    cx,
+                ))
+                .child(self.setting_row(
+                    t!("settings.ssh.mac"),
+                    Input::new(&self.ssh_mac_input),
+                    cx,
+                ))
+                .child(self.setting_row(
+                    t!("settings.ssh.host_key"),
+                    Input::new(&self.ssh_host_key_input),
+                    cx,
+                ))
+                .child(
+                    Label::new(t!("settings.ssh.algorithms_hint"))
                         .text_xs()
                         .text_color(cx.theme().muted_foreground),
                 )
@@ -1877,6 +1979,18 @@ impl SettingsView {
                 cx,
             );
         });
+        self.ssh_kex_input.update(cx, |state, cx| {
+            state.set_value(settings.ssh.kex_algorithms.join(", "), window, cx);
+        });
+        self.ssh_cipher_input.update(cx, |state, cx| {
+            state.set_value(settings.ssh.cipher_algorithms.join(", "), window, cx);
+        });
+        self.ssh_mac_input.update(cx, |state, cx| {
+            state.set_value(settings.ssh.mac_algorithms.join(", "), window, cx);
+        });
+        self.ssh_host_key_input.update(cx, |state, cx| {
+            state.set_value(settings.ssh.host_key_algorithms.join(", "), window, cx);
+        });
         self.mcp_port_input.update(cx, |state, cx| {
             state.set_value(format!("{}", settings.mcp.port), window, cx);
         });
@@ -2650,6 +2764,14 @@ impl Render for SettingsView {
     }
 }
 
+fn parse_algorithm_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2664,11 +2786,21 @@ mod tests {
 
 #[cfg(test)]
 mod ssh_settings_tests {
+    use super::parse_algorithm_list;
+
     #[test]
     fn ssh_keepalive_defaults_are_not_derived_from_field_defaults() {
         let settings = crate::settings::SettingsManager::new();
         let ssh = &settings.settings().ssh;
         assert_eq!(ssh.keepalive_interval_secs, 30);
         assert_eq!(ssh.inactivity_timeout_secs, 300);
+    }
+
+    #[test]
+    fn algorithm_list_parses_comma_separated_values() {
+        assert_eq!(
+            parse_algorithm_list(" curve25519-sha256, ,aes256-ctr "),
+            vec!["curve25519-sha256", "aes256-ctr"]
+        );
     }
 }

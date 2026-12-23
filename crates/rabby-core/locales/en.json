@@ -52,7 +52,12 @@
       "compression": "Compression",
       "keepalive": "Keepalive interval (seconds)",
       "keepalive_hint": "0 disables the keepalive / inactivity timeout",
-      "inactivity_timeout": "Inactivity timeout (seconds)"
+      "inactivity_timeout": "Inactivity timeout (seconds)",
+      "kex": "Key exchange algorithms",
+      "cipher": "Ciphers",
+      "mac": "MAC algorithms",
+      "host_key": "Host key algorithms",
+      "algorithms_hint": "Comma-separated; leave a field empty to use the built-in order"
     },
     "general": {
       "title": "General",
