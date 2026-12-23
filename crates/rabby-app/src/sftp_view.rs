@@ -146,6 +146,7 @@ struct PreviewState {
     name: String,
     content: Option<String>,
     size: u64,
+    modified: Option<u32>,
     truncated: bool,
     binary: bool,
     loading: bool,
@@ -861,6 +862,7 @@ impl SftpView {
                 path,
                 content,
                 size,
+                modified,
                 truncated,
                 binary,
                 error,
@@ -870,6 +872,7 @@ impl SftpView {
                         preview.loading = false;
                         preview.content = content;
                         preview.size = size;
+                        preview.modified = modified;
                         preview.truncated = truncated;
                         preview.binary = binary;
                         preview.error = error;
@@ -1422,6 +1425,7 @@ impl SftpView {
             name,
             content: None,
             size: 0,
+            modified: None,
             truncated: false,
             binary: false,
             loading: true,
@@ -1465,7 +1469,14 @@ impl SftpView {
         cx.notify();
     }
 
-    fn save_remote_file(&mut self, path: String, content: String, cx: &mut Context<Self>) {
+    fn save_remote_file(
+        &mut self,
+        path: String,
+        content: String,
+        expected_size: u64,
+        expected_modified: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
         let request_id = self.next_request_id;
         self.next_request_id += 1;
         if self
@@ -1473,6 +1484,8 @@ impl SftpView {
             .send(SftpCommand::WriteFile {
                 path,
                 content: content.into_bytes(),
+                expected_size,
+                expected_modified,
                 request_id,
             })
             .is_err()
@@ -4236,7 +4249,7 @@ impl SftpView {
         let truncated = preview.truncated;
         let size = preview.size;
         let error = preview.error.clone();
-        let can_edit = !loading && error.is_none() && !binary && content.is_some();
+        let can_edit = !loading && error.is_none() && !binary && !truncated && content.is_some();
 
         let body: AnyElement = if loading {
             div()
@@ -4286,6 +4299,8 @@ impl SftpView {
         let content_for_edit = preview.content.clone().unwrap_or_default();
         let path_for_edit = path.clone();
         let name_for_edit = name.clone();
+        let size_for_edit = preview.size;
+        let modified_for_edit = preview.modified;
 
         Some(
             div()
@@ -4378,6 +4393,8 @@ impl SftpView {
                                                     name.clone(),
                                                     path.clone(),
                                                     content.clone(),
+                                                    size_for_edit,
+                                                    modified_for_edit,
                                                     window,
                                                     cx,
                                                 );
@@ -4400,11 +4417,14 @@ impl SftpView {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn open_editor_dialog(
         &mut self,
         name: String,
         path: String,
         content: String,
+        expected_size: u64,
+        expected_modified: Option<u32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -4446,7 +4466,7 @@ impl SftpView {
                     let content = textarea_for_ok.read(cx).value().to_string();
                     let path = path.clone();
                     confirm_view.update(cx, |this, cx| {
-                        this.save_remote_file(path, content, cx);
+                        this.save_remote_file(path, content, expected_size, expected_modified, cx);
                     });
                     true
                 })

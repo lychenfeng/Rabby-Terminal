@@ -229,6 +229,75 @@ impl SftpClient {
         Ok(())
     }
 
+    /// Write data to a remote file after checking that it still matches the
+    /// size/modification time seen when it was opened. Writes go to a
+    /// temporary file in the same directory and are renamed into place, with
+    /// an in-place overwrite fallback for servers that refuse rename-over.
+    pub async fn write_file_checked(
+        &self,
+        path: &str,
+        data: &[u8],
+        expected_size: u64,
+        expected_modified: Option<u32>,
+    ) -> Result<()> {
+        let current = self.metadata(path).await.ok();
+        if let Some(current) = &current {
+            let changed = current.size != expected_size
+                || (expected_modified.is_some() && current.modified != expected_modified);
+            if changed {
+                anyhow::bail!("remote file changed since it was opened; reload and edit again");
+            }
+        }
+        let permissions = current.as_ref().and_then(|meta| meta.permissions);
+        self.write_file_atomic(path, data, permissions).await
+    }
+
+    async fn write_file_atomic(
+        &self,
+        path: &str,
+        data: &[u8],
+        permissions: Option<u32>,
+    ) -> Result<()> {
+        let directory = match path.rsplit_once('/') {
+            Some((dir, _)) if !dir.is_empty() => format!("{dir}/"),
+            Some(_) => "/".to_string(),
+            None => String::new(),
+        };
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let temp = format!("{directory}.rabby-tmp-{}-{stamp}.tmp", std::process::id());
+        let mut file = self
+            .session
+            .create(&temp)
+            .await
+            .with_context(|| format!("Failed to create temporary file {}", temp))?;
+        if let Err(error) = file.write_all(data).await {
+            let _ = file.close().await;
+            let _ = self.remove_file(&temp).await;
+            return Err(error).context("Failed to write temporary file");
+        }
+        if let Err(error) = file.close().await {
+            let _ = self.remove_file(&temp).await;
+            return Err(error).context("Failed to close temporary file");
+        }
+        if let Some(mode) = permissions {
+            let _ = self.set_permissions(&temp, mode & 0o7777).await;
+        }
+        match self.session.rename(&temp, path).await {
+            Ok(()) => Ok(()),
+            Err(rename_error) => {
+                let _ = self.remove_file(&temp).await;
+                self.write_file(path, data).await.map_err(|write_error| {
+                    anyhow::anyhow!(
+                        "Failed to replace {path} atomically ({rename_error:#}); direct overwrite failed: {write_error:#}"
+                    )
+                })
+            }
+        }
+    }
+
     /// Create a directory.
     pub async fn create_dir(&self, path: &str) -> Result<()> {
         self.session

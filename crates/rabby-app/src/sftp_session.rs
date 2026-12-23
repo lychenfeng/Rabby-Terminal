@@ -128,6 +128,8 @@ pub enum SftpCommand {
     WriteFile {
         path: String,
         content: Vec<u8>,
+        expected_size: u64,
+        expected_modified: Option<u32>,
         request_id: u64,
     },
     /// Retry SSH authentication after a password prompt.
@@ -204,6 +206,7 @@ pub enum SftpResponse {
         path: String,
         content: Option<String>,
         size: u64,
+        modified: Option<u32>,
         truncated: bool,
         binary: bool,
         error: Option<String>,
@@ -642,6 +645,11 @@ async fn run_command_loop(
                 let sftp = shared.sftp.clone();
                 let output = shared.output.clone();
                 tokio::spawn(async move {
+                    let modified = sftp
+                        .metadata(&path)
+                        .await
+                        .ok()
+                        .and_then(|meta| meta.modified);
                     let response = match sftp.read_file_limited(&path, MAX_PREVIEW_BYTES).await {
                         Ok((bytes, truncated, size)) => {
                             let binary = bytes.iter().take(8192).any(|byte| *byte == 0)
@@ -656,6 +664,7 @@ async fn run_command_loop(
                                 path,
                                 content,
                                 size,
+                                modified,
                                 truncated,
                                 binary,
                                 error: None,
@@ -666,6 +675,7 @@ async fn run_command_loop(
                             path,
                             content: None,
                             size: 0,
+                            modified: None,
                             truncated: false,
                             binary: false,
                             error: Some(format!("{error:#}")),
@@ -677,12 +687,17 @@ async fn run_command_loop(
             SftpCommand::WriteFile {
                 path,
                 content,
+                expected_size,
+                expected_modified,
                 request_id,
             } => {
                 let sftp = shared.sftp.clone();
                 let output = shared.output.clone();
                 tokio::spawn(async move {
-                    let error = sftp.write_file(&path, &content).await.err();
+                    let error = sftp
+                        .write_file_checked(&path, &content, expected_size, expected_modified)
+                        .await
+                        .err();
                     let _ = output.send(SftpResponse::FileSaved {
                         request_id,
                         path,
