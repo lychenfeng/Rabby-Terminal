@@ -575,7 +575,7 @@ pub(crate) enum AuthFailure {
     /// Username/password was rejected. The connection is still open so the
     /// caller can let the user retry with another password.
     Rejected {
-        pending: SshPendingSession,
+        pending: Box<SshPendingSession>,
         password: String,
     },
     Other(anyhow::Error),
@@ -909,10 +909,9 @@ impl SshSession {
         };
         match Self::authenticate(pending, credentials).await {
             Ok(pending) => Ok(pending.finalize().await),
-            Err(AuthFailure::Rejected { pending, password }) => Err(SshConnectError::Auth {
-                pending: Box::new(pending),
-                password,
-            }),
+            Err(AuthFailure::Rejected { pending, password }) => {
+                Err(SshConnectError::Auth { pending, password })
+            }
             Err(AuthFailure::Other(error)) => Err(SshConnectError::Other(error)),
         }
     }
@@ -1092,7 +1091,10 @@ impl SshSession {
                     .await
                     .map_err(AuthFailure::Other)?;
                 if !success {
-                    return Err(AuthFailure::Rejected { pending, password });
+                    return Err(AuthFailure::Rejected {
+                        pending: Box::new(pending),
+                        password,
+                    });
                 }
             }
             SshCredentials::PublicKey {
