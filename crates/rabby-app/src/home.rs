@@ -333,6 +333,8 @@ pub struct HomeView {
     form_group_id: Option<uuid::Uuid>,
     form_icon: Option<String>,
     form_error: Option<String>,
+    /// Whether advanced connection fields are expanded in the dialog.
+    form_show_more: bool,
     /// Profile id being edited; `None` when creating a new connection.
     editing_profile_id: Option<uuid::Uuid>,
     /// Group dialog input and state.
@@ -536,6 +538,7 @@ impl HomeView {
             form_group_id: None,
             form_icon: None,
             form_error: None,
+            form_show_more: false,
             editing_profile_id: None,
             group_name_input,
             group_dialog: None,
@@ -907,6 +910,7 @@ impl HomeView {
     fn open_connection_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_profile_id = None;
         self.form_error = None;
+        self.form_show_more = false;
         self.form_type = ProfileType::Ssh;
         self.form_account_id = None;
         self.form_group_id = None;
@@ -958,6 +962,25 @@ impl HomeView {
             .icon
             .clone()
             .filter(|id| crate::icons::find(id).is_some());
+        let has_advanced = group_id.is_some()
+            || icon.is_some()
+            || match &profile.options {
+                ProfileOptions::Ssh(ssh) => {
+                    ssh.private_key_path.is_some()
+                        || ssh.account_id.is_some()
+                        || ssh.jump_host.is_some()
+                        || !ssh.login_script.is_empty()
+                        || !ssh.local_forwards.is_empty()
+                }
+                ProfileOptions::Serial(serial) => {
+                    serial.data_bits.is_some()
+                        || serial.parity.is_some()
+                        || serial.stop_bits.is_some()
+                        || serial.flow_control.is_some()
+                }
+                _ => false,
+            };
+        self.form_show_more = has_advanced;
         self.set_form_text(&self.form_name, &profile.name, window, cx);
         self.form_account_id = None;
         self.form_type = profile.profile_type();
@@ -1070,6 +1093,7 @@ impl HomeView {
     fn reset_connection_form(&mut self, cx: &mut Context<Self>) {
         self.editing_profile_id = None;
         self.form_error = None;
+        self.form_show_more = false;
         self.form_account_id = None;
         self.form_group_id = None;
         self.form_icon = None;
@@ -1103,12 +1127,13 @@ impl HomeView {
             if initial_focus.replace(false) {
                 host.focus_handle(cx).focus(window, cx);
             }
-            let (error, is_editing, connection_type) = {
+            let (error, is_editing, connection_type, show_more) = {
                 let this = view.read(cx);
                 (
                     this.form_error.clone(),
                     this.editing_profile_id.is_some(),
                     this.form_type,
+                    this.form_show_more,
                 )
             };
             let title = if is_editing {
@@ -1124,6 +1149,7 @@ impl HomeView {
             let save_view = view.clone();
             let ok_view = view.clone();
             let close_view = view.clone();
+            let more_view = view.clone();
 
             let mut form = Form::new()
                 .child(
@@ -1156,34 +1182,37 @@ impl HomeView {
                         )
                         .child(
                             Field::new()
-                                .label(t!("home.connection.field.private_key"))
-                                .child(Input::new(&key_path)),
-                        )
-                        .child(
-                            Field::new()
                                 .label(t!("home.connection.field.password"))
                                 .child(Input::new(&password).mask_toggle()),
-                        )
-                        .child(
-                            Field::new()
-                                .label(t!("home.connection.field.jump_host"))
-                                .child(Input::new(&jump_host)),
-                        )
-                        .child(
-                            Field::new()
-                                .label(t!("home.connection.field.login_script"))
-                                .child(Textarea::new(&login_script).h(px(72.0))),
-                        )
-                        .child(
-                            Field::new()
-                                .label(t!("home.connection.field.local_forwards"))
-                                .child(Textarea::new(&local_forwards).h(px(56.0))),
-                        )
-                        .child(
-                            Field::new()
-                                .label(t!("home.connection.field.account"))
-                                .child(Select::new(&account_select).w_full()),
                         );
+                    if show_more {
+                        form = form
+                            .child(
+                                Field::new()
+                                    .label(t!("home.connection.field.private_key"))
+                                    .child(Input::new(&key_path)),
+                            )
+                            .child(
+                                Field::new()
+                                    .label(t!("home.connection.field.account"))
+                                    .child(Select::new(&account_select).w_full()),
+                            )
+                            .child(
+                                Field::new()
+                                    .label(t!("home.connection.field.jump_host"))
+                                    .child(Input::new(&jump_host)),
+                            )
+                            .child(
+                                Field::new()
+                                    .label(t!("home.connection.field.login_script"))
+                                    .child(Textarea::new(&login_script).h(px(72.0))),
+                            )
+                            .child(
+                                Field::new()
+                                    .label(t!("home.connection.field.local_forwards"))
+                                    .child(Textarea::new(&local_forwards).h(px(56.0))),
+                            );
+                    }
                 }
                 ProfileType::Serial => {
                     form = form
@@ -1196,27 +1225,30 @@ impl HomeView {
                             Field::new()
                                 .label(t!("home.connection.field.baud_rate"))
                                 .child(Input::new(&baud_rate)),
-                        )
-                        .child(
-                            Field::new()
-                                .label(t!("home.connection.field.data_bits"))
-                                .child(Input::new(&data_bits)),
-                        )
-                        .child(
-                            Field::new()
-                                .label(t!("home.connection.field.parity"))
-                                .child(Input::new(&parity)),
-                        )
-                        .child(
-                            Field::new()
-                                .label(t!("home.connection.field.stop_bits"))
-                                .child(Input::new(&stop_bits)),
-                        )
-                        .child(
-                            Field::new()
-                                .label(t!("home.connection.field.flow_control"))
-                                .child(Input::new(&flow_control)),
                         );
+                    if show_more {
+                        form = form
+                            .child(
+                                Field::new()
+                                    .label(t!("home.connection.field.data_bits"))
+                                    .child(Input::new(&data_bits)),
+                            )
+                            .child(
+                                Field::new()
+                                    .label(t!("home.connection.field.parity"))
+                                    .child(Input::new(&parity)),
+                            )
+                            .child(
+                                Field::new()
+                                    .label(t!("home.connection.field.stop_bits"))
+                                    .child(Input::new(&stop_bits)),
+                            )
+                            .child(
+                                Field::new()
+                                    .label(t!("home.connection.field.flow_control"))
+                                    .child(Input::new(&flow_control)),
+                            );
+                    }
                 }
                 ProfileType::Telnet => {
                     form = form
@@ -1232,17 +1264,39 @@ impl HomeView {
                         );
                 }
             }
-            form = form
-                .child(
-                    Field::new()
-                        .label(t!("home.connection.field.group"))
-                        .child(Select::new(&group_select).w_full()),
-                )
-                .child(
-                    Field::new()
-                        .label(t!("home.connection.field.icon"))
-                        .child(Select::new(&icon_select).w_full()),
-                );
+            form = form.child(
+                Field::new().child(
+                    Button::new("connection-form-more-toggle")
+                        .ghost()
+                        .small()
+                        .label(if show_more {
+                            t!("home.connection.less").to_string()
+                        } else {
+                            t!("home.connection.more").to_string()
+                        })
+                        .on_click(move |_, window, cx| {
+                            let more_view = more_view.clone();
+                            more_view.update(cx, |this, cx| {
+                                this.form_show_more = !this.form_show_more;
+                                cx.notify();
+                            });
+                            window.refresh();
+                        }),
+                ),
+            );
+            if show_more {
+                form = form
+                    .child(
+                        Field::new()
+                            .label(t!("home.connection.field.group"))
+                            .child(Select::new(&group_select).w_full()),
+                    )
+                    .child(
+                        Field::new()
+                            .label(t!("home.connection.field.icon"))
+                            .child(Select::new(&icon_select).w_full()),
+                    );
+            }
 
             dialog
                 .title(title)
