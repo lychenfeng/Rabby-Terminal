@@ -97,6 +97,16 @@ impl TabbyApp {
             }
         }
 
+        let settings_path = portable::data_dir().join("settings.yaml");
+        let settings_manager = SettingsManager::from_file(settings_path).unwrap_or_else(|error| {
+            tracing::warn!("Failed to load settings: {error}");
+            SettingsManager::new()
+        });
+        // Apply the saved language before constructing views so their
+        // placeholders are localized from the first frame.
+        i18n::set_language(&settings_manager.settings().general.language);
+        theme::apply(cx, &settings_manager.settings().appearance.theme);
+
         let initial_profiles = config.profiles.clone();
         let initial_groups = config.groups.clone();
         let home = cx.new(|cx| {
@@ -109,14 +119,6 @@ impl TabbyApp {
             }
             view
         });
-
-        let settings_path = portable::data_dir().join("settings.yaml");
-        let settings_manager = SettingsManager::from_file(settings_path).unwrap_or_else(|error| {
-            tracing::warn!("Failed to load settings: {error}");
-            SettingsManager::new()
-        });
-        i18n::set_language(&settings_manager.settings().general.language);
-        theme::apply(cx, &settings_manager.settings().appearance.theme);
         let settings_view = cx.new(|cx| SettingsView::new(window, settings_manager, cx));
 
         let initial_sync_enabled = settings_view.read(cx).settings().sync.enabled;
@@ -803,6 +805,13 @@ impl TabbyApp {
             .clone();
         i18n::set_language(&language);
         theme::apply(cx, &theme_name);
+        let home = self.home.clone();
+        let settings_view = self.settings_view.clone();
+        let entity_id = cx.entity_id();
+        cx.with_window(entity_id, |window, cx| {
+            home.update(cx, |home, cx| home.refresh_placeholders(window, cx));
+            settings_view.update(cx, |view, cx| view.refresh_placeholders(window, cx));
+        });
         self.workspace.update(cx, |workspace, cx| {
             workspace.apply_settings(cx);
         });

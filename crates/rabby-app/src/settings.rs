@@ -1250,6 +1250,33 @@ impl SettingsView {
     }
 
     /// Replace the MCP server status shown in the MCP section.
+    /// Refresh localized placeholders after a language change.
+    pub fn refresh_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.vault_password_input.update(cx, |state, cx| {
+            state.set_placeholder(
+                t!("settings.accounts.placeholder.master_password"),
+                window,
+                cx,
+            );
+        });
+        self.account_name_input.update(cx, |state, cx| {
+            state.set_placeholder(t!("settings.account.placeholder.name"), window, cx);
+        });
+        self.account_username_input.update(cx, |state, cx| {
+            state.set_placeholder(t!("settings.account.placeholder.username"), window, cx);
+        });
+        self.account_secret_input.update(cx, |state, cx| {
+            state.set_placeholder(t!("settings.account.placeholder.password"), window, cx);
+        });
+        self.mcp_allow_input.update(cx, |state, cx| {
+            state.set_placeholder(t!("settings.mcp.allow_placeholder"), window, cx);
+        });
+        self.mcp_deny_input.update(cx, |state, cx| {
+            state.set_placeholder(t!("settings.mcp.deny_placeholder"), window, cx);
+        });
+        self.load_sync_fields(window, cx);
+    }
+
     pub fn set_mcp_status(
         &mut self,
         status: crate::mcp_service::McpServerStatus,

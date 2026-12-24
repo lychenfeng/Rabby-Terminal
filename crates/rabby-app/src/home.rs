@@ -544,6 +544,58 @@ impl HomeView {
         }
     }
 
+    /// Refresh localized placeholders and select labels after a language change.
+    pub fn refresh_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_input.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.search.placeholder"), window, cx);
+        });
+        self.form_name.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.connection.placeholder.name"), window, cx);
+        });
+        self.form_host.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.connection.placeholder.host"), window, cx);
+        });
+        self.form_user.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.connection.placeholder.user"), window, cx);
+        });
+        self.form_password.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.connection.placeholder.password"), window, cx);
+        });
+        self.form_jump_host.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.connection.placeholder.jump_host"), window, cx);
+        });
+        self.form_login_script.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.connection.placeholder.login_script"), window, cx);
+        });
+        self.form_local_forwards.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.connection.placeholder.local_forwards"), window, cx);
+        });
+        self.form_serial_port.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.connection.placeholder.serial_port"), window, cx);
+        });
+        self.form_baud_rate.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.connection.placeholder.baud_rate"), window, cx);
+        });
+        self.group_name_input.update(cx, |state, cx| {
+            state.set_placeholder(t!("home.group.name_placeholder"), window, cx);
+        });
+        let type_options = vec![
+            Choice::new(t!("home.connection.type.ssh"), ProfileType::Ssh),
+            Choice::new(t!("home.connection.type.serial"), ProfileType::Serial),
+            Choice::new(t!("home.connection.type.telnet"), ProfileType::Telnet),
+        ];
+        let type_index = match self.form_type {
+            ProfileType::Ssh | ProfileType::Local => 0,
+            ProfileType::Serial => 1,
+            ProfileType::Telnet => 2,
+        };
+        self.form_type_select.update(cx, |state, cx| {
+            state.set_items(type_options, window, cx);
+            state.set_selected_index(Some(IndexPath::default().row(type_index)), window, cx);
+        });
+        self.refresh_form_selects(self.form_account_id, self.form_group_id, window, cx);
+    }
+
     pub fn state(&self) -> &HomeState {
         &self.state
     }
