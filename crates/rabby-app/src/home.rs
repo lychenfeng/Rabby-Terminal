@@ -962,25 +962,7 @@ impl HomeView {
             .icon
             .clone()
             .filter(|id| crate::icons::find(id).is_some());
-        let has_advanced = group_id.is_some()
-            || icon.is_some()
-            || match &profile.options {
-                ProfileOptions::Ssh(ssh) => {
-                    ssh.private_key_path.is_some()
-                        || ssh.account_id.is_some()
-                        || ssh.jump_host.is_some()
-                        || !ssh.login_script.is_empty()
-                        || !ssh.local_forwards.is_empty()
-                }
-                ProfileOptions::Serial(serial) => {
-                    serial.data_bits.is_some()
-                        || serial.parity.is_some()
-                        || serial.stop_bits.is_some()
-                        || serial.flow_control.is_some()
-                }
-                _ => false,
-            };
-        self.form_show_more = has_advanced;
+        self.form_show_more = false;
         self.set_form_text(&self.form_name, &profile.name, window, cx);
         self.form_account_id = None;
         self.form_type = profile.profile_type();
@@ -1264,39 +1246,17 @@ impl HomeView {
                         );
                 }
             }
-            form = form.child(
-                Field::new().child(
-                    Button::new("connection-form-more-toggle")
-                        .ghost()
-                        .small()
-                        .label(if show_more {
-                            t!("home.connection.less").to_string()
-                        } else {
-                            t!("home.connection.more").to_string()
-                        })
-                        .on_click(move |_, window, cx| {
-                            let more_view = more_view.clone();
-                            more_view.update(cx, |this, cx| {
-                                this.form_show_more = !this.form_show_more;
-                                cx.notify();
-                            });
-                            window.refresh();
-                        }),
-                ),
-            );
-            if show_more {
-                form = form
-                    .child(
-                        Field::new()
-                            .label(t!("home.connection.field.group"))
-                            .child(Select::new(&group_select).w_full()),
-                    )
-                    .child(
-                        Field::new()
-                            .label(t!("home.connection.field.icon"))
-                            .child(Select::new(&icon_select).w_full()),
-                    );
-            }
+            form = form
+                .child(
+                    Field::new()
+                        .label(t!("home.connection.field.group"))
+                        .child(Select::new(&group_select).w_full()),
+                )
+                .child(
+                    Field::new()
+                        .label(t!("home.connection.field.icon"))
+                        .child(Select::new(&icon_select).w_full()),
+                );
 
             dialog
                 .title(title)
@@ -1310,9 +1270,28 @@ impl HomeView {
                         .child(
                             div()
                                 .id("connection-form-scroll")
-                                .max_h(px(440.0))
+                                .w_full()
+                                .h(px(440.0))
                                 .overflow_y_scrollbar()
                                 .child(form),
+                        )
+                        .child(
+                            Button::new("connection-form-more-toggle")
+                                .ghost()
+                                .small()
+                                .label(if show_more {
+                                    t!("home.connection.less").to_string()
+                                } else {
+                                    t!("home.connection.more").to_string()
+                                })
+                                .on_click(move |_, window, cx| {
+                                    let more_view = more_view.clone();
+                                    more_view.update(cx, |this, cx| {
+                                        this.form_show_more = !this.form_show_more;
+                                        cx.notify();
+                                    });
+                                    window.refresh();
+                                }),
                         )
                         .child(
                             Label::new(t!("home.connection.form_hint"))
