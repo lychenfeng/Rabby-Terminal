@@ -309,30 +309,28 @@ pub async fn execute_action(
     (result, payload)
 }
 
-fn delete_legacy_credentials() {
-    for account in LEGACY_CREDENTIAL_ACCOUNTS {
-        let _ = rabby_sync::delete_secret(account);
-    }
-}
-
 fn store_consolidated_credentials(stored: &StoredSyncCredentials) -> Result<SecretStorage> {
     if stored.is_empty() {
-        rabby_sync::delete_secret(STORED_CREDENTIALS_ACCOUNT)?;
-        delete_legacy_credentials();
+        let mut removals = vec![STORED_CREDENTIALS_ACCOUNT];
+        removals.extend_from_slice(LEGACY_CREDENTIAL_ACCOUNTS);
+        let _ = rabby_sync::keychain::store_secrets(&[], &removals)?;
         return Ok(SecretStorage::Keyring);
     }
     let json = serde_json::to_string(stored).context("serialize sync credentials")?;
-    let storage = rabby_sync::store_secret(STORED_CREDENTIALS_ACCOUNT, &json)?;
-    delete_legacy_credentials();
+    let storage = rabby_sync::keychain::store_secrets(
+        &[(STORED_CREDENTIALS_ACCOUNT, json.as_str())],
+        LEGACY_CREDENTIAL_ACCOUNTS,
+    )?
+    .unwrap_or(SecretStorage::Keyring);
     Ok(storage)
 }
 
 /// Persist backend credentials to the keychain (FR-E05).
 ///
-/// All backend credentials are stored in one keychain entry so macOS prompts
-/// for keychain access at most once. Returns `Ok(true)` when the secret fell
-/// back to the local file because the OS keychain was unavailable, so the UI
-/// can show an explicit warning.
+/// All backend credentials live inside the consolidated application secrets
+/// keychain entry. Returns `Ok(true)` when the secret fell back to the local
+/// file because the OS keychain was unavailable, so the UI can show an
+/// explicit warning.
 pub fn save_stored_credentials(credentials: &SyncCredentials) -> Result<bool> {
     let stored = StoredSyncCredentials::from_credentials(credentials);
     let storage = store_consolidated_credentials(&stored)?;
@@ -353,8 +351,8 @@ fn load_legacy_credentials() -> Result<StoredSyncCredentials> {
 
 /// Load stored backend credentials (master password is not loaded).
 ///
-/// Prefers the consolidated entry; if it does not exist yet, reads the legacy
-/// per-credential entries and migrates them into the consolidated entry.
+/// Prefers the consolidated sync entry; older installs that stored each
+/// credential separately are still supported via the keychain migration.
 pub fn load_stored_credentials() -> Result<SyncCredentials> {
     if let Some(json) = rabby_sync::load_secret(STORED_CREDENTIALS_ACCOUNT)? {
         match serde_json::from_str::<StoredSyncCredentials>(&json) {
@@ -365,22 +363,7 @@ pub fn load_stored_credentials() -> Result<SyncCredentials> {
             }
         }
     }
-    let legacy = load_legacy_credentials()?;
-    if !legacy.is_empty() {
-        match store_consolidated_credentials(&legacy) {
-            Ok(storage) => {
-                if storage == SecretStorage::File {
-                    tracing::warn!(
-                        "Sync credentials migrated to local file because the keyring was unavailable"
-                    );
-                }
-            }
-            Err(error) => {
-                tracing::warn!("Failed to consolidate legacy sync credentials: {error:#}");
-            }
-        }
-    }
-    Ok(legacy.into_credentials())
+    Ok(load_legacy_credentials()?.into_credentials())
 }
 
 /// Build a sync payload from the current Home state (FR-D01..D03).
