@@ -432,7 +432,8 @@
       "copied_paths": "Path copied to clipboard",
       "copying_local": "Copying files into local directory...",
       "copied_local": "Copied {count} item(s) into local directory",
-      "moving": "Moving..."
+      "moving": "Moving...",
+      "copying_remote": "Copying..."
     },
     "error": {
       "select_upload": "Select a local file or folder on the left first",
@@ -487,7 +488,8 @@
         "read_dir": "Cannot read directory {path}",
         "chmod": "Failed to change permissions",
         "transfer": "Transfer failed",
-        "write_file": "Failed to save remote file"
+        "write_file": "Failed to save remote file",
+        "copy_remote": "Failed to copy remote file"
       },
       "status": {
         "downloaded": "Downloaded to {local}",
@@ -497,7 +499,8 @@
         "renamed": "Renamed to {new}",
         "deleted_count": "Deleted {count} item(s)",
         "permissions_changed": "Changed permissions of {path} to {mode}",
-        "file_saved": "Saved {path}"
+        "file_saved": "Saved {path}",
+        "copied_remote": "Copied to {dest}"
       }
     },
     "cancel_button": "Cancel",
@@ -542,7 +545,8 @@
       "refresh": "Refresh",
       "toggle_hidden": "Toggle hidden files",
       "edit_path": "Edit path",
-      "move_to": "Move to directory..."
+      "move_to": "Move to directory...",
+      "duplicate": "Duplicate"
     },
     "bookmark_add_current": "Bookmark current folder",
     "bookmark_remove_current": "Remove bookmark for current folder",

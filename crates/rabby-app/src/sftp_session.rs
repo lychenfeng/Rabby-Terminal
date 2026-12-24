@@ -117,6 +117,10 @@ pub enum SftpCommand {
         old: String,
         new: String,
     },
+    Copy {
+        source: String,
+        dest: String,
+    },
     Chmod {
         path: String,
         mode: u32,
@@ -621,6 +625,26 @@ async fn run_command_loop(
                     );
                 }
             },
+            SftpCommand::Copy { source, dest } => {
+                let sftp = shared.sftp.clone();
+                let output = shared.output.clone();
+                tokio::spawn(async move {
+                    match sftp.copy_path(&source, &dest).await {
+                        Ok(()) => {
+                            let _ = output.send(SftpResponse::OperationDone {
+                                message: t!("sftp.session.status.copied_remote", dest = dest),
+                                refresh: SftpRefresh::Remote,
+                            });
+                        }
+                        Err(error) => send_error(
+                            &output,
+                            &t!("sftp.session.error.copy_remote"),
+                            &format!("{error:#}"),
+                            SftpRefresh::Remote,
+                        ),
+                    }
+                });
+            }
             SftpCommand::Chmod { path, mode } => {
                 match shared.sftp.set_permissions(&path, mode).await {
                     Ok(()) => {

@@ -298,6 +298,69 @@ impl SftpClient {
         }
     }
 
+    /// Copy a remote file or directory tree to another remote path by
+    /// streaming through SFTP. Directory permissions and modification times
+    /// are preserved; symlinks inside directories are skipped.
+    pub async fn copy_path(&self, source: &str, dest: &str) -> Result<()> {
+        let meta = self
+            .metadata(source)
+            .await
+            .with_context(|| format!("Failed to stat remote path {}", source))?;
+        if meta.is_symlink {
+            anyhow::bail!("Cannot copy remote symlink {}", source);
+        }
+        if meta.is_dir {
+            self.create_dir(dest)
+                .await
+                .with_context(|| format!("Failed to create directory {}", dest))?;
+            for entry in self.list(source).await? {
+                if entry.is_symlink {
+                    continue;
+                }
+                let child_source = join_sftp_path(source, &entry.name);
+                let child_dest = join_sftp_path(dest, &entry.name);
+                Box::pin(self.copy_path(&child_source, &child_dest)).await?;
+            }
+        } else {
+            let mut reader = self
+                .session
+                .open(source)
+                .await
+                .with_context(|| format!("Failed to open remote file {}", source))?;
+            let mut writer = self
+                .session
+                .create(dest)
+                .await
+                .with_context(|| format!("Failed to create remote file {}", dest))?;
+            let mut buffer = vec![0u8; 64 * 1024];
+            loop {
+                let read = reader
+                    .read(&mut buffer)
+                    .await
+                    .with_context(|| format!("Failed to read remote file {}", source))?;
+                if read == 0 {
+                    break;
+                }
+                writer
+                    .write_all(&buffer[..read])
+                    .await
+                    .with_context(|| format!("Failed to write remote file {}", dest))?;
+            }
+            writer
+                .close()
+                .await
+                .with_context(|| format!("Failed to close remote file {}", dest))?;
+            let _ = reader.close().await;
+        }
+        if let Some(mode) = meta.permissions {
+            let _ = self.set_permissions(dest, mode & 0o7777).await;
+        }
+        if let Some(mtime) = meta.modified {
+            let _ = self.set_mtime(dest, mtime).await;
+        }
+        Ok(())
+    }
+
     /// Create a directory.
     pub async fn create_dir(&self, path: &str) -> Result<()> {
         self.session
@@ -740,6 +803,16 @@ fn local_file_mode(meta: &std::fs::Metadata) -> Option<u32> {
     {
         let _ = meta;
         None
+    }
+}
+
+fn join_sftp_path(base: &str, name: &str) -> String {
+    if base == "/" {
+        format!("/{name}")
+    } else if base.ends_with('/') {
+        format!("{base}{name}")
+    } else {
+        format!("{base}/{name}")
     }
 }
 

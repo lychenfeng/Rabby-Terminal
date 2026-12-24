@@ -2758,6 +2758,30 @@ impl SftpView {
         cx.notify();
     }
 
+    fn duplicate_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.remote_connected {
+            return;
+        }
+        let Some(entry) = self.remote_selected_entries_single() else {
+            self.status = Some((t!("sftp.error.select_remote").to_string(), true));
+            cx.notify();
+            return;
+        };
+        let new_name = duplicate_remote_name(&self.remote_entries, &entry.name);
+        let source = join_remote_path(&self.remote_path, &entry.name);
+        let dest = join_remote_path(&self.remote_path, &new_name);
+        if self
+            .commands
+            .send(SftpCommand::Copy { source, dest })
+            .is_err()
+        {
+            self.status = Some((t!("sftp.status.disconnected").to_string(), true));
+        } else {
+            self.status = Some((t!("sftp.status.copying_remote").to_string(), false));
+        }
+        cx.notify();
+    }
+
     fn move_selection(&mut self, pane: ActivePane, window: &mut Window, cx: &mut Context<Self>) {
         let prefill = self.remote_path.clone();
         self.open_dialog(SftpDialogKind::Move, pane, prefill, window, cx);
@@ -4922,6 +4946,12 @@ fn build_entry_menu(
                     ))
                     .item(menu_action(
                         &view,
+                        t!("sftp.action.duplicate").to_string(),
+                        IconName::Copy,
+                        |this, _, cx| this.duplicate_selection(cx),
+                    ))
+                    .item(menu_action(
+                        &view,
                         t!("sftp.action.delete").to_string(),
                         IconName::Trash,
                         |this, window, cx| this.delete_selection(ActivePane::Remote, window, cx),
@@ -5307,6 +5337,30 @@ fn copy_local_dir_recursive(source: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn duplicate_remote_name(entries: &[SftpEntry], name: &str) -> String {
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() && !extension.is_empty() => {
+            (stem, Some(extension))
+        }
+        _ => (name, None),
+    };
+    for index in 1..=10_000 {
+        let suffix = if index == 1 {
+            " (copy)".to_string()
+        } else {
+            format!(" (copy {index})")
+        };
+        let candidate = match extension {
+            Some(extension) => format!("{stem}{suffix}.{extension}"),
+            None => format!("{stem}{suffix}"),
+        };
+        if !entries.iter().any(|entry| entry.name == candidate) {
+            return candidate;
+        }
+    }
+    format!("{name} (copy)")
+}
+
 fn image_format_for_path(path: &str) -> Option<ImageFormat> {
     let extension = path.rsplit('.').next()?.to_ascii_lowercase();
     match extension.as_str() {
@@ -5543,5 +5597,29 @@ mod image_preview_tests {
         assert_eq!(image_format_for_path("/tmp/a.PNG"), Some(ImageFormat::Png));
         assert_eq!(image_format_for_path("/tmp/a.jpg"), Some(ImageFormat::Jpeg));
         assert_eq!(image_format_for_path("/tmp/a.bin"), None);
+    }
+}
+
+#[cfg(test)]
+mod duplicate_name_tests {
+    use super::*;
+
+    fn entry(name: &str) -> SftpEntry {
+        SftpEntry {
+            name: name.to_string(),
+            is_dir: false,
+            is_symlink: false,
+            size: 0,
+            modified: None,
+            permissions: None,
+            link_target: None,
+        }
+    }
+
+    #[test]
+    fn duplicate_name_keeps_extension_and_increments() {
+        let entries = vec![entry("a.txt"), entry("a (copy).txt")];
+        assert_eq!(duplicate_remote_name(&entries, "a.txt"), "a (copy 2).txt");
+        assert_eq!(duplicate_remote_name(&entries, "folder"), "folder (copy)");
     }
 }

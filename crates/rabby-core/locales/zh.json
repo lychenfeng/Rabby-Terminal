@@ -432,7 +432,8 @@
       "copied_paths": "已复制路径",
       "copying_local": "正在复制文件到本地目录...",
       "copied_local": "已复制 {count} 项到本地目录",
-      "moving": "正在移动..."
+      "moving": "正在移动...",
+      "copying_remote": "正在复制..."
     },
     "error": {
       "select_upload": "请先在左侧选择要上传的文件或文件夹",
@@ -487,7 +488,8 @@
         "read_dir": "无法读取目录 {path}",
         "chmod": "修改权限失败",
         "transfer": "传输失败",
-        "write_file": "保存远程文件失败"
+        "write_file": "保存远程文件失败",
+        "copy_remote": "复制远程文件失败"
       },
       "status": {
         "downloaded": "已下载到 {local}",
@@ -497,7 +499,8 @@
         "renamed": "已重命名为 {new}",
         "deleted_count": "已删除 {count} 项",
         "permissions_changed": "已将 {path} 的权限修改为 {mode}",
-        "file_saved": "已保存 {path}"
+        "file_saved": "已保存 {path}",
+        "copied_remote": "已复制到 {dest}"
       }
     },
     "cancel_button": "取消",
@@ -542,7 +545,8 @@
       "refresh": "刷新",
       "toggle_hidden": "显示/隐藏隐藏文件",
       "edit_path": "编辑路径",
-      "move_to": "移动到目录..."
+      "move_to": "移动到目录...",
+      "duplicate": "创建副本"
     },
     "bookmark_add_current": "收藏当前目录",
     "bookmark_remove_current": "取消收藏当前目录",
