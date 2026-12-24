@@ -202,7 +202,7 @@ Tabby-Rust/
 
 - SSH：设置页默认端口/用户/私钥/known_hosts 路径/压缩实际生效；本地端口转发（Profile 每行 `本地端口:目标主机:目标端口`）；登录脚本（多行、连接后逐条发送）；Agent 认证（Unix `SSH_AUTH_SOCK` / Windows OpenSSH 管道与 Pageant）；OpenSSH `ProxyJump` 映射与多跳跳板机链。
 - SFTP：从 SSH 标签页打开时复用 SSH 连接；支持跳板机；密码重试与主机密钥变更弹窗；递归传输保留文件/目录权限与 mtime（开启保留时间选项）；远程编辑原子写入 + 并发修改检测；二进制十六进制预览；OS 文件拖入本地面板复制；打开/切换标签自动聚焦。
-- 后续增量：SSH 设置页可配置 keepalive / 空闲超时、算法偏好（KEX/cipher/MAC/host key）、Agent 转发；首页快速连接对话框；动态 SOCKS5 转发（`D 端口`）。
+- 后续增量：SSH 设置页可配置 keepalive / 空闲超时、算法偏好（KEX/cipher/MAC/host key）、Agent 转发；首页快速连接对话框；动态 SOCKS5（`D 端口`）与远程端口转发（`R`）；SFTP 图片预览、移动与创建副本。
 - 详细差距与待办见 `docs/ssh-sftp-gaps.md`。
 
 ## 已知限制

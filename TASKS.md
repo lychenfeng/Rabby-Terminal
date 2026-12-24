@@ -65,7 +65,7 @@
 - [x] T-D01 串口连接（FR-C01/C02）— **rabby-serial crate + 应用内交互式标签页 + Home 串口表单（端口/波特率/数据位/校验/停止位/流控）**；FR-C03..C06（readline/hex/换行转换/自动重连）待补
 - [x] T-D02 Telnet 连接（FR-N01）— **rabby-telnet crate（RFC 854 IAC）+ 应用内交互式标签页 + Home Telnet 表单**；NAWS 等选项协商待补
 - [~] T-D03 Zmodem 传输（FR-SSH12）— **zmodem.rs 检测已接入 SSH/串口/Telnet 输出流并提示+桌面通知（P2）；完整 rz/sz 传输待补**
-- [~] T-D04 X11 转发、登录脚本、算法自定义、导入器（FR-SSH09/10/14/15）— **已接入**：登录脚本、本地转发与动态 SOCKS5 转发、OpenSSH `ProxyJump` 映射、多跳跳板机、SSH 设置项生效（含 keepalive / 算法偏好）、Agent 认证与 Agent 转发、快速连接；**未接入**：X11 转发（`x11.rs`）、remote 端口转发（`R`）
+- [~] T-D04 X11 转发、登录脚本、算法自定义、导入器（FR-SSH09/10/14/15）— **已接入**：登录脚本、本地/动态 SOCKS5/remote 端口转发、OpenSSH `ProxyJump` 映射、多跳跳板机、SSH 设置项生效（含 keepalive / 算法偏好）、Agent 认证与 Agent 转发、快速连接；**未接入**：X11 转发（`x11.rs`）
 
 ## M-E 平台与打磨
 

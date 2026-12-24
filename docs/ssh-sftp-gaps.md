@@ -22,7 +22,7 @@
 | 默认私钥路径设置 | [x] | profile 未指定私钥且无密码时优先尝试设置中的默认私钥路径（文件存在时） |
 | SSH 压缩设置 | [x] | 开启后连接协商 zlib compression（直连、跳板机、SFTP 均生效） |
 | 跳板机 / Jump Host（FR-SSH06） | [~] | 支持 `[user@]host[:port][,...]` 多跳链（直连、SFTP 均支持），导入 OpenSSH 配置会解析 `ProxyJump` 及 Host 别名；仍不支持为每跳单独配置凭据 |
-| 端口转发（FR-SSH08） | [~] | Profile 表单支持本地转发（`本地端口:目标主机:目标端口`）与动态 SOCKS5（`D 本地端口`），连接建立后自动启动；remote（`R`）仍未实现 |
+| 端口转发（FR-SSH08） | [x] | Profile 表单支持本地转发（`本地端口:目标主机:目标端口`）、动态 SOCKS5（`D 本地端口`）与远程转发（`R 远端端口:本机主机:本机端口`），连接建立后自动启动 |
 | X11 转发（FR-SSH09） | [~] | `x11.rs` 未接入；实现仅另开 session channel 发送 `x11-req`，缺 xauth cookie 与 x11 通道处理 |
 | 登录脚本（FR-SSH10） | [x] | Profile 表单支持多行登录脚本，shell 打开后逐条发送（每条间隔 300ms，期间正常转发终端输出） |
 | 算法自定义（FR-SSH15） | [x] | 设置页支持 KEX / cipher / MAC / host key 逗号分隔偏好，已应用于直连、跳板机与 SFTP（含 host key 算法映射） |
@@ -42,11 +42,11 @@
 | 传输队列 / 冲突处理 / 续传 | [x] | 最多 3 并发、进度/速度/ETA、暂停/继续/取消/重试、覆盖/跳过/保留两者、限速、保留 mtime |
 | 续传内容校验 | [ ] | 仅按文件大小判断，无哈希/校验和 |
 | 目录传输元数据 | [~] | 跳过符号链接；文件与目录权限均保留，开启选项时保留文件与目录 mtime（目录按子目录优先）；仍跳过符号链接 |
-| 服务端操作 | [~] | 仅支持重命名；无服务端复制 / 移动 / 压缩解压 / 回收站 |
+| 服务端操作 | [~] | 支持重命名、移动到指定目录（rename）与创建远程副本（SFTP 流式复制文件/目录，保留权限与 mtime）；无压缩解压 / 回收站 |
 | 拖放 | [~] | 支持 OS 拖入远程上传、拖入本地面板复制、双栏互拖；不支持远程文件拖出到 Finder / 资源管理器 |
 | 终端与 SFTP 连接共享 | [x] | 从 SSH 终端标签页菜单打开 SFTP 时复用其连接；首页 / 独立打开的 SFTP 仍单独建连，共享连接失效时回退到独立连接 |
 | 断线重连 | [~] | 仅手动「重新连接」，无自动重连 / 后台保活 |
-| 预览 / 编辑 | [~] | 文本 ≤ 2 MB（截断文件禁止编辑）；二进制文件支持十六进制预览（前 8 KB）；保存改为同目录临时文件写入后重命名（服务端不支持覆盖重命名时回退原位覆盖），并检测编辑期间远端大小 / mtime 变化；无图片预览 |
+| 预览 / 编辑 | [~] | 文本 ≤ 2 MB（截断文件禁止编辑）；二进制文件支持十六进制预览（前 8 KB）；PNG/JPG/GIF/WebP/BMP/ICO/TIFF 图片 ≤ 2 MB 直接预览；保存改为同目录临时文件写入后重命名（服务端不支持覆盖重命名时回退原位覆盖），并检测编辑期间远端大小 / mtime 变化 |
 | 权限与元数据 | [~] | 支持八进制权限修改；不显示/修改 owner/group，不支持递归 chmod、创建或编辑符号链接 |
 | 文件浏览辅助 | [~] | 无本地/远程文件系统监听自动刷新、列宽拖动、网格/缩略图、递归搜索、大小/日期高级过滤 |
 | 传输计划 | [ ] | 无计划任务、目录镜像同步、按规则过滤、全局带宽限制 |
@@ -85,5 +85,11 @@
 - `feat(ssh): support SSH agent forwarding setting`
 - `feat(sftp): preserve file permissions on upload and download`
 - `feat(ssh): support dynamic SOCKS5 port forwarding (D port)`
+- `feat(sftp): preview remote image files`
+- `feat(ssh): support remote port forwarding (R)`
+- `feat(sftp): move remote files to another directory`
+- `feat(sftp): duplicate remote files and directories`
+- `fix(ssh): box pending session in auth failure to reduce error size`
+- `fix(sftp): remove needless borrow in copy error path`
 
-仍待实现：remote 端口转发（`R`）、X11 转发、Zmodem 实际传输、SSH 自动重连、SFTP 哈希校验续传、服务端复制/移动、压缩解压、远程拖出、owner/group 编辑、自动刷新、图片预览、文件系统监听等。
+仍待实现：X11 转发、Zmodem 实际传输、SSH 自动重连、SFTP 哈希校验续传、压缩解压、远程拖出到 Finder、owner/group 编辑、目录变更监听自动刷新等。
