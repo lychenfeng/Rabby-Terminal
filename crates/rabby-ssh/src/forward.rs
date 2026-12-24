@@ -292,12 +292,16 @@ pub fn parse_forward_spec(spec: &str) -> Result<PortForward> {
         }
         return Ok(PortForward::dynamic(port));
     }
-    if spec.starts_with("R ") || spec.starts_with("r ") {
-        anyhow::bail!("Remote port forwarding is not supported");
+    if let Some(rest) = spec.strip_prefix("R ").or_else(|| spec.strip_prefix("r ")) {
+        return parse_triple_forward(rest.trim(), true);
     }
     // Strip leading direction indicator if present.
     let spec = spec.strip_prefix("L ").unwrap_or(spec);
 
+    parse_triple_forward(spec, false)
+}
+
+fn parse_triple_forward(spec: &str, remote: bool) -> Result<PortForward> {
     // Parse bind_port:target_host:target_port
     let parts: Vec<&str> = spec.split(':').collect();
     if parts.len() != 3 {
@@ -310,12 +314,19 @@ pub fn parse_forward_spec(spec: &str) -> Result<PortForward> {
     let bind_port: u16 = parts[0]
         .parse()
         .with_context(|| format!("Invalid bind port: {}", parts[0]))?;
+    if bind_port == 0 {
+        anyhow::bail!("Bind port must be non-zero");
+    }
     let target_host = parts[1].to_string();
     let target_port: u16 = parts[2]
         .parse()
         .with_context(|| format!("Invalid target port: {}", parts[2]))?;
 
-    Ok(PortForward::local(bind_port, &target_host, target_port))
+    Ok(if remote {
+        PortForward::remote(bind_port, &target_host, target_port)
+    } else {
+        PortForward::local(bind_port, &target_host, target_port)
+    })
 }
 
 #[cfg(test)]
@@ -366,7 +377,11 @@ mod tests {
         assert!(parse_forward_spec("invalid").is_err());
         assert!(parse_forward_spec("8080:localhost").is_err());
         assert!(parse_forward_spec("abc:localhost:80").is_err());
-        assert!(parse_forward_spec("R 8080:localhost:80").is_err());
+        let remote = parse_forward_spec("R 9090:127.0.0.1:3000").unwrap();
+        assert_eq!(remote.direction, ForwardDirection::Remote);
+        assert_eq!(remote.bind_port, 9090);
+        assert_eq!(remote.target_host, "127.0.0.1");
+        assert_eq!(remote.target_port, 3000);
         let dynamic = parse_forward_spec("D 1080").unwrap();
         assert_eq!(dynamic.direction, ForwardDirection::Dynamic);
         assert_eq!(dynamic.bind_port, 1080);

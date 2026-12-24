@@ -50,6 +50,8 @@ pub async fn connect_via_jumps_with_options(
     known_hosts: Arc<Mutex<KnownHosts>>,
     options: &SshConnectOptions,
 ) -> Result<SshSession> {
+    let mut hop_options = options.clone();
+    hop_options.remote_forwards.clear();
     let Some(first) = jumps.first() else {
         return SshSession::connect_accepting_new_hosts_with_options(
             target_host,
@@ -69,7 +71,7 @@ pub async fn connect_via_jumps_with_options(
         &first.user,
         first.credentials.clone(),
         known_hosts.clone(),
-        options,
+        &hop_options,
     )
     .await
     .map_err(|error| error.into_anyhow())
@@ -90,7 +92,7 @@ pub async fn connect_via_jumps_with_options(
             known_hosts.clone(),
             channel.into_stream(),
             true,
-            options,
+            &hop_options,
         )
         .await
         .with_context(|| format!("Failed to connect to jump host {}:{}", next.host, next.port))?;

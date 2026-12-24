@@ -984,13 +984,15 @@ impl WorkspaceView {
         shared_connection: Option<Arc<SharedSshConnection>>,
         cx: &mut Context<Self>,
     ) -> TabEntry {
-        let Some(launch) = self.ssh_launch_config(profile, cx) else {
+        let Some(mut launch) = self.ssh_launch_config(profile, cx) else {
             return self.build_message_tab(
                 profile.name.clone(),
                 t!("workspace.error.sftp_needs_ssh").to_string(),
                 cx,
             );
         };
+        // SFTP sessions do not own the profile's port forwards.
+        launch.local_forwards.clear();
         let title = profile.name.clone();
         let host_label = format!("{}@{}:{}", launch.user, launch.host, launch.port);
         let (command_tx, command_rx) = tokio::sync::mpsc::unbounded_channel::<SftpCommand>();

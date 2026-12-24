@@ -29,6 +29,9 @@ pub struct SshConnectOptions {
     pub algorithms: Option<AlgorithmPrefs>,
     /// Allow the remote host to use the local SSH agent (agent forwarding).
     pub agent_forward: bool,
+    /// Remote port forwards to request on connect (`bind` on the server,
+    /// target reachable locally).
+    pub remote_forwards: Vec<PortForward>,
 }
 
 fn seconds_to_duration(seconds: u64) -> Option<Duration> {
@@ -61,6 +64,30 @@ fn build_config(options: &SshConnectOptions) -> SshConfig {
     config
 }
 
+async fn request_remote_forwards(handle: &mut Handle<SshHandler>, forwards: &[PortForward]) {
+    for forward in forwards {
+        match handle
+            .tcpip_forward(forward.bind_host.clone(), forward.bind_port as u32)
+            .await
+        {
+            Ok(port) => tracing::info!(
+                "Remote forward {}:{} -> {}:{}",
+                forward.bind_host,
+                port,
+                forward.target_host,
+                forward.target_port
+            ),
+            Err(error) => tracing::warn!(
+                "Failed to request remote forward {}:{} -> {}:{}: {error}",
+                forward.bind_host,
+                forward.bind_port,
+                forward.target_host,
+                forward.target_port
+            ),
+        }
+    }
+}
+
 fn handler_with_options(
     known_hosts: Arc<Mutex<KnownHosts>>,
     host: &str,
@@ -76,6 +103,7 @@ fn handler_with_options(
     if options.agent_forward {
         handler = handler.with_agent_forward(true);
     }
+    handler.remote_forwards = options.remote_forwards.clone();
     handler
 }
 
@@ -115,6 +143,8 @@ pub struct SshHandler {
     known_hosts_path: std::path::PathBuf,
     /// Bridge server agent-forwarding channels to the local SSH agent.
     agent_forward: bool,
+    /// Remote forwards requested on this connection (server bind -> local target).
+    remote_forwards: Vec<PortForward>,
 }
 
 /// The user's known_hosts file (`~/.ssh/known_hosts`, falling back to
@@ -134,6 +164,7 @@ impl SshHandler {
             host_key_error: Arc::new(Mutex::new(None)),
             known_hosts_path: known_hosts_file_for(&host),
             agent_forward: false,
+            remote_forwards: Vec::new(),
         }
     }
 
@@ -272,6 +303,37 @@ impl Handler for SshHandler {
         }
     }
 
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<russh::client::Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let forward = self
+            .remote_forwards
+            .iter()
+            .find(|forward| forward.bind_port as u32 == connected_port)
+            .cloned();
+        match forward {
+            Some(forward) => {
+                tokio::spawn(forward_remote_channel(
+                    channel,
+                    forward.target_host,
+                    forward.target_port,
+                ));
+            }
+            None => {
+                tracing::warn!(
+                    "server opened forwarded-tcpip channel for unknown port {connected_port}"
+                );
+            }
+        }
+        Ok(())
+    }
+
     async fn server_channel_open_agent_forward(
         &mut self,
         channel: russh::Channel<russh::client::Msg>,
@@ -281,6 +343,27 @@ impl Handler for SshHandler {
             tokio::spawn(forward_agent_channel(channel));
         }
         Ok(())
+    }
+}
+
+async fn forward_remote_channel(
+    channel: russh::Channel<russh::client::Msg>,
+    target_host: String,
+    target_port: u16,
+) {
+    let mut local = match tokio::net::TcpStream::connect((target_host.as_str(), target_port)).await
+    {
+        Ok(stream) => stream,
+        Err(error) => {
+            tracing::warn!(
+                "remote forward failed to connect to {target_host}:{target_port}: {error}"
+            );
+            return;
+        }
+    };
+    let mut channel_stream = channel.into_stream();
+    if let Err(error) = tokio::io::copy_bidirectional(&mut channel_stream, &mut local).await {
+        tracing::debug!("remote forward channel ended: {error}");
     }
 }
 
@@ -570,6 +653,7 @@ pub struct SshPendingSession {
     port: u16,
     user: String,
     agent_forward: bool,
+    remote_forwards: Vec<PortForward>,
 }
 
 impl SshPendingSession {
@@ -709,6 +793,13 @@ impl SshPendingSession {
         Ok(false)
     }
 
+    /// Request configured remote forwards after authentication and turn the
+    /// pending connection into a session.
+    async fn finalize(mut self) -> SshSession {
+        request_remote_forwards(&mut self.handle, &self.remote_forwards).await;
+        self.into_session()
+    }
+
     /// Finish authentication and turn the pending connection into a session.
     pub fn into_session(self) -> SshSession {
         tracing::info!("SSH connection established to {}:{}", self.host, self.port);
@@ -814,9 +905,10 @@ impl SshSession {
             port,
             user: user.to_string(),
             agent_forward: options.agent_forward,
+            remote_forwards: options.remote_forwards.clone(),
         };
         match Self::authenticate(pending, credentials).await {
-            Ok(pending) => Ok(pending.into_session()),
+            Ok(pending) => Ok(pending.finalize().await),
             Err(AuthFailure::Rejected { pending, password }) => Err(SshConnectError::Auth {
                 pending: Box::new(pending),
                 password,
@@ -923,11 +1015,12 @@ impl SshSession {
             port,
             user: user.to_string(),
             agent_forward: options.agent_forward,
+            remote_forwards: options.remote_forwards.clone(),
         };
-        Self::authenticate(pending, credentials)
-            .await
-            .map(|pending| pending.into_session())
-            .map_err(|failure| failure.into_anyhow())
+        match Self::authenticate(pending, credentials).await {
+            Ok(pending) => Ok(pending.finalize().await),
+            Err(failure) => Err(failure.into_anyhow()),
+        }
     }
 
     /// Finish an interactive retry after the initial password was rejected.
@@ -943,7 +1036,7 @@ impl SshSession {
         };
         let mut pending = *pending;
         match pending.try_password(password).await {
-            Ok(true) => Ok(pending.into_session()),
+            Ok(true) => Ok(pending.finalize().await),
             Ok(false) => Err(SshConnectError::Auth {
                 pending: Box::new(pending),
                 password: password.to_string(),
@@ -983,7 +1076,7 @@ impl SshSession {
                 ForwardSession::start_dynamic(self.handle.clone(), forward).await
             }
             ForwardDirection::Remote => {
-                anyhow::bail!("Remote port forwarding is not supported")
+                anyhow::bail!("remote forwards are requested when the SSH session connects")
             }
         }
     }

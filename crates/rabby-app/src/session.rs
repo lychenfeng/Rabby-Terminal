@@ -233,6 +233,12 @@ async fn connect_ssh_session_inner(
     let credentials = resolve_credentials(&config)
         .map_err(|error| SshConnectFailure::Other(error.to_string()))?;
     let known_hosts = Arc::new(Mutex::new(KnownHosts::new()));
+    let remote_forwards = config
+        .local_forwards
+        .iter()
+        .filter_map(|spec| rabby_ssh::parse_forward_spec(spec).ok())
+        .filter(|forward| forward.direction == rabby_ssh::ForwardDirection::Remote)
+        .collect();
     let options = SshConnectOptions {
         known_hosts_path: config.known_hosts_path.clone(),
         compression: config.compression,
@@ -240,6 +246,7 @@ async fn connect_ssh_session_inner(
         inactivity_timeout_secs: config.inactivity_timeout_secs,
         algorithms: config.algorithms.clone(),
         agent_forward: config.agent_forward,
+        remote_forwards,
     };
     match config.jump_host.as_deref() {
         Some(spec) => {
@@ -576,6 +583,10 @@ pub fn run_ssh_session(
         if !reuse_only {
             for spec in &config.local_forwards {
                 let result = match rabby_ssh::parse_forward_spec(spec) {
+                    Ok(forward) if forward.direction == rabby_ssh::ForwardDirection::Remote => {
+                        // Remote forwards are requested while connecting.
+                        continue;
+                    }
                     Ok(forward) => shared.start_forward(forward).await,
                     Err(error) => Err(error),
                 };

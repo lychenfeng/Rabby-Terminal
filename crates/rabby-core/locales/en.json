@@ -274,7 +274,7 @@
         "baud_rate": "115200",
         "jump_host": "user@bastion.example.com:22",
         "login_script": "Commands run after login (one per line)",
-        "local_forwards": "One per line: bind_port:target_host:target_port, or D local_port for SOCKS5"
+        "local_forwards": "One per line: bind_port:target_host:target_port, R bind:host:port (remote), or D local_port (SOCKS5)"
       },
       "form_title_edit": "Edit SSH connection",
       "form_title_new": "New SSH connection",
