@@ -19,10 +19,11 @@ use gpui_kit::component::{
     v_flex, ActiveTheme, Disableable, Icon, Sizable, WindowExt,
 };
 use gpui_kit::{
-    div, prelude::*, px, uniform_list, AnyElement, App, AppContext, ClipboardItem, Context, Entity,
-    ExternalPaths, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, Pixels, Render, ScrollStrategy, SharedString, Styled, Subscription,
-    UniformListScrollHandle, WeakEntity, Window,
+    div, img, prelude::*, px, uniform_list, AnyElement, App, AppContext, ClipboardItem, Context,
+    Entity, ExternalPaths, FocusHandle, Focusable, Image, ImageFormat, ImageSource,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ObjectFit, ParentElement, Pixels,
+    Render, ScrollStrategy, SharedString, Styled, Subscription, UniformListScrollHandle,
+    WeakEntity, Window,
 };
 use rabby_core::profile::Profile;
 use rabby_core::t;
@@ -146,6 +147,7 @@ struct PreviewState {
     name: String,
     content: Option<String>,
     hex: Option<String>,
+    image: Option<std::sync::Arc<Image>>,
     size: u64,
     modified: Option<u32>,
     truncated: bool,
@@ -863,17 +865,23 @@ impl SftpView {
                 path,
                 content,
                 hex,
+                image_bytes,
                 size,
                 modified,
                 truncated,
                 binary,
                 error,
             } => {
+                let image = image_bytes.and_then(|bytes| {
+                    image_format_for_path(&path)
+                        .map(|format| std::sync::Arc::new(Image::from_bytes(format, bytes)))
+                });
                 if let Some(preview) = &mut self.preview {
                     if preview.request_id == request_id && preview.path == path {
                         preview.loading = false;
                         preview.content = content;
                         preview.hex = hex;
+                        preview.image = image;
                         preview.size = size;
                         preview.modified = modified;
                         preview.truncated = truncated;
@@ -1428,6 +1436,7 @@ impl SftpView {
             name,
             content: None,
             hex: None,
+            image: None,
             size: 0,
             modified: None,
             truncated: false,
@@ -4294,6 +4303,7 @@ impl SftpView {
         let size = preview.size;
         let error = preview.error.clone();
         let hex = preview.hex.clone();
+        let image = preview.image.clone();
         let can_edit = !loading && error.is_none() && !binary && !truncated && content.is_some();
 
         let body: AnyElement = if loading {
@@ -4313,6 +4323,21 @@ impl SftpView {
                 .flex_1()
                 .p_3()
                 .child(Alert::error("sftp-preview-error", error))
+                .into_any_element()
+        } else if let Some(image) = image {
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_3()
+                .child(
+                    img(ImageSource::from(image))
+                        .w(px(680.0))
+                        .h(px(420.0))
+                        .object_fit(ObjectFit::Contain),
+                )
                 .into_any_element()
         } else if binary {
             if let Some(hex) = hex {
@@ -5239,6 +5264,20 @@ fn copy_local_dir_recursive(source: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn image_format_for_path(path: &str) -> Option<ImageFormat> {
+    let extension = path.rsplit('.').next()?.to_ascii_lowercase();
+    match extension.as_str() {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "gif" => Some(ImageFormat::Gif),
+        "webp" => Some(ImageFormat::Webp),
+        "bmp" => Some(ImageFormat::Bmp),
+        "ico" => Some(ImageFormat::Ico),
+        "tif" | "tiff" => Some(ImageFormat::Tiff),
+        _ => None,
+    }
+}
+
 fn join_remote_path(base: &str, name: &str) -> String {
     if base == "/" {
         format!("/{name}")
@@ -5449,5 +5488,17 @@ mod local_copy_tests {
         // Copying a directory into itself must fail instead of recursing.
         assert!(copy_local_path(&root, &root.join("src")).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod image_preview_tests {
+    use super::*;
+
+    #[test]
+    fn image_formats_are_recognized_by_extension() {
+        assert_eq!(image_format_for_path("/tmp/a.PNG"), Some(ImageFormat::Png));
+        assert_eq!(image_format_for_path("/tmp/a.jpg"), Some(ImageFormat::Jpeg));
+        assert_eq!(image_format_for_path("/tmp/a.bin"), None);
     }
 }

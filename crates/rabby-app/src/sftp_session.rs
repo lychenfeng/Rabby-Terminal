@@ -206,6 +206,7 @@ pub enum SftpResponse {
         path: String,
         content: Option<String>,
         hex: Option<String>,
+        image_bytes: Option<Vec<u8>>,
         size: u64,
         modified: Option<u32>,
         truncated: bool,
@@ -661,11 +662,14 @@ async fn run_command_loop(
                                 Some(String::from_utf8_lossy(&bytes).into_owned())
                             };
                             let hex = binary.then(|| format_hex_dump(&bytes));
+                            let image_bytes =
+                                (!truncated && is_image_path(&path)).then(|| bytes.clone());
                             SftpResponse::FileContent {
                                 request_id,
                                 path,
                                 content,
                                 hex,
+                                image_bytes,
                                 size,
                                 modified,
                                 truncated,
@@ -678,6 +682,7 @@ async fn run_command_loop(
                             path,
                             content: None,
                             hex: None,
+                            image_bytes: None,
                             size: 0,
                             modified: None,
                             truncated: false,
@@ -1523,6 +1528,17 @@ fn send_progress(
         files_done,
         files_total,
     });
+}
+
+fn is_image_path(path: &str) -> bool {
+    let extension = path
+        .rsplit('.')
+        .next()
+        .map(|extension| extension.to_ascii_lowercase());
+    matches!(
+        extension.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff")
+    )
 }
 
 const HEX_PREVIEW_BYTES: usize = 8 * 1024;
