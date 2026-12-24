@@ -98,6 +98,7 @@ impl Render for SftpDragGhost {
 enum SftpDialogKind {
     NewFolder,
     Rename,
+    Move,
     Delete,
 }
 
@@ -108,6 +109,7 @@ impl SftpDialogKind {
             (Self::NewFolder, ActivePane::Remote) => t!("sftp.dialog.title_new_folder"),
             (Self::Rename, ActivePane::Local) => t!("sftp.dialog.title_rename_local"),
             (Self::Rename, ActivePane::Remote) => t!("sftp.dialog.title_rename"),
+            (Self::Move, _) => t!("sftp.dialog.title_move"),
             (Self::Delete, ActivePane::Local) => t!("sftp.dialog.title_delete_local"),
             (Self::Delete, ActivePane::Remote) => t!("sftp.dialog.title_delete"),
         }
@@ -117,6 +119,7 @@ impl SftpDialogKind {
         match self {
             Self::NewFolder => t!("sftp.dialog.placeholder_folder"),
             Self::Rename => t!("sftp.dialog.placeholder_rename"),
+            Self::Move => t!("sftp.dialog.placeholder_move"),
             Self::Delete => "",
         }
     }
@@ -124,6 +127,7 @@ impl SftpDialogKind {
     fn confirm_label(self) -> &'static str {
         match self {
             Self::NewFolder | Self::Rename => t!("sftp.dialog.confirm"),
+            Self::Move => t!("sftp.dialog.confirm_move"),
             Self::Delete => t!("sftp.common.delete"),
         }
     }
@@ -1763,7 +1767,7 @@ impl SftpView {
             return;
         }
         let selected: Vec<String> = self.pane_selected(pane).iter().cloned().collect();
-        if kind == SftpDialogKind::Rename && selected.len() != 1 {
+        if matches!(kind, SftpDialogKind::Rename | SftpDialogKind::Move) && selected.len() != 1 {
             self.status = Some((
                 match pane {
                     ActivePane::Local => t!("sftp.error.select_local").to_string(),
@@ -1953,6 +1957,33 @@ impl SftpView {
                     }
                 }
             }
+            SftpDialogKind::Move => {
+                let selected = self.remote_selected_entries_single();
+                match selected {
+                    None => Some(t!("sftp.error.select_remote").to_string()),
+                    Some(entry) => {
+                        if input.is_empty() {
+                            Some(t!("sftp.dialog.error_target_required").to_string())
+                        } else {
+                            let target_dir = self.expand_remote_input(&input);
+                            let old = join_remote_path(&self.remote_path, &entry.name);
+                            let new = join_remote_path(&target_dir, &entry.name);
+                            if new == old {
+                                None
+                            } else if self
+                                .commands
+                                .send(SftpCommand::Rename { old, new })
+                                .is_err()
+                            {
+                                Some(t!("sftp.status.disconnected").to_string())
+                            } else {
+                                self.status = Some((t!("sftp.status.moving").to_string(), false));
+                                None
+                            }
+                        }
+                    }
+                }
+            }
             SftpDialogKind::Delete => {
                 let entries = self.pane_selected_entries(ActivePane::Remote);
                 if entries.is_empty() {
@@ -2046,6 +2077,7 @@ impl SftpView {
                     }
                 }
             }
+            SftpDialogKind::Move => Some(t!("sftp.error.move_remote_only").to_string()),
             SftpDialogKind::Delete => {
                 let entries = self.pane_selected_entries(ActivePane::Local);
                 if entries.is_empty() {
@@ -2724,6 +2756,11 @@ impl SftpView {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.status = Some((t!("sftp.status.copied_paths").to_string(), false));
         cx.notify();
+    }
+
+    fn move_selection(&mut self, pane: ActivePane, window: &mut Window, cx: &mut Context<Self>) {
+        let prefill = self.remote_path.clone();
+        self.open_dialog(SftpDialogKind::Move, pane, prefill, window, cx);
     }
 
     fn rename_selection(&mut self, pane: ActivePane, window: &mut Window, cx: &mut Context<Self>) {
@@ -4876,6 +4913,12 @@ fn build_entry_menu(
                         t!("sftp.action.rename").to_string(),
                         IconName::Pencil,
                         |this, window, cx| this.rename_selection(ActivePane::Remote, window, cx),
+                    ))
+                    .item(menu_action(
+                        &view,
+                        t!("sftp.action.move_to").to_string(),
+                        IconName::FolderOpen,
+                        |this, window, cx| this.move_selection(ActivePane::Remote, window, cx),
                     ))
                     .item(menu_action(
                         &view,

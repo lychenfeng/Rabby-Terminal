@@ -405,7 +405,11 @@
       "title_new_folder_local": "New local folder",
       "title_rename_local": "Rename local file",
       "title_delete_local": "Delete local file",
-      "placeholder_path": "Enter a path and press Enter"
+      "placeholder_path": "Enter a path and press Enter",
+      "title_move": "Move to directory",
+      "placeholder_move": "Target directory path (e.g. /tmp)",
+      "confirm_move": "Move",
+      "error_target_required": "Target directory is required"
     },
     "common": {
       "delete": "Delete",
@@ -427,7 +431,8 @@
       "chmodding": "Changing permissions...",
       "copied_paths": "Path copied to clipboard",
       "copying_local": "Copying files into local directory...",
-      "copied_local": "Copied {count} item(s) into local directory"
+      "copied_local": "Copied {count} item(s) into local directory",
+      "moving": "Moving..."
     },
     "error": {
       "select_upload": "Select a local file or folder on the left first",
@@ -441,7 +446,8 @@
       "select_local": "Select a local file or folder on the left first",
       "drop_local": "Drop files on the remote pane to upload them",
       "preview_directory": "Folders cannot be previewed",
-      "copy_local": "Failed to copy into local directory"
+      "copy_local": "Failed to copy into local directory",
+      "move_remote_only": "Only remote files can be moved this way"
     },
     "local": {
       "title": "Local computer",
@@ -535,7 +541,8 @@
       "new_folder": "New folder",
       "refresh": "Refresh",
       "toggle_hidden": "Toggle hidden files",
-      "edit_path": "Edit path"
+      "edit_path": "Edit path",
+      "move_to": "Move to directory..."
     },
     "bookmark_add_current": "Bookmark current folder",
     "bookmark_remove_current": "Remove bookmark for current folder",

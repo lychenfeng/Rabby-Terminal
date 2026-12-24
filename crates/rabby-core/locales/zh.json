@@ -405,7 +405,11 @@
       "title_new_folder_local": "新建本地文件夹",
       "title_rename_local": "重命名本地文件",
       "title_delete_local": "删除本地文件",
-      "placeholder_path": "输入路径后回车跳转"
+      "placeholder_path": "输入路径后回车跳转",
+      "title_move": "移动到目录",
+      "placeholder_move": "目标目录路径（如 /tmp）",
+      "confirm_move": "移动",
+      "error_target_required": "请输入目标目录"
     },
     "common": {
       "delete": "删除",
@@ -427,7 +431,8 @@
       "chmodding": "正在修改权限...",
       "copied_paths": "已复制路径",
       "copying_local": "正在复制文件到本地目录...",
-      "copied_local": "已复制 {count} 项到本地目录"
+      "copied_local": "已复制 {count} 项到本地目录",
+      "moving": "正在移动..."
     },
     "error": {
       "select_upload": "请先在左侧选择要上传的文件或文件夹",
@@ -441,7 +446,8 @@
       "select_local": "请先在左侧选择本地文件或文件夹",
       "drop_local": "本地面板不接受外部拖入，请拖到右侧远程面板上传",
       "preview_directory": "文件夹无法预览",
-      "copy_local": "复制到本地目录失败"
+      "copy_local": "复制到本地目录失败",
+      "move_remote_only": "仅支持移动远程文件"
     },
     "local": {
       "title": "本地计算机",
@@ -535,7 +541,8 @@
       "new_folder": "新建文件夹",
       "refresh": "刷新",
       "toggle_hidden": "显示/隐藏隐藏文件",
-      "edit_path": "编辑路径"
+      "edit_path": "编辑路径",
+      "move_to": "移动到目录..."
     },
     "bookmark_add_current": "收藏当前目录",
     "bookmark_remove_current": "取消收藏当前目录",
