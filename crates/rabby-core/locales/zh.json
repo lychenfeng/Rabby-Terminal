@@ -276,8 +276,8 @@
         "login_script": "登录后自动执行的命令（每行一条）",
         "local_forwards": "每行一条：本地端口:目标主机:目标端口，R 远端端口:本机主机:本机端口，或 D 本地端口 开启 SOCKS5"
       },
-      "form_title_edit": "编辑 SSH 连接",
-      "form_title_new": "新建 SSH 连接",
+      "form_title_edit": "编辑连接",
+      "form_title_new": "新建连接",
       "form_hint": "显示的字段取决于连接类型。串口：端口、波特率、数据位、校验位、停止位；Telnet：主机与端口。",
       "save_changes": "保存修改",
       "save": "保存连接",
