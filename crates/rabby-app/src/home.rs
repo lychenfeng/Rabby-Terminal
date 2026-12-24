@@ -1272,6 +1272,7 @@ impl HomeView {
                                 .id("connection-form-scroll")
                                 .w_full()
                                 .h(px(440.0))
+                                .pr(px(12.0))
                                 .overflow_y_scrollbar()
                                 .child(form),
                         )
