@@ -638,7 +638,7 @@ async fn run_command_loop(
                         }
                         Err(error) => send_error(
                             &output,
-                            &t!("sftp.session.error.copy_remote"),
+                            t!("sftp.session.error.copy_remote"),
                             &format!("{error:#}"),
                             SftpRefresh::Remote,
                         ),
