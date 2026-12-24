@@ -1088,7 +1088,7 @@ impl HomeView {
                         .hover(|style| style.bg(cx.theme().muted))
                         .on_click(move |_, window, cx| {
                             let icon_id = icon_id.clone();
-                            let _ = tile_view.update(cx, |this, cx| {
+                            tile_view.update(cx, |this, cx| {
                                 this.form_icon = Some(icon_id);
                                 cx.notify();
                             });
