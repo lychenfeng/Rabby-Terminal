@@ -2,6 +2,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
+    combobox::{Combobox, ComboboxEvent, ComboboxState},
     dialog::DialogFooter,
     form::{Field, Form},
     group_box::GroupBox,
@@ -9,6 +10,7 @@ use gpui_kit::component::{
     input::{Input, InputContentType, InputEvent, InputState, Textarea, TextareaState},
     label::Label,
     scroll::ScrollableElement,
+    searchable_list::SearchableVec,
     select::{Select, SelectEvent, SelectState},
     sidebar::{Sidebar, SidebarCollapsible, SidebarHeader, SidebarMenu, SidebarMenuItem},
     switch::Switch,
@@ -94,6 +96,82 @@ impl SettingsSection {
 }
 
 type StringSelect = SelectState<Vec<Choice<String>>>;
+type AlgorithmList = SearchableVec<Choice<String>>;
+type AlgorithmCombobox = ComboboxState<AlgorithmList>;
+
+/// Selectable SSH algorithm names, roughly ordered from modern to legacy.
+const SSH_KEX_ALGORITHMS: &[&str] = &[
+    "curve25519-sha256",
+    "curve25519-sha256@libssh.org",
+    "diffie-hellman-group16-sha512",
+    "diffie-hellman-group14-sha256",
+    "ecdh-sha2-nistp256",
+    "ecdh-sha2-nistp384",
+    "ecdh-sha2-nistp521",
+    "diffie-hellman-group14-sha1",
+    "diffie-hellman-group1-sha1",
+];
+
+const SSH_CIPHERS: &[&str] = &[
+    "chacha20-poly1305@openssh.com",
+    "aes256-gcm@openssh.com",
+    "aes256-ctr",
+    "aes192-ctr",
+    "aes128-ctr",
+    "aes256-cbc",
+    "aes192-cbc",
+    "aes128-cbc",
+    "3des-cbc",
+];
+
+const SSH_MAC_ALGORITHMS: &[&str] = &[
+    "hmac-sha2-512-etm@openssh.com",
+    "hmac-sha2-256-etm@openssh.com",
+    "hmac-sha2-512",
+    "hmac-sha2-256",
+    "hmac-sha1-etm@openssh.com",
+    "hmac-sha1",
+];
+
+const SSH_HOST_KEY_ALGORITHMS: &[&str] = &[
+    "ssh-ed25519",
+    "rsa-sha2-512",
+    "rsa-sha2-256",
+    "ecdsa-sha2-nistp256",
+    "ecdsa-sha2-nistp384",
+    "ecdsa-sha2-nistp521",
+    "ssh-rsa",
+    "ssh-dss",
+    "sk-ssh-ed25519@openssh.com",
+    "sk-ecdsa-sha2-nistp256@openssh.com",
+];
+
+/// Build selectable algorithm choices, keeping any configured values that are
+/// not in the built-in candidate list so they remain visible and editable.
+fn algorithm_choices(candidates: &[&str], selected: &[String]) -> Vec<Choice<String>> {
+    let mut values: Vec<String> = candidates.iter().map(|s| s.to_string()).collect();
+    for value in selected {
+        if !values.contains(value) {
+            values.push(value.clone());
+        }
+    }
+    values
+        .into_iter()
+        .map(|value| Choice::new(value.clone(), value))
+        .collect()
+}
+
+fn algorithm_selected_indices(options: &[Choice<String>], selected: &[String]) -> Vec<IndexPath> {
+    selected
+        .iter()
+        .filter_map(|value| {
+            options
+                .iter()
+                .position(|choice| &choice.value == value)
+                .map(|row| IndexPath::default().row(row))
+        })
+        .collect()
+}
 
 fn select_options(values: Vec<(String, String)>) -> Vec<Choice<String>> {
     values
@@ -165,11 +243,11 @@ pub struct SettingsView {
     /// SSH keepalive numeric fields.
     ssh_keepalive_input: Entity<InputState>,
     ssh_inactivity_input: Entity<InputState>,
-    /// SSH algorithm preference fields (comma-separated).
-    ssh_kex_input: Entity<InputState>,
-    ssh_cipher_input: Entity<InputState>,
-    ssh_mac_input: Entity<InputState>,
-    ssh_host_key_input: Entity<InputState>,
+    /// SSH algorithm preference multi-selects.
+    ssh_kex_select: Entity<AlgorithmCombobox>,
+    ssh_cipher_select: Entity<AlgorithmCombobox>,
+    ssh_mac_select: Entity<AlgorithmCombobox>,
+    ssh_host_key_select: Entity<AlgorithmCombobox>,
     /// Encrypted vault holding saved accounts and their passwords.
     account_vault: AccountVault,
     /// Master password input while the account vault is locked.
@@ -353,34 +431,40 @@ impl SettingsView {
             InputState::new(window, cx)
                 .default_value(format!("{}", manager.settings().terminal.scrollback_lines))
         });
+        let digits_only = |value: &str, _: &mut App| value.chars().all(|ch| ch.is_ascii_digit());
         let ssh_keepalive_input = cx.new(|cx| {
-            InputState::new(window, cx).default_value(format!(
-                "{}",
-                manager.settings().ssh.keepalive_interval_secs
-            ))
+            InputState::new(window, cx)
+                .default_value(format!(
+                    "{}",
+                    manager.settings().ssh.keepalive_interval_secs
+                ))
+                .validate(digits_only)
         });
         let ssh_inactivity_input = cx.new(|cx| {
-            InputState::new(window, cx).default_value(format!(
-                "{}",
-                manager.settings().ssh.inactivity_timeout_secs
-            ))
-        });
-        let ssh_kex_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .default_value(manager.settings().ssh.kex_algorithms.join(", "))
+                .default_value(format!(
+                    "{}",
+                    manager.settings().ssh.inactivity_timeout_secs
+                ))
+                .validate(digits_only)
         });
-        let ssh_cipher_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(manager.settings().ssh.cipher_algorithms.join(", "))
-        });
-        let ssh_mac_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(manager.settings().ssh.mac_algorithms.join(", "))
-        });
-        let ssh_host_key_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(manager.settings().ssh.host_key_algorithms.join(", "))
-        });
+        let mut make_algorithm_select = |candidates: &[&str], selected: &[String]| {
+            let options = algorithm_choices(candidates, selected);
+            let indices = algorithm_selected_indices(&options, selected);
+            cx.new(|cx| {
+                ComboboxState::new(SearchableVec::new(options), indices, window, cx).multiple(true)
+            })
+        };
+        let ssh_kex_select =
+            make_algorithm_select(SSH_KEX_ALGORITHMS, &manager.settings().ssh.kex_algorithms);
+        let ssh_cipher_select =
+            make_algorithm_select(SSH_CIPHERS, &manager.settings().ssh.cipher_algorithms);
+        let ssh_mac_select =
+            make_algorithm_select(SSH_MAC_ALGORITHMS, &manager.settings().ssh.mac_algorithms);
+        let ssh_host_key_select = make_algorithm_select(
+            SSH_HOST_KEY_ALGORITHMS,
+            &manager.settings().ssh.host_key_algorithms,
+        );
 
         let mut sync_inputs = Vec::new();
         let mut sync_secret_switches = Vec::new();
@@ -494,10 +578,10 @@ impl SettingsView {
             scrollback_input,
             ssh_keepalive_input,
             ssh_inactivity_input,
-            ssh_kex_input,
-            ssh_cipher_input,
-            ssh_mac_input,
-            ssh_host_key_input,
+            ssh_kex_select,
+            ssh_cipher_select,
+            ssh_mac_select,
+            ssh_host_key_select,
             account_vault: AccountVault::new(account_service::default_vault_path()),
             vault_password_input,
             account_status: None,
@@ -702,52 +786,56 @@ impl SettingsView {
             },
         ));
         subscriptions.push(cx.subscribe_in(
-            &view.ssh_kex_input,
+            &view.ssh_kex_select,
             window,
-            |this, input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Change) && !this.loading_controls {
-                    let values = parse_algorithm_list(&input.read(cx).value());
-                    if this.manager.settings().ssh.kex_algorithms != values {
-                        this.manager.settings_mut().ssh.kex_algorithms = values;
+            |this, _state, event: &ComboboxEvent<AlgorithmList>, _window, cx| {
+                if let ComboboxEvent::Change(values) = event {
+                    if !this.loading_controls
+                        && this.manager.settings().ssh.kex_algorithms != *values
+                    {
+                        this.manager.settings_mut().ssh.kex_algorithms = values.clone();
                         this.persist(cx);
                     }
                 }
             },
         ));
         subscriptions.push(cx.subscribe_in(
-            &view.ssh_cipher_input,
+            &view.ssh_cipher_select,
             window,
-            |this, input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Change) && !this.loading_controls {
-                    let values = parse_algorithm_list(&input.read(cx).value());
-                    if this.manager.settings().ssh.cipher_algorithms != values {
-                        this.manager.settings_mut().ssh.cipher_algorithms = values;
+            |this, _state, event: &ComboboxEvent<AlgorithmList>, _window, cx| {
+                if let ComboboxEvent::Change(values) = event {
+                    if !this.loading_controls
+                        && this.manager.settings().ssh.cipher_algorithms != *values
+                    {
+                        this.manager.settings_mut().ssh.cipher_algorithms = values.clone();
                         this.persist(cx);
                     }
                 }
             },
         ));
         subscriptions.push(cx.subscribe_in(
-            &view.ssh_mac_input,
+            &view.ssh_mac_select,
             window,
-            |this, input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Change) && !this.loading_controls {
-                    let values = parse_algorithm_list(&input.read(cx).value());
-                    if this.manager.settings().ssh.mac_algorithms != values {
-                        this.manager.settings_mut().ssh.mac_algorithms = values;
+            |this, _state, event: &ComboboxEvent<AlgorithmList>, _window, cx| {
+                if let ComboboxEvent::Change(values) = event {
+                    if !this.loading_controls
+                        && this.manager.settings().ssh.mac_algorithms != *values
+                    {
+                        this.manager.settings_mut().ssh.mac_algorithms = values.clone();
                         this.persist(cx);
                     }
                 }
             },
         ));
         subscriptions.push(cx.subscribe_in(
-            &view.ssh_host_key_input,
+            &view.ssh_host_key_select,
             window,
-            |this, input, event: &InputEvent, _window, cx| {
-                if matches!(event, InputEvent::Change) && !this.loading_controls {
-                    let values = parse_algorithm_list(&input.read(cx).value());
-                    if this.manager.settings().ssh.host_key_algorithms != values {
-                        this.manager.settings_mut().ssh.host_key_algorithms = values;
+            |this, _state, event: &ComboboxEvent<AlgorithmList>, _window, cx| {
+                if let ComboboxEvent::Change(values) = event {
+                    if !this.loading_controls
+                        && this.manager.settings().ssh.host_key_algorithms != *values
+                    {
+                        this.manager.settings_mut().ssh.host_key_algorithms = values.clone();
                         this.persist(cx);
                     }
                 }
@@ -999,6 +1087,15 @@ impl SettingsView {
         div().w(px(200.0)).child(Select::new(state))
     }
 
+    fn algorithm_control(&self, state: &Entity<AlgorithmCombobox>) -> impl IntoElement {
+        div().w(px(360.0)).child(
+            Combobox::new(state)
+                .placeholder(t!("settings.ssh.algorithms_default").to_string())
+                .cleanable(true)
+                .menu_width(px(360.0)),
+        )
+    }
+
     fn setting_row(&self, label: &str, control: impl IntoElement, cx: &App) -> impl IntoElement {
         h_flex()
             .justify_between()
@@ -1170,22 +1267,22 @@ impl SettingsView {
                 )
                 .child(self.setting_row(
                     t!("settings.ssh.kex"),
-                    Input::new(&self.ssh_kex_input),
+                    self.algorithm_control(&self.ssh_kex_select),
                     cx,
                 ))
                 .child(self.setting_row(
                     t!("settings.ssh.cipher"),
-                    Input::new(&self.ssh_cipher_input),
+                    self.algorithm_control(&self.ssh_cipher_select),
                     cx,
                 ))
                 .child(self.setting_row(
                     t!("settings.ssh.mac"),
-                    Input::new(&self.ssh_mac_input),
+                    self.algorithm_control(&self.ssh_mac_select),
                     cx,
                 ))
                 .child(self.setting_row(
                     t!("settings.ssh.host_key"),
-                    Input::new(&self.ssh_host_key_input),
+                    self.algorithm_control(&self.ssh_host_key_select),
                     cx,
                 ))
                 .child(
@@ -2023,17 +2120,26 @@ impl SettingsView {
                 cx,
             );
         });
-        self.ssh_kex_input.update(cx, |state, cx| {
-            state.set_value(settings.ssh.kex_algorithms.join(", "), window, cx);
+        self.ssh_kex_select.update(cx, |state, cx| {
+            let options = algorithm_choices(SSH_KEX_ALGORITHMS, &settings.ssh.kex_algorithms);
+            state.set_items(SearchableVec::new(options), window, cx);
+            state.set_selected_values(&settings.ssh.kex_algorithms, window, cx);
         });
-        self.ssh_cipher_input.update(cx, |state, cx| {
-            state.set_value(settings.ssh.cipher_algorithms.join(", "), window, cx);
+        self.ssh_cipher_select.update(cx, |state, cx| {
+            let options = algorithm_choices(SSH_CIPHERS, &settings.ssh.cipher_algorithms);
+            state.set_items(SearchableVec::new(options), window, cx);
+            state.set_selected_values(&settings.ssh.cipher_algorithms, window, cx);
         });
-        self.ssh_mac_input.update(cx, |state, cx| {
-            state.set_value(settings.ssh.mac_algorithms.join(", "), window, cx);
+        self.ssh_mac_select.update(cx, |state, cx| {
+            let options = algorithm_choices(SSH_MAC_ALGORITHMS, &settings.ssh.mac_algorithms);
+            state.set_items(SearchableVec::new(options), window, cx);
+            state.set_selected_values(&settings.ssh.mac_algorithms, window, cx);
         });
-        self.ssh_host_key_input.update(cx, |state, cx| {
-            state.set_value(settings.ssh.host_key_algorithms.join(", "), window, cx);
+        self.ssh_host_key_select.update(cx, |state, cx| {
+            let options =
+                algorithm_choices(SSH_HOST_KEY_ALGORITHMS, &settings.ssh.host_key_algorithms);
+            state.set_items(SearchableVec::new(options), window, cx);
+            state.set_selected_values(&settings.ssh.host_key_algorithms, window, cx);
         });
         self.mcp_port_input.update(cx, |state, cx| {
             state.set_value(format!("{}", settings.mcp.port), window, cx);
@@ -2808,14 +2914,6 @@ impl Render for SettingsView {
     }
 }
 
-fn parse_algorithm_list(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(|item| item.trim().to_string())
-        .filter(|item| !item.is_empty())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2830,7 +2928,7 @@ mod tests {
 
 #[cfg(test)]
 mod ssh_settings_tests {
-    use super::parse_algorithm_list;
+    use super::{algorithm_choices, algorithm_selected_indices, SSH_KEX_ALGORITHMS};
 
     #[test]
     fn ssh_keepalive_defaults_are_not_derived_from_field_defaults() {
@@ -2841,10 +2939,21 @@ mod ssh_settings_tests {
     }
 
     #[test]
-    fn algorithm_list_parses_comma_separated_values() {
+    fn algorithm_choices_keep_configured_custom_values() {
+        let selected = vec![
+            "curve25519-sha256".to_string(),
+            "custom-kex@example.com".to_string(),
+        ];
+        let choices = algorithm_choices(SSH_KEX_ALGORITHMS, &selected);
+        assert_eq!(choices[0].value, "curve25519-sha256");
         assert_eq!(
-            parse_algorithm_list(" curve25519-sha256, ,aes256-ctr "),
-            vec!["curve25519-sha256", "aes256-ctr"]
+            choices.last().map(|choice| choice.value.as_str()),
+            Some("custom-kex@example.com")
         );
+
+        let indices = algorithm_selected_indices(&choices, &selected);
+        assert_eq!(indices.len(), 2);
+        assert_eq!(indices[0].row, 0);
+        assert_eq!(indices[1].row, choices.len() - 1);
     }
 }

@@ -57,7 +57,8 @@
       "cipher": "Ciphers",
       "mac": "MAC algorithms",
       "host_key": "Host key algorithms",
-      "algorithms_hint": "Comma-separated; leave a field empty to use the built-in order",
+      "algorithms_hint": "Select one or more; leave empty to use the built-in negotiation order",
+      "algorithms_default": "Default (auto-negotiate)",
       "agent_forward": "Agent forwarding"
     },
     "general": {
