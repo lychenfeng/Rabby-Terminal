@@ -209,7 +209,6 @@ impl Default for HomeState {
 
 type AccountSelect = SelectState<Vec<Choice<Option<uuid::Uuid>>>>;
 type GroupSelect = SelectState<Vec<Choice<Option<uuid::Uuid>>>>;
-type IconSelect = SelectState<Vec<Choice<Option<String>>>>;
 type TypeSelect = SelectState<Vec<Choice<ProfileType>>>;
 
 /// Render the profile's selected icon, falling back to the connection type glyph.
@@ -327,7 +326,6 @@ pub struct HomeView {
     form_type_select: Entity<TypeSelect>,
     form_account_select: Entity<AccountSelect>,
     form_group_select: Entity<GroupSelect>,
-    form_icon_select: Entity<IconSelect>,
     form_type: ProfileType,
     form_account_id: Option<uuid::Uuid>,
     form_group_id: Option<uuid::Uuid>,
@@ -444,8 +442,6 @@ impl HomeView {
             .new(|cx| SelectState::new(Vec::<Choice<Option<uuid::Uuid>>>::new(), None, window, cx));
         let form_group_select = cx
             .new(|cx| SelectState::new(Vec::<Choice<Option<uuid::Uuid>>>::new(), None, window, cx));
-        let form_icon_select =
-            cx.new(|cx| SelectState::new(Vec::<Choice<Option<String>>>::new(), None, window, cx));
         let group_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("home.group.name_placeholder")));
 
@@ -476,6 +472,9 @@ impl HomeView {
             |this, select, _event: &SelectEvent<Vec<Choice<ProfileType>>>, cx| {
                 if let Some(value) = select.read(cx).selected_value() {
                     this.form_type = *value;
+                    if *value == ProfileType::Ssh && this.form_icon.is_none() {
+                        this.form_icon = Some("linux".to_string());
+                    }
                 }
                 cx.notify();
             },
@@ -494,15 +493,6 @@ impl HomeView {
             |this, select, _event: &SelectEvent<Vec<Choice<Option<uuid::Uuid>>>>, cx| {
                 if let Some(value) = select.read(cx).selected_value() {
                     this.form_group_id = *value;
-                }
-                cx.notify();
-            },
-        ));
-        subscriptions.push(cx.subscribe(
-            &form_icon_select,
-            |this, select, _event: &SelectEvent<Vec<Choice<Option<String>>>>, cx| {
-                if let Some(value) = select.read(cx).selected_value() {
-                    this.form_icon = value.clone();
                 }
                 cx.notify();
             },
@@ -532,7 +522,6 @@ impl HomeView {
             form_type_select,
             form_account_select,
             form_group_select,
-            form_icon_select,
             form_type: ProfileType::Ssh,
             form_account_id: None,
             form_group_id: None,
@@ -763,7 +752,6 @@ impl HomeView {
         &mut self,
         account_id: Option<uuid::Uuid>,
         group_id: Option<uuid::Uuid>,
-        icon: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -791,21 +779,6 @@ impl HomeView {
             .position(|choice| choice.value == group_id)
             .unwrap_or(0);
 
-        let mut icon_options = vec![Choice::new(
-            t!("home.connection.icon.default").to_string(),
-            None,
-        )];
-        for icon in crate::icons::OS_ICONS {
-            icon_options.push(Choice::new(
-                icon.label.to_string(),
-                Some(icon.id.to_string()),
-            ));
-        }
-        let selected_icon = icon_options
-            .iter()
-            .position(|choice| choice.value.as_deref() == icon)
-            .unwrap_or(0);
-
         self.form_account_select.update(cx, |state, cx| {
             state.set_items(account_options, window, cx);
             state.set_selected_index(Some(IndexPath::default().row(selected_account)), window, cx);
@@ -813,10 +786,6 @@ impl HomeView {
         self.form_group_select.update(cx, |state, cx| {
             state.set_items(group_options, window, cx);
             state.set_selected_index(Some(IndexPath::default().row(selected_group)), window, cx);
-        });
-        self.form_icon_select.update(cx, |state, cx| {
-            state.set_items(icon_options, window, cx);
-            state.set_selected_index(Some(IndexPath::default().row(selected_icon)), window, cx);
         });
     }
 
@@ -914,7 +883,7 @@ impl HomeView {
         self.form_type = ProfileType::Ssh;
         self.form_account_id = None;
         self.form_group_id = None;
-        self.form_icon = None;
+        self.form_icon = Some("linux".to_string());
         self.set_form_text(&self.form_name, "", window, cx);
         self.set_form_text(&self.form_host, "", window, cx);
         self.set_form_text(&self.form_port, "22", window, cx);
@@ -935,7 +904,7 @@ impl HomeView {
         self.form_type_select.update(cx, |state, cx| {
             state.set_selected_index(Some(IndexPath::default().row(0)), window, cx);
         });
-        self.refresh_form_selects(None, None, None, window, cx);
+        self.refresh_form_selects(None, None, window, cx);
         self.show_connection_dialog(window, cx);
         cx.notify();
     }
@@ -1011,8 +980,10 @@ impl HomeView {
                     state.set_value(ssh.local_forwards.join("\n"), window, cx)
                 });
                 self.form_account_id = ssh.account_id;
+                self.form_icon = icon.clone().or_else(|| Some("linux".to_string()));
             }
             ProfileOptions::Serial(serial) => {
+                self.form_icon = icon.clone();
                 self.set_form_text(&self.form_serial_port, &serial.port, window, cx);
                 self.set_form_text(
                     &self.form_baud_rate,
@@ -1046,6 +1017,7 @@ impl HomeView {
                 );
             }
             ProfileOptions::Telnet(telnet) => {
+                self.form_icon = icon.clone();
                 self.set_form_text(&self.form_host, &telnet.host, window, cx);
                 self.set_form_text(
                     &self.form_port,
@@ -1056,7 +1028,6 @@ impl HomeView {
             }
         }
         self.form_group_id = group_id;
-        self.form_icon = icon.clone();
         self.form_error = None;
         self.editing_profile_id = Some(profile_id);
         let type_index = match self.form_type {
@@ -1067,7 +1038,7 @@ impl HomeView {
         self.form_type_select.update(cx, |state, cx| {
             state.set_selected_index(Some(IndexPath::default().row(type_index)), window, cx);
         });
-        self.refresh_form_selects(self.form_account_id, group_id, icon.as_deref(), window, cx);
+        self.refresh_form_selects(self.form_account_id, group_id, window, cx);
         self.show_connection_dialog(window, cx);
         cx.notify();
     }
@@ -1080,6 +1051,64 @@ impl HomeView {
         self.form_group_id = None;
         self.form_icon = None;
         cx.notify();
+    }
+
+    /// Open the icon selection panel for the connection form.
+    fn open_icon_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity();
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let selected = view.read(cx).form_icon.clone();
+            let mut grid = div().flex().flex_wrap().gap_2().w_full();
+            for icon in crate::icons::OS_ICONS {
+                let is_selected = selected.as_deref() == Some(icon.id);
+                let color = if is_selected {
+                    cx.theme().primary
+                } else {
+                    cx.theme().foreground
+                };
+                let graphic = crate::icons::render(Some(icon.id), 24.0, color)
+                    .unwrap_or_else(|| div().into_any_element());
+                let tile_view = view.clone();
+                let icon_id = icon.id.to_string();
+                grid = grid.child(
+                    v_flex()
+                        .id(SharedString::new(format!("icon-choice-{}", icon.id)))
+                        .w(px(72.0))
+                        .p_2()
+                        .gap_1()
+                        .items_center()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(if is_selected {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().border
+                        })
+                        .cursor_pointer()
+                        .hover(|style| style.bg(cx.theme().muted))
+                        .on_click(move |_, window, cx| {
+                            let icon_id = icon_id.clone();
+                            let _ = tile_view.update(cx, |this, cx| {
+                                this.form_icon = Some(icon_id);
+                                cx.notify();
+                            });
+                            window.close_dialog(cx);
+                        })
+                        .child(graphic)
+                        .child(Label::new(icon.label).text_xs()),
+                );
+            }
+            dialog
+                .title(t!("home.connection.icon_picker_title").to_string())
+                .w(px(460.0))
+                .child(grid)
+                .footer(
+                    DialogFooter::new().child(
+                        DialogClose::new()
+                            .trigger(|button| button.label(t!("home.common.cancel")).outline()),
+                    ),
+                )
+        });
     }
 
     fn show_connection_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1102,20 +1131,20 @@ impl HomeView {
         let type_select = self.form_type_select.clone();
         let account_select = self.form_account_select.clone();
         let group_select = self.form_group_select.clone();
-        let icon_select = self.form_icon_select.clone();
         let initial_focus = std::cell::Cell::new(true);
 
         window.open_dialog(cx, move |dialog, window, cx| {
             if initial_focus.replace(false) {
                 host.focus_handle(cx).focus(window, cx);
             }
-            let (error, is_editing, connection_type, show_more) = {
+            let (error, is_editing, connection_type, show_more, current_icon) = {
                 let this = view.read(cx);
                 (
                     this.form_error.clone(),
                     this.editing_profile_id.is_some(),
                     this.form_type,
                     this.form_show_more,
+                    this.form_icon.clone(),
                 )
             };
             let title = if is_editing {
@@ -1133,7 +1162,47 @@ impl HomeView {
             let close_view = view.clone();
             let more_view = view.clone();
 
+            let icon_trigger_view = view.clone();
+            let icon_id = if connection_type == ProfileType::Ssh {
+                current_icon.clone().or_else(|| Some("linux".to_string()))
+            } else {
+                None
+            };
+            let mut type_control = h_flex().w_full().gap_2().items_center();
+            type_control = type_control.child(Select::new(&type_select).flex_1());
+            if let Some(icon_id) = icon_id.clone() {
+                let icon_label = crate::icons::find(&icon_id)
+                    .map(|icon| icon.label)
+                    .unwrap_or("Linux");
+                let icon_graphic = crate::icons::render(Some(&icon_id), 16.0, cx.theme().primary)
+                    .unwrap_or_else(|| div().into_any_element());
+                type_control = type_control.child(
+                    h_flex()
+                        .id("connection-icon-picker-trigger")
+                        .h(px(30.0))
+                        .px_2()
+                        .gap_1()
+                        .items_center()
+                        .flex_shrink_0()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().background)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(cx.theme().muted))
+                        .on_click(move |_, window, cx| {
+                            let icon_trigger_view = icon_trigger_view.clone();
+                            icon_trigger_view.update(cx, |this, cx| {
+                                this.open_icon_picker(window, cx);
+                            });
+                        })
+                        .child(icon_graphic)
+                        .child(Label::new(icon_label).text_xs()),
+                );
+            }
             let mut form = Form::new()
+                .layout(gpui_kit::Axis::Horizontal)
+                .label_width(px(100.0))
                 .child(
                     Field::new()
                         .label(t!("home.connection.field.name"))
@@ -1142,7 +1211,7 @@ impl HomeView {
                 .child(
                     Field::new()
                         .label(t!("home.connection.field.type"))
-                        .child(Select::new(&type_select).w_full()),
+                        .child(type_control),
                 );
             match connection_type {
                 ProfileType::Ssh | ProfileType::Local => {
@@ -1246,17 +1315,11 @@ impl HomeView {
                         );
                 }
             }
-            form = form
-                .child(
-                    Field::new()
-                        .label(t!("home.connection.field.group"))
-                        .child(Select::new(&group_select).w_full()),
-                )
-                .child(
-                    Field::new()
-                        .label(t!("home.connection.field.icon"))
-                        .child(Select::new(&icon_select).w_full()),
-                );
+            form = form.child(
+                Field::new()
+                    .label(t!("home.connection.field.group"))
+                    .child(Select::new(&group_select).w_full()),
+            );
 
             dialog
                 .title(title)
@@ -1330,7 +1393,10 @@ impl HomeView {
 
     fn submit_connection_form(&mut self, cx: &mut Context<Self>) -> bool {
         let name_value = self.form_name.read(cx).value().trim().to_string();
-        let icon = self.form_icon.clone();
+        let icon = match self.form_type {
+            ProfileType::Ssh => self.form_icon.clone().or_else(|| Some("linux".to_string())),
+            _ => None,
+        };
         let group_id = match self.form_group_id {
             Some(group_id) => {
                 if self.state.groups.iter().any(|group| group.id == group_id) {

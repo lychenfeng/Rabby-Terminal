@@ -290,7 +290,8 @@
         "telnet": "Telnet"
       },
       "more": "More settings",
-      "less": "Hide settings"
+      "less": "Hide settings",
+      "icon_picker_title": "Choose icon"
     },
     "group": {
       "ungrouped": "Ungrouped",
