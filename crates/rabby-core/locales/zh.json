@@ -250,7 +250,7 @@
         "private_key": "私钥路径（可选）",
         "password": "密码（可选）",
         "account": "已保存账号（可选，点击选择）",
-        "group": "分组（可选，点击选择）",
+        "group": "分组",
         "icon": "图标",
         "type": "连接类型",
         "serial_port": "串口",
@@ -356,7 +356,8 @@
       "mcp": "MCP",
       "mcp_settings": "MCP 设置",
       "mcp_enabled": "MCP：开",
-      "mcp_disabled": "MCP：关"
+      "mcp_disabled": "MCP：关",
+      "quick_connect": "⚡ 快速连接"
     },
     "profile": {
       "local_terminal_name": "本地终端"
@@ -394,7 +395,14 @@
       "title": "删除连接",
       "message": "确定要永久删除连接「{name}」吗？此操作不可撤销。"
     },
-    "clone_suffix": "{name} (副本)"
+    "clone_suffix": "{name} (副本)",
+    "quick_connect": {
+      "title": "快速连接",
+      "hint": "输入 user@host:port 或 ssh://user@host:port，不会保存为连接。",
+      "placeholder": "user@host:port",
+      "submit": "连接",
+      "invalid": "连接字符串无效：{error}"
+    }
   },
   "sftp": {
     "dialog": {
@@ -623,6 +631,10 @@
       "placeholder": "755",
       "invalid": "请输入有效的八进制权限（0000 - 7777）",
       "unsupported": "当前平台不支持修改权限"
+    },
+    "auth": {
+      "cancelled": "已取消认证",
+      "host_key_rejected": "已拒绝主机密钥"
     }
   },
   "about": {
@@ -799,15 +811,5 @@
     "restore_summary": "已还原：新增 {profiles} 个配置、更新 {profiles_updated} 个配置，新增 {groups} 个分组、更新 {groups_updated} 个分组，新增 {accounts} 个账号、更新 {accounts_updated} 个账号，新增 {secrets} 个凭据、更新 {secrets_updated} 个凭据",
     "no_remote_snapshot": "远端没有可还原的快照",
     "unexpected_result": "意外的同步结果"
-  },
-  "auth": {},
-  "cancelled": "已取消认证",
-  "host_key_rejected": "已拒绝主机密钥",
-  "action": {},
-  "quick_connect": "⚡ 快速连接",
-  "title": "快速连接",
-  "hint": "输入 user@host:port 或 ssh://user@host:port，不会保存为连接。",
-  "placeholder": "user@host:port",
-  "submit": "连接",
-  "invalid": "连接字符串无效：{error}"
+  }
 }

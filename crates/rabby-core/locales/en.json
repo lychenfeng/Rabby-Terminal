@@ -250,7 +250,7 @@
         "private_key": "Private key path (optional)",
         "password": "Password (optional)",
         "account": "Saved account (optional, click to select)",
-        "group": "Group (optional, click to select)",
+        "group": "Group",
         "icon": "Icon",
         "type": "Connection type",
         "serial_port": "Serial port",
@@ -356,7 +356,8 @@
       "mcp": "MCP",
       "mcp_settings": "MCP settings",
       "mcp_enabled": "MCP: on",
-      "mcp_disabled": "MCP: off"
+      "mcp_disabled": "MCP: off",
+      "quick_connect": "⚡ Quick connect"
     },
     "profile": {
       "local_terminal_name": "Local terminal"
@@ -394,7 +395,14 @@
       "title": "Delete connection",
       "message": "Permanently delete connection \"{name}\"? This cannot be undone."
     },
-    "clone_suffix": "{name} (copy)"
+    "clone_suffix": "{name} (copy)",
+    "quick_connect": {
+      "title": "Quick connect",
+      "hint": "Enter user@host:port or ssh://user@host:port. The connection is not saved.",
+      "placeholder": "user@host:port",
+      "submit": "Connect",
+      "invalid": "Invalid connection string: {error}"
+    }
   },
   "sftp": {
     "dialog": {
@@ -623,6 +631,10 @@
       "placeholder": "755",
       "invalid": "Enter a valid octal permission (0000 - 7777)",
       "unsupported": "Changing permissions is not supported on this platform"
+    },
+    "auth": {
+      "cancelled": "Authentication cancelled",
+      "host_key_rejected": "Host key rejected"
     }
   },
   "about": {
@@ -799,15 +811,5 @@
     "restore_summary": "Restored: added {profiles} profiles, updated {profiles_updated} profiles, added {groups} groups, updated {groups_updated} groups, added {accounts} accounts, updated {accounts_updated} accounts, added {secrets} secrets, updated {secrets_updated} secrets",
     "no_remote_snapshot": "No snapshot available to restore on the remote",
     "unexpected_result": "Unexpected sync result"
-  },
-  "auth": {},
-  "cancelled": "Authentication cancelled",
-  "host_key_rejected": "Host key rejected",
-  "action": {},
-  "quick_connect": "⚡ Quick connect",
-  "title": "Quick connect",
-  "hint": "Enter user@host:port or ssh://user@host:port. The connection is not saved.",
-  "placeholder": "user@host:port",
-  "submit": "Connect",
-  "invalid": "Invalid connection string: {error}"
+  }
 }
