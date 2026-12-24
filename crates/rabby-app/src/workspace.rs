@@ -6,7 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
-    dialog::{DialogClose, DialogFooter},
+    dialog::DialogFooter,
     h_flex, h_resizable,
     input::{Input, InputContentType, InputState},
     label::Label,
@@ -1293,6 +1293,10 @@ impl WorkspaceView {
                         DialogFooter::new()
                             .child(
                                 Button::new("host-key-cancel")
+                                    .w(crate::dialog_ui::button_width(&[
+                                        cancel_label.as_str(),
+                                        accept_label.as_str(),
+                                    ]))
                                     .label(cancel_label.clone())
                                     .outline()
                                     .on_click({
@@ -1306,6 +1310,10 @@ impl WorkspaceView {
                             )
                             .child(
                                 Button::new("host-key-replace")
+                                    .w(crate::dialog_ui::button_width(&[
+                                        cancel_label.as_str(),
+                                        accept_label.as_str(),
+                                    ]))
                                     .label(accept_label.clone())
                                     .primary()
                                     .on_click({
@@ -1410,13 +1418,19 @@ impl WorkspaceView {
                     )
                     .footer(
                         DialogFooter::new()
-                            .child(
-                                DialogClose::new().trigger(|button| {
-                                    button.label(t!("home.common.cancel")).outline()
-                                }),
-                            )
+                            .child(crate::dialog_ui::close_button(
+                                t!("home.common.cancel"),
+                                crate::dialog_ui::button_width(&[
+                                    t!("home.common.cancel"),
+                                    submit_label.as_str(),
+                                ]),
+                            ))
                             .child(
                                 Button::new("ssh-password-submit")
+                                    .w(crate::dialog_ui::button_width(&[
+                                        t!("home.common.cancel"),
+                                        submit_label.as_str(),
+                                    ]))
                                     .label(submit_label.clone())
                                     .primary()
                                     .on_click({

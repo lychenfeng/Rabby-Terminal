@@ -2,7 +2,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
-    dialog::{DialogClose, DialogFooter},
+    dialog::DialogFooter,
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
     form::{Field, Form},
     h_flex,
@@ -874,12 +874,19 @@ impl HomeView {
                 )
                 .footer(
                     DialogFooter::new()
-                        .child(
-                            DialogClose::new()
-                                .trigger(|button| button.label(t!("home.common.cancel")).outline()),
-                        )
+                        .child(crate::dialog_ui::close_button(
+                            t!("home.common.cancel"),
+                            crate::dialog_ui::button_width(&[
+                                t!("home.common.cancel"),
+                                t!("home.quick_connect.submit"),
+                            ]),
+                        ))
                         .child(
                             Button::new("quick-connect-submit")
+                                .w(crate::dialog_ui::button_width(&[
+                                    t!("home.common.cancel"),
+                                    t!("home.quick_connect.submit"),
+                                ]))
                                 .label(t!("home.quick_connect.submit"))
                                 .primary()
                                 .on_click(move |_, window, cx| {
@@ -1154,12 +1161,10 @@ impl HomeView {
                 .title(t!("home.connection.icon_picker_title").to_string())
                 .w(px(460.0))
                 .child(grid)
-                .footer(
-                    DialogFooter::new().child(
-                        DialogClose::new()
-                            .trigger(|button| button.label(t!("home.common.cancel")).outline()),
-                    ),
-                )
+                .footer(DialogFooter::new().child(crate::dialog_ui::close_button(
+                    t!("home.common.cancel"),
+                    crate::dialog_ui::button_width(&[t!("home.common.cancel")]),
+                )))
         });
     }
 
@@ -1417,12 +1422,19 @@ impl HomeView {
                 )
                 .footer(
                     DialogFooter::new()
-                        .child(
-                            DialogClose::new()
-                                .trigger(|button| button.label(t!("home.common.cancel")).outline()),
-                        )
+                        .child(crate::dialog_ui::close_button(
+                            t!("home.common.cancel"),
+                            crate::dialog_ui::button_width(&[
+                                t!("home.common.cancel"),
+                                save_label.as_str(),
+                            ]),
+                        ))
                         .child(
                             Button::new("form-save")
+                                .w(crate::dialog_ui::button_width(&[
+                                    t!("home.common.cancel"),
+                                    save_label.as_str(),
+                                ]))
                                 .label(save_label)
                                 .primary()
                                 .on_click(move |_, window, cx| {
@@ -1762,12 +1774,19 @@ impl HomeView {
                 )
                 .footer(
                     DialogFooter::new()
-                        .child(
-                            DialogClose::new()
-                                .trigger(|button| button.label(t!("home.common.cancel")).outline()),
-                        )
+                        .child(crate::dialog_ui::close_button(
+                            t!("home.common.cancel"),
+                            crate::dialog_ui::button_width(&[
+                                t!("home.common.cancel"),
+                                t!("home.common.save"),
+                            ]),
+                        ))
                         .child(
                             Button::new("group-dialog-save")
+                                .w(crate::dialog_ui::button_width(&[
+                                    t!("home.common.cancel"),
+                                    t!("home.common.save"),
+                                ]))
                                 .label(t!("home.common.save"))
                                 .primary()
                                 .on_click(move |_, window, cx| {
@@ -2009,12 +2028,10 @@ impl HomeView {
                 .title(t!("home.group.move_title").to_string())
                 .w(px(320.0))
                 .child(options)
-                .footer(
-                    DialogFooter::new().child(
-                        DialogClose::new()
-                            .trigger(|button| button.label(t!("home.common.cancel")).outline()),
-                    ),
-                )
+                .footer(DialogFooter::new().child(crate::dialog_ui::close_button(
+                    t!("home.common.cancel"),
+                    crate::dialog_ui::button_width(&[t!("home.common.cancel")]),
+                )))
         });
     }
 

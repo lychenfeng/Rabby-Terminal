@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
-    dialog::{DialogAction, DialogClose, DialogFooter},
+    dialog::DialogFooter,
     h_flex, h_resizable,
     input::{Input, InputContentType, InputEvent, InputState, Textarea, TextareaState},
     label::Label,
@@ -502,6 +502,10 @@ impl SftpView {
                         DialogFooter::new()
                             .child(
                                 Button::new("sftp-password-cancel")
+                                    .w(crate::dialog_ui::button_width(&[
+                                        t!("home.common.cancel"),
+                                        submit_label.as_str(),
+                                    ]))
                                     .label(t!("home.common.cancel"))
                                     .outline()
                                     .on_click(move |_, window, cx| {
@@ -511,6 +515,10 @@ impl SftpView {
                             )
                             .child(
                                 Button::new("sftp-password-submit")
+                                    .w(crate::dialog_ui::button_width(&[
+                                        t!("home.common.cancel"),
+                                        submit_label.as_str(),
+                                    ]))
                                     .label(submit_label.clone())
                                     .primary()
                                     .on_click({
@@ -625,6 +633,10 @@ impl SftpView {
                         DialogFooter::new()
                             .child(
                                 Button::new("sftp-host-key-cancel")
+                                    .w(crate::dialog_ui::button_width(&[
+                                        cancel_label.as_str(),
+                                        accept_label.as_str(),
+                                    ]))
                                     .label(cancel_label.clone())
                                     .outline()
                                     .on_click(move |_, window, cx| {
@@ -635,6 +647,10 @@ impl SftpView {
                             )
                             .child(
                                 Button::new("sftp-host-key-replace")
+                                    .w(crate::dialog_ui::button_width(&[
+                                        cancel_label.as_str(),
+                                        accept_label.as_str(),
+                                    ]))
                                     .label(accept_label.clone())
                                     .primary()
                                     .on_click(move |_, window, cx| {
@@ -1878,18 +1894,22 @@ impl SftpView {
                     )
                     .footer(
                         DialogFooter::new()
-                            .child(
-                                DialogClose::new().trigger(|button| {
-                                    button.label(t!("sftp.common.cancel")).outline()
-                                }),
-                            )
-                            .child(
-                                DialogAction::new().child(
-                                    Button::new("sftp-dialog-confirm")
-                                        .label(kind.confirm_label())
-                                        .primary(),
-                                ),
-                            ),
+                            .child(crate::dialog_ui::close_button(
+                                t!("sftp.common.cancel"),
+                                crate::dialog_ui::button_width(&[
+                                    t!("sftp.common.cancel"),
+                                    kind.confirm_label(),
+                                ]),
+                            ))
+                            .child(crate::dialog_ui::action_button(
+                                Button::new("sftp-dialog-confirm")
+                                    .label(kind.confirm_label())
+                                    .primary(),
+                                crate::dialog_ui::button_width(&[
+                                    t!("sftp.common.cancel"),
+                                    kind.confirm_label(),
+                                ]),
+                            )),
                     )
                     .on_ok(move |_, _, cx| {
                         confirm_view.update(cx, |this, cx| this.submit_dialog(cx))
@@ -2284,17 +2304,22 @@ impl SftpView {
                 )
                 .footer(
                     DialogFooter::new()
-                        .child(
-                            DialogClose::new()
-                                .trigger(|button| button.label(t!("sftp.common.cancel")).outline()),
-                        )
-                        .child(
-                            DialogAction::new().child(
-                                Button::new("sftp-chmod-confirm")
-                                    .label(t!("sftp.dialog.confirm"))
-                                    .primary(),
-                            ),
-                        ),
+                        .child(crate::dialog_ui::close_button(
+                            t!("sftp.common.cancel"),
+                            crate::dialog_ui::button_width(&[
+                                t!("sftp.common.cancel"),
+                                t!("sftp.dialog.confirm"),
+                            ]),
+                        ))
+                        .child(crate::dialog_ui::action_button(
+                            Button::new("sftp-chmod-confirm")
+                                .label(t!("sftp.dialog.confirm"))
+                                .primary(),
+                            crate::dialog_ui::button_width(&[
+                                t!("sftp.common.cancel"),
+                                t!("sftp.dialog.confirm"),
+                            ]),
+                        )),
                 )
                 .on_ok(move |_, _, cx| confirm_view.update(cx, |this, cx| this.submit_chmod(cx)))
                 .on_close(move |_, _, cx| {
@@ -4597,17 +4622,22 @@ impl SftpView {
                 .child(Textarea::new(&textarea).h(px(380.0)))
                 .footer(
                     DialogFooter::new()
-                        .child(
-                            DialogClose::new()
-                                .trigger(|button| button.label(t!("sftp.common.cancel")).outline()),
-                        )
-                        .child(
-                            DialogAction::new().child(
-                                Button::new("sftp-editor-save")
-                                    .label(t!("sftp.editor.save"))
-                                    .primary(),
-                            ),
-                        ),
+                        .child(crate::dialog_ui::close_button(
+                            t!("sftp.common.cancel"),
+                            crate::dialog_ui::button_width(&[
+                                t!("sftp.common.cancel"),
+                                t!("sftp.editor.save"),
+                            ]),
+                        ))
+                        .child(crate::dialog_ui::action_button(
+                            Button::new("sftp-editor-save")
+                                .label(t!("sftp.editor.save"))
+                                .primary(),
+                            crate::dialog_ui::button_width(&[
+                                t!("sftp.common.cancel"),
+                                t!("sftp.editor.save"),
+                            ]),
+                        )),
                 )
                 .on_ok(move |_, _, cx| {
                     let content = textarea_for_ok.read(cx).value().to_string();

@@ -2,7 +2,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
-    dialog::{DialogClose, DialogFooter},
+    dialog::DialogFooter,
     form::{Field, Form},
     group_box::GroupBox,
     h_flex,
@@ -1776,13 +1776,19 @@ impl SettingsView {
                 )
                 .footer(
                     DialogFooter::new()
-                        .child(
-                            DialogClose::new().trigger(|button| {
-                                button.label(t!("settings.common.cancel")).outline()
-                            }),
-                        )
+                        .child(crate::dialog_ui::close_button(
+                            t!("settings.common.cancel"),
+                            crate::dialog_ui::button_width(&[
+                                t!("settings.common.cancel"),
+                                t!("settings.common.save"),
+                            ]),
+                        ))
                         .child(
                             Button::new("account-form-save")
+                                .w(crate::dialog_ui::button_width(&[
+                                    t!("settings.common.cancel"),
+                                    t!("settings.common.save"),
+                                ]))
                                 .label(t!("settings.common.save"))
                                 .primary()
                                 .on_click(move |_, window, cx| {

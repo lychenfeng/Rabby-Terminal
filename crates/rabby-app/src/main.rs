@@ -2,7 +2,7 @@ use gpui_kit::application;
 use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
-    dialog::{DialogClose, DialogFooter},
+    dialog::DialogFooter,
     input::{Input, InputContentType, InputState},
     label::Label,
     v_flex, WindowExt,
@@ -37,6 +37,7 @@ mod account_service;
 mod choice;
 #[cfg(debug_assertions)]
 mod dev_env;
+mod dialog_ui;
 mod home;
 mod icons;
 mod mcp_service;
@@ -620,13 +621,19 @@ impl TabbyApp {
                     )
                     .footer(
                         DialogFooter::new()
-                            .child(
-                                DialogClose::new().trigger(|button| {
-                                    button.label(t!("home.common.cancel")).outline()
-                                }),
-                            )
+                            .child(dialog_ui::close_button(
+                                t!("home.common.cancel"),
+                                dialog_ui::button_width(&[
+                                    t!("home.common.cancel"),
+                                    t!("settings.accounts.unlock_button"),
+                                ]),
+                            ))
                             .child(
                                 Button::new("master-password-unlock")
+                                    .w(dialog_ui::button_width(&[
+                                        t!("home.common.cancel"),
+                                        t!("settings.accounts.unlock_button"),
+                                    ]))
                                     .label(t!("settings.accounts.unlock_button"))
                                     .primary()
                                     .on_click(move |_, window, cx| {

@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonVariants},
-    dialog::{DialogClose, DialogFooter},
+    dialog::DialogFooter,
     h_flex,
     label::Label,
     v_flex, ActiveTheme, Disableable, Sizable, WindowExt,
@@ -302,12 +302,19 @@ pub fn open_about_dialog(about: Entity<AboutView>, window: &mut Window, cx: &mut
             )
             .footer(
                 DialogFooter::new()
-                    .child(
-                        DialogClose::new()
-                            .trigger(|button| button.label(t!("about.close")).outline()),
-                    )
+                    .child(crate::dialog_ui::close_button(
+                        t!("about.close"),
+                        crate::dialog_ui::button_width(&[
+                            t!("about.close"),
+                            t!("about.check_updates"),
+                        ]),
+                    ))
                     .child(
                         Button::new("about-check-updates")
+                            .w(crate::dialog_ui::button_width(&[
+                                t!("about.close"),
+                                t!("about.check_updates"),
+                            ]))
                             .label(t!("about.check_updates"))
                             .primary()
                             .disabled(busy)
