@@ -217,6 +217,8 @@ pub struct SettingsView {
     sync_history_limit_input: String,
     /// Whether stored credentials have been loaded from the keychain.
     sync_credentials_loaded: bool,
+    /// Backend credentials last loaded from or persisted to the keychain.
+    sync_saved_credentials: Option<sync_service::StoredSyncCredentials>,
     /// Last test/sync status shown in the sync section.
     sync_status: Option<(String, bool)>,
     /// Whether a sync operation is currently running.
@@ -560,6 +562,7 @@ impl SettingsView {
             master_password: dev_master_password.clone().unwrap_or_default(),
             sync_history_limit_input: history_limit,
             sync_credentials_loaded: false,
+            sync_saved_credentials: None,
             sync_status: None,
             sync_busy: false,
             sync_warning: None,
@@ -2407,6 +2410,9 @@ impl SettingsView {
         self.sync_credentials_loaded = true;
         match sync_service::load_stored_credentials() {
             Ok(credentials) => {
+                self.sync_saved_credentials = Some(
+                    sync_service::StoredSyncCredentials::from_credentials(&credentials),
+                );
                 if self.webdav_password.is_empty() {
                     self.webdav_password = credentials.webdav_password;
                 }
@@ -2649,19 +2655,23 @@ impl SettingsView {
             s3_secret_key: self.s3_secret_key.clone(),
             master_password: self.master_password.clone(),
         };
-        match sync_service::save_stored_credentials(&credentials) {
-            Ok(used_file_fallback) => {
-                self.sync_warning = if used_file_fallback {
-                    Some(t!("settings.sync.warning.keychain_fallback").to_string())
-                } else {
-                    None
-                };
-            }
-            Err(error) => {
-                self.sync_warning = Some(t!(
-                    "settings.sync.warning.save_credentials_failed",
-                    error = error
-                ));
+        let stored = sync_service::StoredSyncCredentials::from_credentials(&credentials);
+        if self.sync_saved_credentials.as_ref() != Some(&stored) {
+            match sync_service::save_stored_credentials(&credentials) {
+                Ok(used_file_fallback) => {
+                    self.sync_saved_credentials = Some(stored);
+                    self.sync_warning = if used_file_fallback {
+                        Some(t!("settings.sync.warning.keychain_fallback").to_string())
+                    } else {
+                        None
+                    };
+                }
+                Err(error) => {
+                    self.sync_warning = Some(t!(
+                        "settings.sync.warning.save_credentials_failed",
+                        error = error
+                    ));
+                }
             }
         }
         if let Err(error) = self.manager.save() {

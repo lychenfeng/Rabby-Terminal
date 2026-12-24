@@ -3,24 +3,75 @@ use rabby_core::t;
 use rabby_core::Account;
 use rabby_settings::SyncSettings;
 use rabby_sync::{create_backend, BackendConfig, SecretStorage, SyncFlow, SyncPayload, SyncResult};
+use serde::{Deserialize, Serialize};
 
-pub const WEBDAV_PASSWORD_ACCOUNT: &str = "sync-webdav-password";
-pub const WEBDAV_TOKEN_ACCOUNT: &str = "sync-webdav-token";
-pub const S3_ACCESS_KEY_ACCOUNT: &str = "sync-s3-access-key";
-pub const S3_SECRET_KEY_ACCOUNT: &str = "sync-s3-secret-key";
+/// Single keychain entry holding all sync backend credentials as JSON.
+///
+/// Keeping them together means macOS only asks for keychain access once
+/// instead of once per credential.
+pub const STORED_CREDENTIALS_ACCOUNT: &str = "sync-credentials";
+
+/// Legacy per-credential keychain entries, read once for migration.
+const LEGACY_CREDENTIAL_ACCOUNTS: &[&str] = &[
+    "sync-webdav-password",
+    "sync-webdav-token",
+    "sync-s3-access-key",
+    "sync-s3-secret-key",
+];
 
 /// In-memory credentials for sync backends and the master password.
 ///
 /// Backend credentials are persisted to the OS keychain (falling back to a
 /// local file with a warning). The master password is never persisted unless
 /// the user explicitly opts in elsewhere (FR-E02, FR-E05, FR-E06).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncCredentials {
     pub webdav_password: String,
     pub webdav_token: String,
     pub s3_access_key: String,
     pub s3_secret_key: String,
     pub master_password: String,
+}
+
+/// The persisted subset of [`SyncCredentials`] (backend credentials only).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredSyncCredentials {
+    #[serde(default)]
+    pub webdav_password: String,
+    #[serde(default)]
+    pub webdav_token: String,
+    #[serde(default)]
+    pub s3_access_key: String,
+    #[serde(default)]
+    pub s3_secret_key: String,
+}
+
+impl StoredSyncCredentials {
+    pub fn from_credentials(credentials: &SyncCredentials) -> Self {
+        Self {
+            webdav_password: credentials.webdav_password.clone(),
+            webdav_token: credentials.webdav_token.clone(),
+            s3_access_key: credentials.s3_access_key.clone(),
+            s3_secret_key: credentials.s3_secret_key.clone(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.webdav_password.is_empty()
+            && self.webdav_token.is_empty()
+            && self.s3_access_key.is_empty()
+            && self.s3_secret_key.is_empty()
+    }
+
+    pub fn into_credentials(self) -> SyncCredentials {
+        SyncCredentials {
+            webdav_password: self.webdav_password,
+            webdav_token: self.webdav_token,
+            s3_access_key: self.s3_access_key,
+            s3_secret_key: self.s3_secret_key,
+            master_password: String::new(),
+        }
+    }
 }
 
 /// A user-triggered sync operation from the settings view.
@@ -258,41 +309,78 @@ pub async fn execute_action(
     (result, payload)
 }
 
-fn store_or_delete(account: &str, value: &str) -> Result<bool> {
-    if value.is_empty() {
+fn delete_legacy_credentials() {
+    for account in LEGACY_CREDENTIAL_ACCOUNTS {
         let _ = rabby_sync::delete_secret(account);
-        Ok(false)
-    } else {
-        let storage = rabby_sync::store_secret(account, value)?;
-        Ok(storage == SecretStorage::File)
     }
+}
+
+fn store_consolidated_credentials(stored: &StoredSyncCredentials) -> Result<SecretStorage> {
+    if stored.is_empty() {
+        rabby_sync::delete_secret(STORED_CREDENTIALS_ACCOUNT)?;
+        delete_legacy_credentials();
+        return Ok(SecretStorage::Keyring);
+    }
+    let json = serde_json::to_string(stored).context("serialize sync credentials")?;
+    let storage = rabby_sync::store_secret(STORED_CREDENTIALS_ACCOUNT, &json)?;
+    delete_legacy_credentials();
+    Ok(storage)
 }
 
 /// Persist backend credentials to the keychain (FR-E05).
 ///
-/// Returns `Ok(true)` when any secret fell back to the local file because the
-/// OS keychain was unavailable, so the UI can show an explicit warning.
+/// All backend credentials are stored in one keychain entry so macOS prompts
+/// for keychain access at most once. Returns `Ok(true)` when the secret fell
+/// back to the local file because the OS keychain was unavailable, so the UI
+/// can show an explicit warning.
 pub fn save_stored_credentials(credentials: &SyncCredentials) -> Result<bool> {
-    let mut used_file_fallback = false;
-    used_file_fallback |= store_or_delete(WEBDAV_PASSWORD_ACCOUNT, &credentials.webdav_password)?;
-    used_file_fallback |= store_or_delete(WEBDAV_TOKEN_ACCOUNT, &credentials.webdav_token)?;
-    used_file_fallback |= store_or_delete(S3_ACCESS_KEY_ACCOUNT, &credentials.s3_access_key)?;
-    used_file_fallback |= store_or_delete(S3_SECRET_KEY_ACCOUNT, &credentials.s3_secret_key)?;
-    Ok(used_file_fallback)
+    let stored = StoredSyncCredentials::from_credentials(credentials);
+    let storage = store_consolidated_credentials(&stored)?;
+    Ok(storage == SecretStorage::File)
 }
 
-/// Load stored backend credentials (master password is not loaded).
-pub fn load_stored_credentials() -> Result<SyncCredentials> {
+fn load_legacy_credentials() -> Result<StoredSyncCredentials> {
     let load = |account: &str| -> Result<String> {
         Ok(rabby_sync::load_secret(account)?.unwrap_or_default())
     };
-    Ok(SyncCredentials {
-        webdav_password: load(WEBDAV_PASSWORD_ACCOUNT)?,
-        webdav_token: load(WEBDAV_TOKEN_ACCOUNT)?,
-        s3_access_key: load(S3_ACCESS_KEY_ACCOUNT)?,
-        s3_secret_key: load(S3_SECRET_KEY_ACCOUNT)?,
-        master_password: String::new(),
+    Ok(StoredSyncCredentials {
+        webdav_password: load(LEGACY_CREDENTIAL_ACCOUNTS[0])?,
+        webdav_token: load(LEGACY_CREDENTIAL_ACCOUNTS[1])?,
+        s3_access_key: load(LEGACY_CREDENTIAL_ACCOUNTS[2])?,
+        s3_secret_key: load(LEGACY_CREDENTIAL_ACCOUNTS[3])?,
     })
+}
+
+/// Load stored backend credentials (master password is not loaded).
+///
+/// Prefers the consolidated entry; if it does not exist yet, reads the legacy
+/// per-credential entries and migrates them into the consolidated entry.
+pub fn load_stored_credentials() -> Result<SyncCredentials> {
+    if let Some(json) = rabby_sync::load_secret(STORED_CREDENTIALS_ACCOUNT)? {
+        match serde_json::from_str::<StoredSyncCredentials>(&json) {
+            Ok(stored) => return Ok(stored.into_credentials()),
+            Err(error) => {
+                tracing::warn!("Ignoring invalid consolidated sync credentials entry: {error}");
+                return Ok(SyncCredentials::default());
+            }
+        }
+    }
+    let legacy = load_legacy_credentials()?;
+    if !legacy.is_empty() {
+        match store_consolidated_credentials(&legacy) {
+            Ok(storage) => {
+                if storage == SecretStorage::File {
+                    tracing::warn!(
+                        "Sync credentials migrated to local file because the keyring was unavailable"
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::warn!("Failed to consolidate legacy sync credentials: {error:#}");
+            }
+        }
+    }
+    Ok(legacy.into_credentials())
 }
 
 /// Build a sync payload from the current Home state (FR-D01..D03).
@@ -347,6 +435,38 @@ mod tests {
             master_password: "master-password".to_string(),
             ..SyncCredentials::default()
         }
+    }
+
+    #[test]
+    fn test_stored_sync_credentials_roundtrip() {
+        let credentials = SyncCredentials {
+            webdav_password: "webdav-password".to_string(),
+            webdav_token: "webdav-token".to_string(),
+            s3_access_key: "access".to_string(),
+            s3_secret_key: "secret".to_string(),
+            master_password: "master-password".to_string(),
+        };
+        let stored = StoredSyncCredentials::from_credentials(&credentials);
+        let json = serde_json::to_string(&stored).unwrap();
+        let decoded: StoredSyncCredentials = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded, stored);
+
+        let restored = decoded.into_credentials();
+        assert_eq!(restored.webdav_password, "webdav-password");
+        assert_eq!(restored.webdav_token, "webdav-token");
+        assert_eq!(restored.s3_access_key, "access");
+        assert_eq!(restored.s3_secret_key, "secret");
+        assert!(restored.master_password.is_empty());
+    }
+
+    #[test]
+    fn test_stored_sync_credentials_empty() {
+        assert!(StoredSyncCredentials::default().is_empty());
+        let stored = StoredSyncCredentials {
+            s3_secret_key: "secret".to_string(),
+            ..Default::default()
+        };
+        assert!(!stored.is_empty());
     }
 
     #[test]
