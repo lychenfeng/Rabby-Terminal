@@ -84,7 +84,7 @@ impl ConnectionItem {
             rabby_core::profile::ProfileOptions::Ssh(ssh) => {
                 let user = ssh.user.as_deref().unwrap_or("user");
                 let port = ssh.port.map(|p| format!(":{}", p)).unwrap_or_default();
-                format!("{}{}@{}", user, port, ssh.host)
+                format!("{}@{}{}", user, ssh.host, port)
             }
             rabby_core::profile::ProfileOptions::Local { command } => {
                 command.clone().unwrap_or_else(|| "Local shell".to_string())
@@ -3071,7 +3071,7 @@ mod tests {
             ssh.port = Some(2222);
         }
         let item = ConnectionItem::new(profile);
-        assert_eq!(item.summary(), "admin:2222@example.com");
+        assert_eq!(item.summary(), "admin@example.com:2222");
     }
 
     #[test]
