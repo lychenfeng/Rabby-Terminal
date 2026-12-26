@@ -31,13 +31,60 @@ fn sudo_prompt_patterns() -> &'static [Regex] {
             r"(?i)^\[sudo\] kata sandi untuk ([^:]+):\s*$",
             r"(?i)^\[sudo\] пароль до ([^:]+):\s*$",
             r"(?i)^\[sudo\] lozinka za ([^:]+):\s*$",
-            r"(?i)^\[sudo: authenticate\] .+?[：:]\s*$",
+            r"(?i)^\[sudo: .*\]\s+\S.*[：:]\s*$",
         ];
         patterns
             .into_iter()
             .map(|pattern| Regex::new(pattern).expect("sudo prompt pattern must compile"))
             .collect()
     })
+}
+
+/// Removes terminal escape sequences (CSI, OSC, DCS and other ESC sequences)
+/// so shell integration markers placed before a prompt do not hide it from the
+/// anchored prompt patterns.
+fn strip_ansi_escapes(text: &str) -> String {
+    let mut cleaned = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.next() {
+                Some(']') => {
+                    while let Some(next) = chars.next() {
+                        if next == '\x07' {
+                            break;
+                        }
+                        if next == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some('[') => {
+                    for next in chars.by_ref() {
+                        if ('\x40'..='\x7e').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some('P' | 'X' | '^' | '_') => {
+                    while let Some(next) = chars.next() {
+                        if next == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some('(' | ')' | '*' | '+' | '-' | '.' | '/') => {
+                    chars.next();
+                }
+                Some(_) | None => {}
+            }
+        } else if ch != '\x07' {
+            cleaned.push(ch);
+        }
+    }
+    cleaned
 }
 
 /// Incremental UTF-8 decoder that keeps an incomplete trailing sequence for
@@ -126,10 +173,11 @@ impl SudoPromptMatcher {
         if !self.text.to_lowercase().contains(SUDO_PROMPT_MARKER) {
             return None;
         }
+        let cleaned = strip_ansi_escapes(&self.text);
         let patterns = sudo_prompt_patterns();
         for offset in 0..patterns.len() {
             let index = (self.last_matched_pattern_index + offset) % patterns.len();
-            let username = patterns[index].captures(&self.text).map(|captures| {
+            let username = patterns[index].captures(&cleaned).map(|captures| {
                 captures
                     .get(1)
                     .map(|matched| matched.as_str().to_string())
@@ -256,6 +304,10 @@ mod tests {
             ("[sudo] Mot de passe de élève :", "élève"),
             ("[sudo] 用户 的密码：", "用户"),
             ("[sudo: authenticate] Password:", ""),
+            ("[sudo: authenticate] 密码：", ""),
+            ("[sudo: 验证] 密码：", ""),
+            ("[sudo: mitogen-sudo-prompt:] 密码：", ""),
+            ("[sudo: authenticate] Mot de passe\u{a0}:", ""),
         ] {
             let data = prompt.as_bytes();
             for split in 1..data.len() {
@@ -362,10 +414,47 @@ mod tests {
     }
 
     #[test]
+    fn strips_terminal_escape_sequences_before_matching() {
+        for prompt in [
+            "\x1b]3008;start=abc;type=command;user=chenfeng;hostname=gitlab-server;cwd=/home/chenfeng\x1b\\[sudo: authenticate] Password: ",
+            "\x1b]133;A\x07[sudo: authenticate] Password: ",
+            "\x1b[32m[sudo] password for test:\x1b[0m ",
+        ] {
+            let mut matcher = SudoPromptMatcher::new();
+            assert!(matcher.push(prompt.as_bytes()).is_some(), "prompt {prompt:?}");
+        }
+    }
+
+    #[test]
+    fn matches_sudo_prompt_split_inside_shell_integration_sequence() {
+        let mut matcher = SudoPromptMatcher::new();
+        assert_eq!(matcher.push(b"\x1b]3008;start=abc\x1b"), None);
+        assert_eq!(
+            matcher.push(b"\\[sudo: authenticate] Password: "),
+            Some(String::new())
+        );
+    }
+
+    #[test]
+    fn recognizes_sudo_rs_prompt_with_nested_brackets() {
+        let mut matcher = SudoPromptMatcher::new();
+        assert_eq!(
+            matcher.push(b"[sudo: [sudo via ansible, key=test] password:] Password: "),
+            Some(String::new())
+        );
+    }
+
+    #[test]
     fn middleware_pastes_password_for_anonymous_sudo_rs_prompt() {
-        let mut middleware = SudoPasswordMiddleware::new("alice", Some("s3cret".to_string()));
-        let output = middleware.feed_from_session(b"[sudo: authenticate] Password: ");
-        assert!(output.show_hint);
+        for prompt in [
+            "[sudo: authenticate] Password: ",
+            "[sudo: 验证] 密码：",
+            "[sudo: custom-prompt] Password: ",
+        ] {
+            let mut middleware = SudoPasswordMiddleware::new("alice", Some("s3cret".to_string()));
+            let output = middleware.feed_from_session(prompt.as_bytes());
+            assert!(output.show_hint, "prompt {prompt}");
+        }
     }
 
     #[test]

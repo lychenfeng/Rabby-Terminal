@@ -30,7 +30,7 @@ Tabby-Rust 是使用 Rust + GPUI 重写的高性能终端模拟器和 SSH 客户
   - 入口：Home 的 SSH 卡片/列表行 `SFTP` 按钮、右键菜单「打开 SFTP」、已打开 SSH 终端标签页的 `⋯` 下拉菜单 → `SFTP`（复用已解析的凭据）
   - `workspace.rs`：`TabContent` 支持 Terminal / Sftp 两类标签页；`TabSession::Sftp` 关闭时发送 `Shutdown`；新增 `open_local_terminal_at` / `open_ssh_terminal_at` 供 SFTP 联动；SftpView 传入已解析 Profile 与工作区弱引用；标签栏为 SSH 标签页渲染 `⋯` 按钮，经 gpui-kit `dropdown_menu` 提供 `SFTP` 菜单项
   - 已知限制：续传仅按文件大小不校验内容哈希；目录传输跳过符号链接且不保留目录时间戳/权限；预览仅文本 ≤ 2 MB；编辑为整文件覆盖非原子写；不支持远程拖出到 Finder、服务端复制/移动、压缩解压、回收站；终端与 SFTP 标签页未共享连接且断线需手动重连
-- **sudo 密码粘贴**（`sudo_password.rs` + `session.rs`）：`SudoPromptMatcher` 识别多语言 `[sudo] password for ...` 提示（支持逐字节分片与行边界重置），远程提示时在终端显示「Tabby · Press Enter to paste saved password」提示；用户按 Enter 即改为发送已保存的 SSH 密码（仅当提示用户与连接用户一致时）
+- **sudo 密码粘贴**（`sudo_password.rs` + `session.rs`）：`SudoPromptMatcher` 识别多语言 `[sudo] password for ...` 提示与 Ubuntu 26.04 sudo-rs 的 `[sudo: authenticate] Password:` 提示（含本地化标签、自定义 `-p`/`SUDO_PROMPT` 与嵌套方括号；匹配前剥离 shell 集成 OSC/CSI 转义序列，支持逐字节分片与行边界重置），远程提示时在终端显示「Tabby · Press Enter to paste saved password」提示；用户按 Enter 即改为发送已保存的 SSH 密码（仅当提示用户与连接用户一致时）
 - `forward.rs` PortForward/ForwardSession：本地端口转发（direct-tcpip 通道 + 双向 TCP 复制）
 - `jump.rs` JumpHost：跳板机 direct-tcpip 隧道（`connect_via_jumps` 多跳 / `connect_through_jump` 单跳）
 - `algorithms.rs` AlgorithmPrefs：KEX/cipher/MAC/host-key 常量 + russh::Preferred 转换
@@ -210,7 +210,7 @@ Tabby-Rust/
 1. **GPUI pre-1.0**: API 可能变动；通过 `gpui-kit` 固定 git rev 锁定
 2. **UI 文本渲染**: 依赖 `gpui-kit` 内置的 GPUI 平台后端与字体系统（`font-kit`）；Linux 需安装对应系统库（见 `docs/ci-cd.md`）
 3. **Jump host**: 已实现多跳 direct-tcpip 隧道；跳板机复用目标连接凭据（暂不支持为每一跳单独配置凭据）
-4. **sudo 密码粘贴**: 仅当 sudo 提示的用户名与已保存 SSH 连接用户一致时提供粘贴；不适用于 `sudo -u` 其他用户或自定义提示格式
+4. **sudo 密码粘贴**: 仅当 sudo 提示的用户名与已保存 SSH 连接用户一致时提供粘贴（sudo-rs 提示不显示用户名，按连接用户处理）；不适用于 `sudo -u` 其他用户或传统 sudo 的自定义提示格式
 5. **串口/Telnet UI**: 已接入交互式标签页与 Home 表单；Telnet NAWS 选项协商、串口 P2 功能（readline/hex/换行转换/自动重连）未实现
 6. **PTY 测试**: 部分标记 ignored，需真实 shell 环境
 7. **拖拽排序**: 连接卡片/行可拖拽排序与拖入分组；分组本身的不支持拖拽排序，分组图标/颜色模型已存在但界面未提供
