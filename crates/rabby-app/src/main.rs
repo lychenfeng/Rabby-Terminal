@@ -121,6 +121,9 @@ impl TabbyApp {
             view
         });
         let settings_view = cx.new(|cx| SettingsView::new(window, settings_manager, cx));
+        home.update(cx, |home, _| {
+            home.set_settings_view(settings_view.downgrade());
+        });
 
         let initial_sync_enabled = settings_view.read(cx).settings().sync.enabled;
         home.update(cx, |home, cx| {
@@ -232,6 +235,16 @@ impl TabbyApp {
                     this.handle_sync_request((**request).clone(), cx);
                 }
                 SettingsEvent::AccountsChanged => this.handle_accounts_changed(cx),
+                SettingsEvent::MasterPasswordChanged {
+                    old_password,
+                    new_password,
+                } => {
+                    this.handle_master_password_changed(
+                        old_password.clone(),
+                        new_password.clone(),
+                        cx,
+                    );
+                }
                 SettingsEvent::McpTokenChanged(token) => {
                     this.mcp.set_token(token.clone());
                     this.apply_mcp_settings(cx);
@@ -724,6 +737,55 @@ impl TabbyApp {
             .ok_or_else(|| "profile was opened but the tab could not be described".to_string())
     }
 
+    fn handle_master_password_changed(
+        &mut self,
+        old_password: String,
+        new_password: String,
+        cx: &mut Context<Self>,
+    ) {
+        let previous_sync_password = self
+            .last_sync_credentials
+            .as_ref()
+            .map(|credentials| credentials.master_password.clone())
+            .filter(|password| !password.is_empty());
+        if let Some(credentials) = self.last_sync_credentials.as_mut() {
+            credentials.master_password = new_password.clone();
+        }
+
+        let sync_settings = self.settings_view.read(cx).settings().sync.clone();
+        if !sync_settings.enabled {
+            return;
+        }
+        if self.sync_in_flight {
+            tracing::warn!("Skipping remote master password rekey: sync already in flight");
+            self.settings_view.update(cx, |view, cx| {
+                view.set_sync_result(t!("app.error.sync_busy_rekey_skipped"), true, cx);
+            });
+            return;
+        }
+
+        let mut credentials = match self.last_sync_credentials.clone() {
+            Some(credentials) => credentials,
+            None => match sync_service::load_stored_credentials() {
+                Ok(credentials) => credentials,
+                Err(error) => {
+                    tracing::warn!("Failed to load sync credentials for rekey: {error:#}");
+                    return;
+                }
+            },
+        };
+        let remote_old_password = previous_sync_password.unwrap_or(old_password);
+        credentials.master_password = new_password;
+        credentials.previous_master_password = remote_old_password;
+        if sync_service::build_backend_config(&sync_settings, &credentials).is_err() {
+            self.last_sync_credentials = Some(credentials);
+            return;
+        }
+        self.last_sync_credentials = Some(credentials.clone());
+        let payload = self.build_sync_payload(cx);
+        self.spawn_sync(SyncAction::Rekey, sync_settings, credentials, payload, cx);
+    }
+
     fn handle_sync_request(&mut self, request: SettingsSyncRequest, cx: &mut Context<Self>) {
         if self.sync_in_flight {
             self.settings_view.update(cx, |view, cx| {
@@ -734,6 +796,8 @@ impl TabbyApp {
         self.last_sync_credentials = Some(request.credentials.clone());
         let payload = if request.action == SyncAction::TestConnection {
             sync_service::payload_from_state(self.home.read(cx).state())
+        } else if request.action == SyncAction::ResetLocal {
+            rabby_sync::SyncPayload::new()
         } else {
             let master_password = request.credentials.master_password.clone();
             if let Err(error) = self.settings_view.update(cx, |view, cx| {
@@ -900,6 +964,7 @@ impl TabbyApp {
     ) {
         self.sync_in_flight = true;
         let master_password = credentials.master_password.clone();
+        let is_reset = action == SyncAction::ResetLocal;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let thread_result =
             std::thread::Builder::new()
@@ -955,12 +1020,42 @@ impl TabbyApp {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                let (mut message, is_error) = match &result {
+                let (mut message, mut is_error) = match &result {
                     Ok(outcome) => (outcome.message.clone(), false),
                     Err(error) => (format!("{error:#}"), true),
                 };
-                let state_changed = matches!(&result, Ok(outcome) if outcome.state_changed);
-                let settings_changed = matches!(&result, Ok(outcome) if outcome.settings_changed);
+                let mut state_changed = matches!(&result, Ok(outcome) if outcome.state_changed);
+                let mut settings_changed =
+                    matches!(&result, Ok(outcome) if outcome.settings_changed);
+
+                if is_reset && !is_error {
+                    let reset_result =
+                        settings_weak.update(cx, |view, cx| view.reset_local_account_data(cx));
+                    match reset_result {
+                        Ok(Ok(())) => {
+                            this.config.profiles.clear();
+                            this.config.groups.clear();
+                            this.config.tombstones.clear();
+                            if let Err(error) = config::save_config(&this.config_path, &this.config)
+                            {
+                                tracing::error!(
+                                    "Failed to save config after local data reset: {error}"
+                                );
+                            }
+                            let _ = home_weak.update(cx, |home, cx| home.clear_synced_data(cx));
+                        }
+                        Ok(Err(error)) => {
+                            message = format!("{error:#}");
+                            is_error = true;
+                            state_changed = false;
+                            settings_changed = false;
+                        }
+                        Err(_) => {
+                            state_changed = false;
+                            settings_changed = false;
+                        }
+                    }
+                }
 
                 let _ = settings_weak.update(cx, |view, cx| {
                     view.set_sync_result(&message, is_error, cx);
@@ -1034,6 +1129,21 @@ impl TabbyApp {
                         if let Err(error) = applied {
                             tracing::warn!("Failed to apply synced settings: {error:#}");
                         }
+                    }
+                }
+
+                if is_reset && !is_error {
+                    let window_handle = this.window_handle;
+                    let password = master_password.clone();
+                    let applied = cx.update_window(window_handle, |_, window, cx| {
+                        settings_weak
+                            .update(cx, |view, cx| {
+                                view.set_master_password(&password, window, cx);
+                            })
+                            .is_ok()
+                    });
+                    if let Err(error) = applied {
+                        tracing::warn!("Failed to refresh sync master password: {error:#}");
                     }
                 }
 

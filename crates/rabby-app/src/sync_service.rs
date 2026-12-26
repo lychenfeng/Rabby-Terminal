@@ -31,6 +31,9 @@ pub struct SyncCredentials {
     pub s3_access_key: String,
     pub s3_secret_key: String,
     pub master_password: String,
+    /// Previous master password used to decrypt the remote snapshot during a
+    /// master-password rekey (FR-E07). Empty for normal sync actions.
+    pub previous_master_password: String,
 }
 
 /// The persisted subset of [`SyncCredentials`] (backend credentials only).
@@ -70,6 +73,7 @@ impl StoredSyncCredentials {
             s3_access_key: self.s3_access_key,
             s3_secret_key: self.s3_secret_key,
             master_password: String::new(),
+            previous_master_password: String::new(),
         }
     }
 }
@@ -80,6 +84,8 @@ pub enum SyncAction {
     TestConnection,
     SyncNow,
     Restore,
+    Rekey,
+    ResetLocal,
 }
 
 #[derive(Debug, Clone)]
@@ -302,6 +308,40 @@ pub async fn execute_action(
                     settings_changed: report.settings_updated,
                 })
             }
+            SyncAction::Rekey => {
+                ensure_master_password(credentials)?;
+                if credentials.previous_master_password.is_empty() {
+                    anyhow::bail!(t!("sync.error.previous_master_password_required"));
+                }
+                let mut flow =
+                    SyncFlow::new(backend, namespace, credentials.master_password.clone())
+                        .with_history_limit(settings.history_limit.max(1));
+                let report = flow
+                    .rekey(&credentials.previous_master_password, &mut payload)
+                    .await
+                    .context(t!("sync.error.rekey_failed"))?;
+                Ok(SyncOutcome {
+                    message: t!("sync.status.rekeyed").to_string(),
+                    state_changed: merge_changed(&report),
+                    settings_changed: report.settings_updated,
+                })
+            }
+            SyncAction::ResetLocal => {
+                ensure_master_password(credentials)?;
+                let mut flow =
+                    SyncFlow::new(backend, namespace, credentials.master_password.clone());
+                let mut remote_only = SyncPayload::new();
+                let report = flow
+                    .restore_into(&mut remote_only)
+                    .await
+                    .context(t!("sync.error.restore_failed"))?;
+                payload = remote_only;
+                Ok(SyncOutcome {
+                    message: t!("sync.status.reset_completed").to_string(),
+                    state_changed: true,
+                    settings_changed: report.settings_updated,
+                })
+            }
         }
     }
     .await;
@@ -428,6 +468,7 @@ mod tests {
             s3_access_key: "access".to_string(),
             s3_secret_key: "secret".to_string(),
             master_password: "master-password".to_string(),
+            ..SyncCredentials::default()
         };
         let stored = StoredSyncCredentials::from_credentials(&credentials);
         let json = serde_json::to_string(&stored).unwrap();
@@ -654,6 +695,97 @@ mod tests {
         let (result, _) =
             execute_action(SyncAction::Restore, &settings, &wrong, SyncPayload::new()).await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_execute_action_reset_local_restores_remote_only() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let settings = local_settings(dir.path());
+        let credentials = test_credentials();
+
+        let mut remote = SyncPayload::new();
+        remote.groups.push(Group::new("Remote"));
+        let (result, _) =
+            execute_action(SyncAction::SyncNow, &settings, &credentials, remote).await;
+        assert!(result.is_ok());
+
+        let mut local = SyncPayload::new();
+        local.groups.push(Group::new("Local Bad Data"));
+        let (result, restored) =
+            execute_action(SyncAction::ResetLocal, &settings, &credentials, local).await;
+        let outcome = result.unwrap();
+        assert!(outcome.state_changed);
+        assert_eq!(restored.groups.len(), 1);
+        assert_eq!(restored.groups[0].name, "Remote");
+    }
+
+    #[tokio::test]
+    async fn test_execute_action_reset_local_fails_on_wrong_password() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let settings = local_settings(dir.path());
+        let credentials = test_credentials();
+        let mut remote = SyncPayload::new();
+        remote.groups.push(Group::new("Remote"));
+        let (result, _) =
+            execute_action(SyncAction::SyncNow, &settings, &credentials, remote).await;
+        assert!(result.is_ok());
+
+        let wrong = SyncCredentials {
+            master_password: "wrong".to_string(),
+            ..SyncCredentials::default()
+        };
+        let (result, _) = execute_action(
+            SyncAction::ResetLocal,
+            &settings,
+            &wrong,
+            SyncPayload::new(),
+        )
+        .await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_execute_action_rekey_reencrypts_remote() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let settings = local_settings(dir.path());
+        let old_credentials = test_credentials();
+        let mut payload = SyncPayload::new();
+        payload.groups.push(Group::new("Work"));
+        let (result, _) =
+            execute_action(SyncAction::SyncNow, &settings, &old_credentials, payload).await;
+        assert!(result.is_ok());
+
+        let new_credentials = SyncCredentials {
+            master_password: "new-master-password".to_string(),
+            previous_master_password: old_credentials.master_password.clone(),
+            ..SyncCredentials::default()
+        };
+        let mut local = SyncPayload::new();
+        local.groups.push(Group::new("Local"));
+        let (result, merged) =
+            execute_action(SyncAction::Rekey, &settings, &new_credentials, local).await;
+        let outcome = result.unwrap();
+        assert!(outcome.state_changed);
+        assert_eq!(merged.groups.len(), 2);
+
+        let (result, _) = execute_action(
+            SyncAction::Restore,
+            &settings,
+            &old_credentials,
+            SyncPayload::new(),
+        )
+        .await;
+        assert!(result.is_err());
+
+        let (result, restored) = execute_action(
+            SyncAction::Restore,
+            &settings,
+            &new_credentials,
+            SyncPayload::new(),
+        )
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(restored.groups.len(), 2);
     }
     #[tokio::test]
     async fn test_execute_action_syncs_newer_remote_settings() {

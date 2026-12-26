@@ -72,6 +72,23 @@ impl AccountVault {
         self.master_password.as_deref()
     }
 
+    /// Read the decrypted account bundle from the underlying vault.
+    fn read_bundle(&self) -> Result<AccountBundle> {
+        match self.vault.get(ACCOUNTS_KEY) {
+            Some(secret) => {
+                let json = secret
+                    .as_string()
+                    .context(t!("account_vault.error.invalid_utf8"))?;
+                if json.trim().is_empty() {
+                    Ok(AccountBundle::default())
+                } else {
+                    serde_json::from_str(&json).context(t!("account_vault.error.parse_failed"))
+                }
+            }
+            None => Ok(AccountBundle::default()),
+        }
+    }
+
     /// Unlock an existing vault, or create a new one when none exists.
     pub fn unlock(&mut self, password: &str) -> Result<()> {
         if password.is_empty() {
@@ -86,22 +103,29 @@ impl AccountVault {
                 .initialize(password)
                 .context(t!("account_vault.error.create_failed"))?;
         }
-        let bundle = match self.vault.get(ACCOUNTS_KEY) {
-            Some(secret) => {
-                let json = secret
-                    .as_string()
-                    .context(t!("account_vault.error.invalid_utf8"))?;
-                if json.trim().is_empty() {
-                    AccountBundle::default()
-                } else {
-                    serde_json::from_str(&json).context(t!("account_vault.error.parse_failed"))?
-                }
-            }
-            None => AccountBundle::default(),
-        };
-        self.bundle = bundle;
+        self.bundle = self.read_bundle()?;
         self.unlocked = true;
         self.master_password = Some(password.to_string());
+        Ok(())
+    }
+
+    /// Re-encrypt the vault with a new master password (old password required).
+    pub fn rekey(&mut self, old_password: &str, new_password: &str) -> Result<()> {
+        if old_password.is_empty() {
+            bail!(t!("account_vault.error.master_password_empty"));
+        }
+        if new_password.is_empty() {
+            bail!(t!("account_vault.error.new_password_empty"));
+        }
+        if old_password == new_password {
+            bail!(t!("account_vault.error.new_password_same"));
+        }
+        self.vault
+            .rekey(old_password, new_password)
+            .context(t!("account_vault.error.rekey_failed"))?;
+        self.bundle = self.read_bundle()?;
+        self.unlocked = true;
+        self.master_password = Some(new_password.to_string());
         Ok(())
     }
 
@@ -111,6 +135,17 @@ impl AccountVault {
         self.bundle = AccountBundle::default();
         self.unlocked = false;
         self.master_password = None;
+    }
+
+    /// Delete the local vault file and drop all decrypted state from memory.
+    pub fn delete_local_file(&mut self) -> Result<()> {
+        self.lock();
+        let path = self.vault.path().to_path_buf();
+        if path.exists() {
+            std::fs::remove_file(&path)
+                .with_context(|| format!("Failed to delete vault file: {path:?}"))?;
+        }
+        Ok(())
     }
 
     /// Saved accounts (empty while locked).
@@ -443,6 +478,25 @@ mod tests {
     }
 
     #[test]
+    fn test_vault_delete_local_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("accounts.vault");
+        let mut vault = AccountVault::new(path.clone());
+        vault.unlock("master-pw").unwrap();
+        vault
+            .upsert(Account::new("A".to_string(), "a".to_string()), "pw")
+            .unwrap();
+        assert!(path.exists());
+
+        vault.delete_local_file().unwrap();
+        assert!(!path.exists());
+        assert!(!vault.file_exists());
+        assert!(!vault.is_unlocked());
+        assert!(vault.accounts().is_empty());
+        assert!(vault.master_password().is_none());
+    }
+
+    #[test]
     fn test_vault_lock_clears_memory() {
         let dir = tempfile::TempDir::new().unwrap();
         let mut vault = AccountVault::new(dir.path().join("accounts.vault"));
@@ -503,6 +557,67 @@ mod tests {
         let mut reopened = AccountVault::new(target_path);
         reopened.unlock("master-pw").unwrap();
         assert_eq!(reopened.accounts().len(), 1);
+    }
+
+    #[test]
+    fn test_vault_rekey_preserves_accounts() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("accounts.vault");
+        let mut vault = AccountVault::new(path.clone());
+        vault.unlock("old-pw").unwrap();
+        let account = Account::new("Ops".to_string(), "deploy".to_string());
+        let account_id = account.id;
+        vault.upsert(account, "s3cret").unwrap();
+
+        vault.rekey("old-pw", "new-pw").unwrap();
+        assert_eq!(vault.master_password(), Some("new-pw"));
+        assert_eq!(vault.accounts().len(), 1);
+        let (_, secret) = vault.account_with_secret(account_id).unwrap();
+        assert_eq!(secret, Some("s3cret"));
+
+        let mut reopened = AccountVault::new(path.clone());
+        assert!(reopened.unlock("old-pw").is_err());
+        reopened.unlock("new-pw").unwrap();
+        let (account, secret) = reopened.account_with_secret(account_id).unwrap();
+        assert_eq!(account.username, "deploy");
+        assert_eq!(secret, Some("s3cret"));
+    }
+
+    #[test]
+    fn test_vault_rekey_validates_passwords() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut vault = AccountVault::new(dir.path().join("accounts.vault"));
+        vault.unlock("old-pw").unwrap();
+        vault
+            .upsert(Account::new("A".to_string(), "a".to_string()), "pw")
+            .unwrap();
+
+        assert!(vault.rekey("wrong-pw", "new-pw").is_err());
+        assert!(vault.rekey("old-pw", "").is_err());
+        assert!(vault.rekey("old-pw", "old-pw").is_err());
+        assert!(vault.unlock("new-pw").is_err());
+        assert!(vault.unlock("old-pw").is_ok());
+    }
+
+    #[test]
+    fn test_vault_rekey_while_locked() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("accounts.vault");
+        let mut vault = AccountVault::new(path.clone());
+        vault.unlock("old-pw").unwrap();
+        let account = Account::new("A".to_string(), "a".to_string());
+        let id = account.id;
+        vault.upsert(account, "pw").unwrap();
+        vault.lock();
+
+        let mut locked_vault = AccountVault::new(path.clone());
+        locked_vault.rekey("old-pw", "new-pw").unwrap();
+        assert!(locked_vault.is_unlocked());
+        assert_eq!(locked_vault.accounts().len(), 1);
+
+        let mut reopened = AccountVault::new(path);
+        reopened.unlock("new-pw").unwrap();
+        assert_eq!(reopened.account_with_secret(id).unwrap().1, Some("pw"));
     }
 
     #[test]

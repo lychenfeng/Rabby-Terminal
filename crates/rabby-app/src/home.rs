@@ -6,7 +6,7 @@ use gpui_kit::component::{
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
     form::{Field, Form},
     h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputContentType, InputEvent, InputState, Textarea, TextareaState},
     label::Label,
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     scroll::ScrollableElement,
@@ -16,7 +16,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     div, prelude::*, px, AnyElement, App, AppContext, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    Styled, Subscription, Window,
+    Styled, Subscription, WeakEntity, Window,
 };
 use rabby_core::profile::{Profile, ProfileOptions, ProfileType};
 use rabby_core::t;
@@ -26,6 +26,7 @@ use std::collections::HashSet;
 
 use crate::choice::Choice;
 use crate::password_ime::PasswordImeBinding;
+use crate::settings::SettingsView;
 
 /// Events emitted by the Home page.
 #[derive(Debug, Clone)]
@@ -355,6 +356,13 @@ pub struct HomeView {
     status_message: Option<String>,
     /// Profile currently selected via keyboard navigation.
     selected_profile: Option<uuid::Uuid>,
+    /// Settings view used to verify the master password before modifying
+    /// saved connections while the vault is locked.
+    settings_view: Option<WeakEntity<SettingsView>>,
+    /// Master password input for the connection authorization dialog.
+    auth_password_input: Entity<InputState>,
+    auth_error: Option<String>,
+    pending_auth_action: Option<PendingAuthAction>,
     /// Keeps IME composition off while password inputs are focused.
     #[allow(dead_code)]
     password_ime: Vec<PasswordImeBinding>,
@@ -371,6 +379,14 @@ pub enum ContextMenuAction {
     Clone,
     MoveToGroup,
     Delete,
+}
+
+/// A connection action waiting for master-password verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PendingAuthAction {
+    Edit(uuid::Uuid),
+    Delete(uuid::Uuid),
+    MoveToGroup(uuid::Uuid),
 }
 
 /// Sync status information for the status bar (FR-F17).
@@ -405,6 +421,11 @@ impl HomeView {
         let form_password = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t!("home.connection.placeholder.password"))
+                .masked(true)
+        });
+        let auth_password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("settings.accounts.placeholder.master_password"))
                 .masked(true)
         });
         let form_jump_host = cx.new(|cx| {
@@ -498,7 +519,10 @@ impl HomeView {
             },
         ));
 
-        let password_ime = vec![PasswordImeBinding::bind(&form_password, window, cx)];
+        let password_ime = vec![
+            PasswordImeBinding::bind(&form_password, window, cx),
+            PasswordImeBinding::bind(&auth_password_input, window, cx),
+        ];
 
         Self {
             state: HomeState::new(),
@@ -539,6 +563,10 @@ impl HomeView {
             vault: None,
             status_message: None,
             selected_profile: None,
+            settings_view: None,
+            auth_password_input,
+            auth_error: None,
+            pending_auth_action: None,
             password_ime,
             _subscriptions: subscriptions,
         }
@@ -607,6 +635,23 @@ impl HomeView {
     /// Replace the saved accounts available to the SSH connection form.
     pub fn set_accounts(&mut self, accounts: Vec<Account>, cx: &mut Context<Self>) {
         self.state.accounts = accounts;
+        cx.notify();
+    }
+
+    /// Attach the settings view used for master-password verification.
+    pub fn set_settings_view(&mut self, settings_view: WeakEntity<SettingsView>) {
+        self.settings_view = Some(settings_view);
+    }
+
+    /// Drop local saved connections, groups and accounts (used when resetting
+    /// local data before restoring from remote sync).
+    pub fn clear_synced_data(&mut self, cx: &mut Context<Self>) {
+        self.state.connections.clear();
+        self.state.groups.clear();
+        self.state.accounts.clear();
+        self.selected_profile = None;
+        self.collapsed_groups.clear();
+        self.status_message = None;
         cx.notify();
     }
 
@@ -968,7 +1013,174 @@ impl HomeView {
         cx.notify();
     }
 
+    fn master_password_required(&self, cx: &App) -> bool {
+        self.settings_view
+            .as_ref()
+            .and_then(|weak| weak.upgrade())
+            .map(|settings| settings.read(cx).needs_master_password())
+            .unwrap_or(false)
+    }
+
+    fn prompt_master_password(
+        &mut self,
+        action: PendingAuthAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.auth_error = None;
+        self.pending_auth_action = Some(action);
+        self.auth_password_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let view = cx.entity();
+        let input = self.auth_password_input.clone();
+        let initial_focus = std::cell::Cell::new(true);
+
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if initial_focus.replace(false) {
+                input.focus_handle(cx).focus(window, cx);
+            }
+            let error = view.read(cx).auth_error.clone();
+            let save_view = view.clone();
+            let ok_view = view.clone();
+            let close_view = view.clone();
+            let form = Form::new().child(
+                Field::new()
+                    .label(t!("home.auth.field.master_password"))
+                    .child(
+                        Input::new(&input)
+                            .mask_toggle()
+                            .content_type(InputContentType::Password),
+                    ),
+            );
+
+            dialog
+                .title(t!("home.auth.title"))
+                .w(px(420.0))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(form)
+                        .when_some(error, |el, error| {
+                            el.child(Alert::error("home-auth-error", error))
+                        })
+                        .child(
+                            Label::new(t!("home.auth.hint"))
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground),
+                        ),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(crate::dialog_ui::close_button(
+                            t!("home.common.cancel"),
+                            crate::dialog_ui::button_width(&[
+                                t!("home.common.cancel"),
+                                t!("home.auth.confirm"),
+                            ]),
+                        ))
+                        .child(
+                            Button::new("home-auth-confirm")
+                                .w(crate::dialog_ui::button_width(&[
+                                    t!("home.common.cancel"),
+                                    t!("home.auth.confirm"),
+                                ]))
+                                .label(t!("home.auth.confirm"))
+                                .primary()
+                                .on_click(move |_, window, cx| {
+                                    let verified = save_view.update(cx, |this, cx| {
+                                        this.submit_master_password(window, cx)
+                                    });
+                                    if verified {
+                                        window.close_dialog(cx);
+                                    }
+                                }),
+                        ),
+                )
+                .on_ok(move |_, window, cx| {
+                    ok_view.update(cx, |this, cx| this.submit_master_password(window, cx))
+                })
+                .on_close(move |_, _, cx| {
+                    close_view.update(cx, |this, cx| {
+                        this.pending_auth_action = None;
+                        this.auth_error = None;
+                        cx.notify();
+                    });
+                })
+        });
+    }
+
+    fn submit_master_password(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let password = self.auth_password_input.read(cx).value().to_string();
+        if password.is_empty() {
+            self.auth_error = Some(t!("home.auth.error.password_required").to_string());
+            cx.notify();
+            return false;
+        }
+        let Some(settings_view) = self.settings_view.as_ref().and_then(|weak| weak.upgrade())
+        else {
+            self.auth_error = Some(t!("home.auth.error.unavailable").to_string());
+            cx.notify();
+            return false;
+        };
+        let result = settings_view.update(cx, |settings, cx| {
+            settings.verify_master_password(&password, cx)
+        });
+        match result {
+            Ok(()) => {
+                self.auth_password_input
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                self.auth_error = None;
+                let action = self.pending_auth_action.take();
+                if let Some(action) = action {
+                    let view = cx.entity();
+                    window.defer(cx, move |window, cx| {
+                        view.update(cx, |this, cx| this.perform_auth_action(action, window, cx));
+                    });
+                }
+                cx.notify();
+                true
+            }
+            Err(error) => {
+                self.auth_error = Some(format!("{error:#}"));
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    fn perform_auth_action(
+        &mut self,
+        action: PendingAuthAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            PendingAuthAction::Edit(profile_id) => {
+                self.begin_edit_profile_authorized(profile_id, window, cx)
+            }
+            PendingAuthAction::Delete(profile_id) => {
+                self.confirm_delete_profile_authorized(profile_id, window, cx)
+            }
+            PendingAuthAction::MoveToGroup(profile_id) => {
+                self.open_group_picker_authorized(profile_id, window, cx)
+            }
+        }
+    }
+
     fn begin_edit_profile(
+        &mut self,
+        profile_id: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.master_password_required(cx) {
+            self.prompt_master_password(PendingAuthAction::Edit(profile_id), window, cx);
+            return;
+        }
+        self.begin_edit_profile_authorized(profile_id, window, cx);
+    }
+
+    fn begin_edit_profile_authorized(
         &mut self,
         profile_id: uuid::Uuid,
         window: &mut Window,
@@ -1973,6 +2185,19 @@ impl HomeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.master_password_required(cx) {
+            self.prompt_master_password(PendingAuthAction::MoveToGroup(profile_id), window, cx);
+            return;
+        }
+        self.open_group_picker_authorized(profile_id, window, cx);
+    }
+
+    fn open_group_picker_authorized(
+        &mut self,
+        profile_id: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let view = cx.entity();
         let groups: Vec<(uuid::Uuid, String)> = self
             .state
@@ -2567,6 +2792,19 @@ impl HomeView {
 
     /// Ask for confirmation before permanently removing a connection.
     fn confirm_delete_profile(
+        &mut self,
+        profile_id: uuid::Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.master_password_required(cx) {
+            self.prompt_master_password(PendingAuthAction::Delete(profile_id), window, cx);
+            return;
+        }
+        self.confirm_delete_profile_authorized(profile_id, window, cx);
+    }
+
+    fn confirm_delete_profile_authorized(
         &mut self,
         profile_id: uuid::Uuid,
         window: &mut Window,

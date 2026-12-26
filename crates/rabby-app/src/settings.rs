@@ -51,6 +51,11 @@ pub enum SettingsEvent {
     McpTokenChanged(String),
     /// Saved accounts were added, edited or deleted.
     AccountsChanged,
+    /// The master password was changed; remote sync packages must be rekeyed.
+    MasterPasswordChanged {
+        old_password: String,
+        new_password: String,
+    },
     /// Any persisted setting changed.
     Changed,
     /// Settings were replaced by a synced copy (applied in the background).
@@ -230,6 +235,9 @@ pub struct SettingsView {
     /// Whether each sync input currently holds a secret value (drives the IME lock).
     sync_secret_switches: Vec<PasswordImeSwitch>,
     loading_sync_fields: bool,
+    /// Master password confirmation input for resetting local data.
+    reset_password_input: Entity<InputState>,
+    reset_error: Option<String>,
     /// Select controls for the simple preference rows.
     theme_select: Entity<StringSelect>,
     tab_position_select: Entity<StringSelect>,
@@ -254,6 +262,11 @@ pub struct SettingsView {
     account_vault: AccountVault,
     /// Master password input while the account vault is locked.
     vault_password_input: Entity<InputState>,
+    /// Inputs for the change-master-password dialog.
+    vault_current_password_input: Entity<InputState>,
+    vault_new_password_input: Entity<InputState>,
+    vault_confirm_password_input: Entity<InputState>,
+    vault_rekey_error: Option<String>,
     /// Last account management status message.
     account_status: Option<(String, bool)>,
     /// Account being edited in the account dialog, if any.
@@ -480,6 +493,26 @@ impl SettingsView {
                 .placeholder(t!("settings.accounts.placeholder.master_password"))
                 .masked(true)
         });
+        let vault_current_password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("settings.accounts.placeholder.current_master_password"))
+                .masked(true)
+        });
+        let vault_new_password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("settings.accounts.placeholder.new_master_password"))
+                .masked(true)
+        });
+        let vault_confirm_password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("settings.accounts.placeholder.confirm_master_password"))
+                .masked(true)
+        });
+        let reset_password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("settings.accounts.placeholder.master_password"))
+                .masked(true)
+        });
 
         let account_name_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("settings.account.placeholder.name"))
@@ -569,6 +602,8 @@ impl SettingsView {
             sync_inputs,
             sync_secret_switches,
             loading_sync_fields: false,
+            reset_password_input,
+            reset_error: None,
             theme_select,
             tab_position_select,
             font_family_select,
@@ -587,6 +622,10 @@ impl SettingsView {
             ssh_host_key_select,
             account_vault: AccountVault::new(account_service::default_vault_path()),
             vault_password_input,
+            vault_current_password_input,
+            vault_new_password_input,
+            vault_confirm_password_input,
+            vault_rekey_error: None,
             account_status: None,
             account_editing_id: None,
             account_auth_type: AccountAuthType::Password,
@@ -610,8 +649,21 @@ impl SettingsView {
         };
 
         let vault_ime = PasswordImeBinding::bind(&view.vault_password_input, window, cx);
+        let vault_current_ime =
+            PasswordImeBinding::bind(&view.vault_current_password_input, window, cx);
+        let vault_new_ime = PasswordImeBinding::bind(&view.vault_new_password_input, window, cx);
+        let vault_confirm_ime =
+            PasswordImeBinding::bind(&view.vault_confirm_password_input, window, cx);
+        let reset_ime = PasswordImeBinding::bind(&view.reset_password_input, window, cx);
         let secret_ime = PasswordImeBinding::bind(&view.account_secret_input, window, cx);
-        let mut password_ime = vec![vault_ime, secret_ime];
+        let mut password_ime = vec![
+            vault_ime,
+            vault_current_ime,
+            vault_new_ime,
+            vault_confirm_ime,
+            reset_ime,
+            secret_ime,
+        ];
         for (input, switch) in view.sync_inputs.iter().zip(&view.sync_secret_switches) {
             password_ime.push(PasswordImeBinding::bind_with_switch(
                 input,
@@ -1693,15 +1745,36 @@ impl SettingsView {
         master_password: &str,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
-        if self.account_vault.is_unlocked() || !self.account_vault.file_exists() {
+        if !self.account_vault.file_exists() {
             return Ok(());
         }
         if master_password.is_empty() {
             anyhow::bail!(t!("settings.error.master_password_required"));
         }
-        self.account_vault.unlock(master_password)?;
+        if self.account_vault.is_unlocked() {
+            if let Some(vault_password) = self.account_vault.master_password() {
+                if vault_password != master_password {
+                    anyhow::bail!(t!("settings.error.master_password_vault_mismatch"));
+                }
+            }
+            return Ok(());
+        }
+        if self.account_vault.unlock(master_password).is_err() {
+            anyhow::bail!(t!("settings.error.sync_password_vault_mismatch_unlock"));
+        }
         cx.notify();
         Ok(())
+    }
+
+    /// Whether the in-memory sync master password differs from the unlocked
+    /// local account vault password.
+    pub fn master_password_mismatch(&self) -> bool {
+        self.account_vault.is_unlocked()
+            && !self.master_password.is_empty()
+            && self
+                .account_vault
+                .master_password()
+                .is_some_and(|vault_password| vault_password != self.master_password)
     }
 
     /// Unlock the account vault and remember the master password in memory for
@@ -1721,6 +1794,44 @@ impl SettingsView {
     /// Whether the account vault exists and is still locked.
     pub fn needs_master_password(&self) -> bool {
         self.account_vault.file_exists() && !self.account_vault.is_unlocked()
+    }
+
+    /// Verify the master password against the existing vault and unlock it.
+    ///
+    /// Unlike [`Self::unlock_and_remember`], this never creates a new vault:
+    /// when no vault exists there is nothing to verify and the call succeeds.
+    pub fn verify_master_password(
+        &mut self,
+        password: &str,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        if !self.account_vault.file_exists() || self.account_vault.is_unlocked() {
+            return Ok(());
+        }
+        self.unlock_and_remember(password, cx)
+    }
+
+    /// Keep the master password for this run and refresh the sync form field.
+    pub fn set_master_password(
+        &mut self,
+        password: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.master_password = password.to_string();
+        self.load_sync_fields(window, cx);
+        cx.notify();
+    }
+
+    /// Delete local account vault data (keeps app settings and sync config).
+    pub fn reset_local_account_data(&mut self, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        self.account_vault.delete_local_file()?;
+        self.account_editing_id = None;
+        self.account_error = None;
+        self.vault_rekey_error = None;
+        self.account_status = Some((t!("settings.status.local_data_cleared").to_string(), false));
+        cx.notify();
+        Ok(())
     }
 
     /// The master password kept in memory for this run, if any.
@@ -1785,6 +1896,185 @@ impl SettingsView {
         self.account_status = Some((t!("settings.status.vault_locked").to_string(), false));
         cx.emit(SettingsEvent::AccountsChanged);
         cx.notify();
+    }
+
+    fn open_change_master_password_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.account_vault.is_unlocked() {
+            self.account_status = Some((t!("settings.status.unlock_first").to_string(), true));
+            cx.notify();
+            return;
+        }
+        self.vault_rekey_error = None;
+        for input in [
+            &self.vault_current_password_input,
+            &self.vault_new_password_input,
+            &self.vault_confirm_password_input,
+        ] {
+            input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+
+        let view = cx.entity();
+        let current_input = self.vault_current_password_input.clone();
+        let new_input = self.vault_new_password_input.clone();
+        let confirm_input = self.vault_confirm_password_input.clone();
+        let initial_focus = std::cell::Cell::new(true);
+
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if initial_focus.replace(false) {
+                current_input.focus_handle(cx).focus(window, cx);
+            }
+            let error = view.read(cx).vault_rekey_error.clone();
+            let save_view = view.clone();
+            let ok_view = view.clone();
+            let close_view = view.clone();
+
+            let form = Form::new()
+                .child(
+                    Field::new()
+                        .label(t!("settings.accounts.rekey_current"))
+                        .child(
+                            Input::new(&current_input)
+                                .mask_toggle()
+                                .content_type(InputContentType::Password),
+                        ),
+                )
+                .child(
+                    Field::new().label(t!("settings.accounts.rekey_new")).child(
+                        Input::new(&new_input)
+                            .mask_toggle()
+                            .content_type(InputContentType::Password),
+                    ),
+                )
+                .child(
+                    Field::new()
+                        .label(t!("settings.accounts.rekey_confirm"))
+                        .child(
+                            Input::new(&confirm_input)
+                                .mask_toggle()
+                                .content_type(InputContentType::Password),
+                        ),
+                );
+
+            dialog
+                .title(t!("settings.accounts.rekey_title"))
+                .w(px(420.0))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(form)
+                        .when_some(error, |el, error| {
+                            el.child(Alert::error("master-password-form-error", error))
+                        })
+                        .child(
+                            Label::new(t!("settings.accounts.rekey_hint"))
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground),
+                        ),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(crate::dialog_ui::close_button(
+                            t!("settings.common.cancel"),
+                            crate::dialog_ui::button_width(&[
+                                t!("settings.common.cancel"),
+                                t!("settings.common.save"),
+                            ]),
+                        ))
+                        .child(
+                            Button::new("master-password-save")
+                                .w(crate::dialog_ui::button_width(&[
+                                    t!("settings.common.cancel"),
+                                    t!("settings.common.save"),
+                                ]))
+                                .label(t!("settings.common.save"))
+                                .primary()
+                                .on_click(move |_, window, cx| {
+                                    let saved = save_view.update(cx, |this, cx| {
+                                        this.save_master_password_dialog(window, cx)
+                                    });
+                                    if saved {
+                                        window.close_dialog(cx);
+                                    }
+                                }),
+                        ),
+                )
+                .on_ok(move |_, window, cx| {
+                    ok_view.update(cx, |this, cx| this.save_master_password_dialog(window, cx))
+                })
+                .on_close(move |_, _, cx| {
+                    close_view.update(cx, |this, cx| {
+                        this.vault_rekey_error = None;
+                        cx.notify();
+                    });
+                })
+        });
+    }
+
+    fn save_master_password_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let current = self
+            .vault_current_password_input
+            .read(cx)
+            .value()
+            .to_string();
+        let new_password = self.vault_new_password_input.read(cx).value().to_string();
+        let confirm = self
+            .vault_confirm_password_input
+            .read(cx)
+            .value()
+            .to_string();
+        if current.is_empty() {
+            self.vault_rekey_error =
+                Some(t!("settings.error.master_password_required").to_string());
+            cx.notify();
+            return false;
+        }
+        if new_password.is_empty() {
+            self.vault_rekey_error =
+                Some(t!("settings.error.new_master_password_required").to_string());
+            cx.notify();
+            return false;
+        }
+        if new_password != confirm {
+            self.vault_rekey_error =
+                Some(t!("settings.error.master_password_mismatch").to_string());
+            cx.notify();
+            return false;
+        }
+        if new_password == current {
+            self.vault_rekey_error = Some(t!("settings.error.master_password_same").to_string());
+            cx.notify();
+            return false;
+        }
+        if let Err(error) = self.account_vault.rekey(&current, &new_password) {
+            self.vault_rekey_error = Some(t!(
+                "settings.error.master_password_change_failed",
+                error = format!("{error:#}")
+            ));
+            cx.notify();
+            return false;
+        }
+
+        self.master_password = new_password.clone();
+        for input in [
+            &self.vault_current_password_input,
+            &self.vault_new_password_input,
+            &self.vault_confirm_password_input,
+        ] {
+            input.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        self.vault_rekey_error = None;
+        self.account_status = Some((
+            t!("settings.status.master_password_changed").to_string(),
+            false,
+        ));
+        self.load_sync_fields(window, cx);
+        cx.emit(SettingsEvent::MasterPasswordChanged {
+            old_password: current,
+            new_password,
+        });
+        cx.emit(SettingsEvent::AccountsChanged);
+        cx.notify();
+        true
     }
 
     fn open_account_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2328,6 +2618,14 @@ impl SettingsView {
                             })),
                     )
                     .child(
+                        Button::new("account-change-master-password")
+                            .outline()
+                            .label(t!("settings.accounts.change_password_button"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_change_master_password_dialog(window, cx);
+                            })),
+                    )
+                    .child(
                         Button::new("account-lock")
                             .outline()
                             .label(t!("settings.accounts.lock_button"))
@@ -2631,7 +2929,120 @@ impl SettingsView {
         self.persist(cx);
     }
 
+    fn open_reset_local_data_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_error = None;
+        self.reset_password_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        let view = cx.entity();
+        let input = self.reset_password_input.clone();
+        let initial_focus = std::cell::Cell::new(true);
+
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if initial_focus.replace(false) {
+                input.focus_handle(cx).focus(window, cx);
+            }
+            let error = view.read(cx).reset_error.clone();
+            let save_view = view.clone();
+            let ok_view = view.clone();
+            let close_view = view.clone();
+            let form = Form::new().child(
+                Field::new()
+                    .label(t!("settings.sync.reset.password_label"))
+                    .child(
+                        Input::new(&input)
+                            .mask_toggle()
+                            .content_type(InputContentType::Password),
+                    ),
+            );
+
+            dialog
+                .title(t!("settings.sync.reset.title"))
+                .w(px(440.0))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            Label::new(t!("settings.sync.reset.message"))
+                                .text_sm()
+                                .text_color(cx.theme().foreground),
+                        )
+                        .child(form)
+                        .when_some(error, |el, error| {
+                            el.child(Alert::error("sync-reset-error", error))
+                        })
+                        .child(
+                            Label::new(t!("settings.sync.reset.hint"))
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground),
+                        ),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(crate::dialog_ui::close_button(
+                            t!("settings.common.cancel"),
+                            crate::dialog_ui::button_width(&[
+                                t!("settings.common.cancel"),
+                                t!("settings.sync.reset.confirm"),
+                            ]),
+                        ))
+                        .child(
+                            Button::new("sync-reset-confirm")
+                                .w(crate::dialog_ui::button_width(&[
+                                    t!("settings.common.cancel"),
+                                    t!("settings.sync.reset.confirm"),
+                                ]))
+                                .label(t!("settings.sync.reset.confirm"))
+                                .danger()
+                                .on_click(move |_, window, cx| {
+                                    let confirmed = save_view.update(cx, |this, cx| {
+                                        this.save_reset_local_data_dialog(window, cx)
+                                    });
+                                    if confirmed {
+                                        window.close_dialog(cx);
+                                    }
+                                }),
+                        ),
+                )
+                .on_ok(move |_, window, cx| {
+                    ok_view.update(cx, |this, cx| this.save_reset_local_data_dialog(window, cx))
+                })
+                .on_close(move |_, _, cx| {
+                    close_view.update(cx, |this, cx| {
+                        this.reset_error = None;
+                        cx.notify();
+                    });
+                })
+        });
+    }
+
+    fn save_reset_local_data_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let password = self.reset_password_input.read(cx).value().to_string();
+        if password.is_empty() {
+            self.reset_error = Some(t!("settings.error.master_password_required").to_string());
+            cx.notify();
+            return false;
+        }
+        self.reset_password_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.reset_error = None;
+        self.emit_sync_request_with_password(SyncAction::ResetLocal, Some(password), cx);
+        true
+    }
+
     fn emit_sync_request(&mut self, action: SyncAction, cx: &mut Context<Self>) {
+        self.emit_sync_request_with_password(action, None, cx);
+    }
+
+    fn emit_sync_request_with_password(
+        &mut self,
+        action: SyncAction,
+        master_password: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.sync_busy {
             return;
         }
@@ -2643,17 +3054,24 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        if self.master_password.is_empty() {
-            if let Some(password) = self.account_vault.master_password() {
-                self.master_password = password.to_string();
+        let master_password = match master_password {
+            Some(password) => password,
+            None => {
+                if self.master_password.is_empty() {
+                    if let Some(password) = self.account_vault.master_password() {
+                        self.master_password = password.to_string();
+                    }
+                }
+                self.master_password.clone()
             }
-        }
+        };
         let credentials = SyncCredentials {
             webdav_password: self.webdav_password.clone(),
             webdav_token: self.webdav_token.clone(),
             s3_access_key: self.s3_access_key.clone(),
             s3_secret_key: self.s3_secret_key.clone(),
-            master_password: self.master_password.clone(),
+            master_password,
+            previous_master_password: String::new(),
         };
         let stored = sync_service::StoredSyncCredentials::from_credentials(&credentials);
         if self.sync_saved_credentials.as_ref() != Some(&stored) {
@@ -2683,6 +3101,8 @@ impl SettingsView {
                 SyncAction::TestConnection => t!("settings.sync.status.testing"),
                 SyncAction::SyncNow => t!("settings.sync.status.syncing"),
                 SyncAction::Restore => t!("settings.sync.status.restoring"),
+                SyncAction::Rekey => t!("settings.sync.status.rekeying"),
+                SyncAction::ResetLocal => t!("settings.sync.status.resetting"),
             }
             .to_string(),
             false,
@@ -2737,6 +3157,13 @@ impl SettingsView {
             .sync_warning
             .as_ref()
             .map(|warning| Alert::warning("sync-warning", warning.clone()).into_any_element());
+        let mismatch_view = self.master_password_mismatch().then(|| {
+            Alert::warning(
+                "sync-password-mismatch",
+                t!("settings.sync.warning.master_password_mismatch").to_string(),
+            )
+            .into_any_element()
+        });
 
         v_flex()
             .gap_4()
@@ -2745,6 +3172,7 @@ impl SettingsView {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground),
             )
+            .children(mismatch_view)
             .child(
                 GroupBox::new().title(t!("settings.sync.title")).child(
                     v_flex()
@@ -2834,6 +3262,29 @@ impl SettingsView {
                                 .text_color(cx.theme().muted_foreground),
                         ),
                 ),
+            )
+            .child(
+                GroupBox::new()
+                    .title(t!("settings.sync.reset.title"))
+                    .child(
+                        v_flex()
+                            .gap_3()
+                            .child(
+                                Label::new(t!("settings.sync.reset.description"))
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                Button::new("sync-reset-local")
+                                    .outline()
+                                    .danger()
+                                    .label(t!("settings.sync.reset.button"))
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_reset_local_data_dialog(window, cx);
+                                    })),
+                            ),
+                    ),
             )
     }
 }

@@ -8,6 +8,7 @@ use crate::layout::{
     history_path, latest_manifest_path, latest_path, prune_history, timestamp_now,
     DEFAULT_HISTORY_LIMIT,
 };
+
 use crate::models::{Manifest, ManifestKdf, SyncPayload};
 use rabby_core::t;
 
@@ -223,10 +224,39 @@ impl SyncFlow {
         }
     }
 
+    /// Re-encrypt the remote latest snapshot with the flow's current master
+    /// password (FR-E07).
+    ///
+    /// Pulls the remote snapshot with `old_password`, merges it into `local`,
+    /// pushes the merged payload encrypted with the new password, and prunes
+    /// older history snapshots so they are no longer readable with the old
+    /// password.
+    pub async fn rekey(
+        &mut self,
+        old_password: &str,
+        local: &mut SyncPayload,
+    ) -> Result<MergeReport> {
+        let new_password = std::mem::replace(&mut self.master_password, old_password.to_string());
+        let pulled = self.pull().await;
+        self.master_password = new_password;
+        let report = match pulled? {
+            SyncResult::Pulled { payload: remote } => Self::merge_payloads(local, &remote),
+            _ => MergeReport::default(),
+        };
+        self.push(local).await?;
+        let _ = self.prune_history_to(1).await;
+        Ok(report)
+    }
+
     /// Prune old history snapshots, keeping at most DEFAULT_HISTORY_LIMIT.
     async fn prune_old_history(&mut self) -> Result<()> {
+        self.prune_history_to(self.history_limit).await
+    }
+
+    /// Prune history snapshots, keeping at most `limit` most recent ones.
+    async fn prune_history_to(&mut self, limit: usize) -> Result<()> {
         let all = self.backend.list(&self.namespace).await?;
-        let to_remove = prune_history(&all, &self.namespace, self.history_limit);
+        let to_remove = prune_history(&all, &self.namespace, limit);
         for path in to_remove {
             let _ = self.backend.delete(&path).await;
             let _ = self
@@ -676,6 +706,51 @@ mod tests {
             "wrong-password".to_string(),
         );
         assert!(flow2.pull().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_sync_flow_rekey() {
+        let dir = TempDir::new().unwrap();
+        let backend = LocalDirBackend::new(dir.path().to_path_buf());
+        let mut flow = SyncFlow::new(
+            Box::new(backend),
+            "rekey-ns".to_string(),
+            "old-password".to_string(),
+        );
+        flow.enable(&test_payload()).await.unwrap();
+
+        let backend2 = LocalDirBackend::new(dir.path().to_path_buf());
+        let mut new_flow = SyncFlow::new(
+            Box::new(backend2),
+            "rekey-ns".to_string(),
+            "new-password".to_string(),
+        );
+        let mut local = SyncPayload::new();
+        local.groups.push(Group::new("Local Group"));
+        new_flow.rekey("old-password", &mut local).await.unwrap();
+
+        assert!(flow.pull().await.is_err());
+
+        let mut reopened = SyncFlow::new(
+            Box::new(LocalDirBackend::new(dir.path().to_path_buf())),
+            "rekey-ns".to_string(),
+            "new-password".to_string(),
+        );
+        match reopened.pull().await.unwrap() {
+            SyncResult::Pulled { payload } => {
+                assert!(payload.groups.iter().any(|g| g.name == "Local Group"));
+                assert!(payload.groups.iter().any(|g| g.name == "Test"));
+            }
+            other => panic!("Expected Pulled result, got {:?}", other),
+        }
+
+        // History snapshots from the old password are pruned.
+        let all = new_flow.backend.list("rekey-ns").await.unwrap();
+        let history_count = all
+            .iter()
+            .filter(|p| p.contains("/history/") && p.ends_with(".enc"))
+            .count();
+        assert_eq!(history_count, 1);
     }
 
     #[tokio::test]

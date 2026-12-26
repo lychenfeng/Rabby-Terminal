@@ -76,7 +76,13 @@
       "password_required": "密码认证需要填写密码",
       "private_key_required": "私钥认证需要填写私钥路径",
       "vault_save_failed": "保存到加密保险箱失败: {error}",
-      "account_delete_failed": "删除账号失败: {error}"
+      "account_delete_failed": "删除账号失败: {error}",
+      "new_master_password_required": "请输入新主密码",
+      "master_password_mismatch": "两次输入的新主密码不一致",
+      "master_password_same": "新主密码不能与当前主密码相同",
+      "master_password_change_failed": "修改主密码失败: {error}",
+      "master_password_vault_mismatch": "同步主密码与本地账号保险箱主密码不一致，请将 设置 → 账号 与 设置 → 同步 中的主密码设为一致。",
+      "sync_password_vault_mismatch_unlock": "同步主密码无法解锁本地账号保险箱：两处主密码不一致或密码错误。"
     },
     "status": {
       "enter_master_password": "请输入主密码",
@@ -86,11 +92,16 @@
       "unlock_first": "请先解锁账号保险箱",
       "account_missing_or_locked": "账号不存在或保险箱未解锁",
       "account_saved": "账号「{name}」已加密保存",
-      "account_deleted": "已删除账号「{name}」"
+      "account_deleted": "已删除账号「{name}」",
+      "master_password_changed": "主密码已修改，账号保险箱已用新主密码重新加密",
+      "local_data_cleared": "本地账号保险箱已删除"
     },
     "accounts": {
       "placeholder": {
-        "master_password": "输入主密码"
+        "master_password": "输入主密码",
+        "current_master_password": "输入当前主密码",
+        "new_master_password": "输入新主密码",
+        "confirm_master_password": "再次输入新主密码"
       },
       "unlock_button": "解锁账号保险箱",
       "create_button": "创建加密保险箱并解锁",
@@ -106,7 +117,13 @@
       "form_hint": "Enter 保存 · Esc 取消",
       "note_unlocked": "账号与密码使用主密码加密保存在本地保险箱，并随同步包加密后通过 WebDAV / S3 同步；可在新建/编辑 SSH 连接时选择。",
       "new_button": "＋ 新建账号",
-      "lock_button": "锁定保险箱"
+      "lock_button": "锁定保险箱",
+      "change_password_button": "修改主密码",
+      "rekey_title": "修改主密码",
+      "rekey_current": "当前主密码",
+      "rekey_new": "新主密码",
+      "rekey_confirm": "确认新主密码",
+      "rekey_hint": "已保存的账号将在本地用新主密码重新加密；若已启用同步，会用新主密码重新上传远端同步包。"
     },
     "common": {
       "edit": "编辑",
@@ -138,12 +155,15 @@
       },
       "warning": {
         "keychain_fallback": "系统钥匙串不可用，后端凭据已降级保存到本地受限权限文件",
-        "save_credentials_failed": "保存凭据失败（将仅本次会话使用）: {error}"
+        "save_credentials_failed": "保存凭据失败（将仅本次会话使用）: {error}",
+        "master_password_mismatch": "同步主密码与本地账号保险箱主密码不一致，统一两处主密码后才能正常同步。"
       },
       "status": {
         "testing": "正在测试连接…",
         "syncing": "正在同步…",
-        "restoring": "正在从远端还原…"
+        "restoring": "正在从远端还原…",
+        "rekeying": "正在重新加密远端同步包…",
+        "resetting": "正在删除本地数据并从远端还原…"
       },
       "title": "同步（WebDAV / S3）",
       "hint": "配置在本地加密后上传，远端只保存密文；同一时刻使用选中的后端。",
@@ -161,7 +181,16 @@
         "restore": "从远端还原"
       },
       "busy": "处理中…",
-      "footer_note": "后端凭据保存在系统钥匙串；主密码仅保存在内存中，不会写入配置或同步包。"
+      "footer_note": "后端凭据保存在系统钥匙串；主密码仅保存在内存中，不会写入配置或同步包。",
+      "reset": {
+        "title": "本地数据",
+        "description": "删除本地保存的连接、分组和账号保险箱，然后从远端同步包重新还原。应用设置与同步配置会保留。",
+        "button": "删除本地数据并重新同步",
+        "message": "将删除本地保存的连接、分组和账号保险箱，然后使用主密码从远端同步包重新还原。此操作不可撤销。",
+        "password_label": "主密码（用于解密远端同步数据）",
+        "hint": "如果无法获取或解密远端快照，本地数据不会被删除。",
+        "confirm": "删除并重新同步"
+      }
     },
     "auth": {
       "password": "密码",
@@ -231,7 +260,8 @@
       "saved_account_unavailable": "无法使用已保存账号: {error}",
       "sync_runtime_start": "无法启动同步运行时: {error}",
       "sync_thread_start": "无法启动同步线程: {error}",
-      "vault_update_after_sync": "；账号保险箱更新失败: {error}"
+      "vault_update_after_sync": "；账号保险箱更新失败: {error}",
+      "sync_busy_rekey_skipped": "主密码已修改，但当前有同步任务正在进行，远端同步包尚未重新加密。请使用新主密码重新同步。"
     },
     "time": {
       "just_now": "刚刚"
@@ -403,6 +433,18 @@
       "placeholder": "user@host:port",
       "submit": "连接",
       "invalid": "连接字符串无效：{error}"
+    },
+    "auth": {
+      "title": "验证主密码",
+      "hint": "账号保险箱当前已锁定。请输入主密码后再修改或删除已保存的连接。",
+      "confirm": "验证",
+      "field": {
+        "master_password": "主密码"
+      },
+      "error": {
+        "password_required": "请输入主密码",
+        "unavailable": "无法验证主密码"
+      }
     }
   },
   "sftp": {
@@ -770,14 +812,18 @@
       "master_password_required": "请填写同步主密码",
       "connection_test_failed": "连接测试失败",
       "sync_failed": "同步失败",
-      "restore_failed": "还原失败"
+      "restore_failed": "还原失败",
+      "previous_master_password_required": "重新加密远端同步包需要提供旧主密码",
+      "rekey_failed": "重新加密远端同步包失败"
     },
     "status": {
       "connection_ok": "连接成功，凭据有效",
       "initial_snapshot_uploaded": "已上传首份加密配置快照",
       "sync_merged": "同步完成：新增 {profiles} 个配置 / {groups} 个分组 / {accounts} 个账号 / {secrets} 个凭据，更新 {profiles_updated} 个配置 / {groups_updated} 个分组 / {accounts_updated} 个账号 / {secrets_updated} 个凭据",
       "pulled": "已拉取远端配置：新增 {profiles} 个配置 / {groups} 个分组",
-      "up_to_date": "已是最新，无需同步"
+      "up_to_date": "已是最新，无需同步",
+      "rekeyed": "主密码已修改，远端同步包已重新加密",
+      "reset_completed": "本地数据已删除并从远端同步还原"
     }
   },
   "account_vault": {
@@ -793,7 +839,10 @@
       "locked_no_password": "账号保险箱已锁定且未提供主密码",
       "secrets_invalid_utf8": "同步包中的账号凭据不是有效的 UTF-8",
       "locked_unlock_in_settings": "账号保险箱已锁定，请在 设置 → 账号 中解锁",
-      "account_reference_missing": "引用的账号 {id} 不存在"
+      "account_reference_missing": "引用的账号 {id} 不存在",
+      "new_password_empty": "新主密码不能为空",
+      "new_password_same": "新主密码不能与当前主密码相同",
+      "rekey_failed": "重新加密账号保险箱失败（主密码错误？）"
     }
   },
   "core": {

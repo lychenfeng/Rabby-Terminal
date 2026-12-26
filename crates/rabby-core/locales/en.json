@@ -76,7 +76,13 @@
       "password_required": "Password authentication requires a password",
       "private_key_required": "Private key authentication requires a key path",
       "vault_save_failed": "Failed to save to encrypted vault: {error}",
-      "account_delete_failed": "Failed to delete account: {error}"
+      "account_delete_failed": "Failed to delete account: {error}",
+      "new_master_password_required": "Enter a new master password",
+      "master_password_mismatch": "The new master passwords do not match",
+      "master_password_same": "The new master password must differ from the current one",
+      "master_password_change_failed": "Failed to change master password: {error}",
+      "master_password_vault_mismatch": "The sync master password does not match the local account vault master password. Use the same master password in Settings → Accounts and Settings → Sync.",
+      "sync_password_vault_mismatch_unlock": "The sync master password cannot unlock the local account vault. The two master passwords do not match or the password is incorrect."
     },
     "status": {
       "enter_master_password": "Enter the master password",
@@ -86,11 +92,16 @@
       "unlock_first": "Unlock the account vault first",
       "account_missing_or_locked": "Account not found or vault is locked",
       "account_saved": "Account \"{name}\" saved encrypted",
-      "account_deleted": "Deleted account \"{name}\""
+      "account_deleted": "Deleted account \"{name}\"",
+      "master_password_changed": "Master password changed; account vault re-encrypted",
+      "local_data_cleared": "Local account vault deleted"
     },
     "accounts": {
       "placeholder": {
-        "master_password": "Enter master password"
+        "master_password": "Enter master password",
+        "current_master_password": "Enter current master password",
+        "new_master_password": "Enter new master password",
+        "confirm_master_password": "Re-enter new master password"
       },
       "unlock_button": "Unlock account vault",
       "create_button": "Create encrypted vault and unlock",
@@ -106,7 +117,13 @@
       "form_hint": "Enter Save · Esc Cancel",
       "note_unlocked": "Account credentials are encrypted with the master password in the local vault and synced inside the encrypted sync package via WebDAV / S3. Select them when creating/editing an SSH connection.",
       "new_button": "+ New account",
-      "lock_button": "Lock vault"
+      "lock_button": "Lock vault",
+      "change_password_button": "Change master password",
+      "rekey_title": "Change master password",
+      "rekey_current": "Current master password",
+      "rekey_new": "New master password",
+      "rekey_confirm": "Confirm new master password",
+      "rekey_hint": "Saved accounts are re-encrypted locally with the new password. If sync is enabled, the remote sync package is re-uploaded encrypted with the new password."
     },
     "common": {
       "edit": "Edit",
@@ -138,12 +155,15 @@
       },
       "warning": {
         "keychain_fallback": "System keychain unavailable; backend credentials saved to a restricted local file instead",
-        "save_credentials_failed": "Failed to save credentials (will be used for this session only): {error}"
+        "save_credentials_failed": "Failed to save credentials (will be used for this session only): {error}",
+        "master_password_mismatch": "The sync master password differs from the local account vault master password. Sync will fail until they match."
       },
       "status": {
         "testing": "Testing connection…",
         "syncing": "Syncing…",
-        "restoring": "Restoring from remote…"
+        "restoring": "Restoring from remote…",
+        "rekeying": "Re-encrypting remote sync package…",
+        "resetting": "Deleting local data and restoring from remote…"
       },
       "title": "Sync (WebDAV / S3)",
       "hint": "Configuration is encrypted locally before upload; the remote only stores ciphertext. One backend is active at a time.",
@@ -161,7 +181,16 @@
         "restore": "Restore from remote"
       },
       "busy": "Working…",
-      "footer_note": "Backend credentials are stored in the system keychain; the master password only lives in memory and is never written to config or the sync package."
+      "footer_note": "Backend credentials are stored in the system keychain; the master password only lives in memory and is never written to config or the sync package.",
+      "reset": {
+        "title": "Local data",
+        "description": "Delete local saved connections, groups and account vault, then restore from the remote sync package. App settings and sync configuration are kept.",
+        "button": "Delete local data and resync",
+        "message": "This deletes local saved connections, groups and the account vault, then restores from the remote sync package using your master password. This cannot be undone.",
+        "password_label": "Master password (to decrypt remote sync data)",
+        "hint": "If the remote snapshot cannot be fetched or decrypted, local data is left untouched.",
+        "confirm": "Delete and resync"
+      }
     },
     "auth": {
       "password": "Password",
@@ -231,7 +260,8 @@
       "saved_account_unavailable": "Cannot use saved account: {error}",
       "sync_runtime_start": "Failed to start sync runtime: {error}",
       "sync_thread_start": "Failed to start sync thread: {error}",
-      "vault_update_after_sync": "; failed to update account vault: {error}"
+      "vault_update_after_sync": "; failed to update account vault: {error}",
+      "sync_busy_rekey_skipped": "Master password changed; remote sync package was not re-encrypted because a sync is in progress. Sync again with the new password."
     },
     "time": {
       "just_now": "Just now"
@@ -403,6 +433,18 @@
       "placeholder": "user@host:port",
       "submit": "Connect",
       "invalid": "Invalid connection string: {error}"
+    },
+    "auth": {
+      "title": "Verify master password",
+      "hint": "The account vault is locked. Enter the master password to edit or delete saved connections.",
+      "confirm": "Verify",
+      "field": {
+        "master_password": "Master password"
+      },
+      "error": {
+        "password_required": "Enter the master password",
+        "unavailable": "Master password verification is unavailable"
+      }
     }
   },
   "sftp": {
@@ -770,14 +812,18 @@
       "master_password_required": "Please enter the sync master password",
       "connection_test_failed": "Connection test failed",
       "sync_failed": "Sync failed",
-      "restore_failed": "Restore failed"
+      "restore_failed": "Restore failed",
+      "previous_master_password_required": "Previous master password is required to rekey the remote snapshot",
+      "rekey_failed": "Failed to re-encrypt the remote sync package"
     },
     "status": {
       "connection_ok": "Connection succeeded, credentials are valid",
       "initial_snapshot_uploaded": "Uploaded the first encrypted configuration snapshot",
       "sync_merged": "Sync complete: added {profiles} profiles / {groups} groups / {accounts} accounts / {secrets} secrets, updated {profiles_updated} profiles / {groups_updated} groups / {accounts_updated} accounts / {secrets_updated} secrets",
       "pulled": "Pulled remote configuration: added {profiles} profiles / {groups} groups",
-      "up_to_date": "Already up to date, no sync needed"
+      "up_to_date": "Already up to date, no sync needed",
+      "rekeyed": "Master password changed; remote sync package re-encrypted",
+      "reset_completed": "Local data deleted and restored from remote sync"
     }
   },
   "account_vault": {
@@ -793,7 +839,10 @@
       "locked_no_password": "Account vault is locked and no master password was provided",
       "secrets_invalid_utf8": "Account secrets in the sync package are not valid UTF-8",
       "locked_unlock_in_settings": "The account vault is locked; unlock it in Settings → Accounts",
-      "account_reference_missing": "Referenced account {id} does not exist"
+      "account_reference_missing": "Referenced account {id} does not exist",
+      "new_password_empty": "New master password cannot be empty",
+      "new_password_same": "New master password must differ from the current one",
+      "rekey_failed": "Failed to re-encrypt account vault (wrong master password?)"
     }
   },
   "core": {
